@@ -103,6 +103,7 @@ PRIOR_AWANA_ORG_IDS = []
 APP_ORG_IDS = (502, 529, 1742, 1780)
 EV_AWANA_HANDBOOK = 'Awana Handbook Signed'
 EV_AWANA_INPERSON = 'Awana In Person Training'
+# Minors: Video / Safety Training column (in-person child protection, not MinistrySafe video).
 EV_MINOR_INPERSON = 'Minor_Child_Protection_Training_Date'
 # Registration Form text question (Sparks / T&T Boys / T&T Girls).
 SPECIAL_REQUEST_QUESTION_LABEL = (
@@ -1375,13 +1376,12 @@ def _save_settings_from_request():
 
 
 def _sync_inperson_ev_from_meeting(people_id, is_minor, attend_dt):
-    """Write meeting attendance date into the age-appropriate Extra Value."""
+    """Write meeting attendance date into Awana In Person Training (adults and minors)."""
     people_id = _i(people_id, 0)
     if people_id <= 0 or attend_dt is None or _is_null(attend_dt):
         return False
-    field = EV_MINOR_INPERSON if is_minor else EV_AWANA_INPERSON
     try:
-        model.AddExtraValueDate(people_id, field, attend_dt)
+        model.AddExtraValueDate(people_id, EV_AWANA_INPERSON, attend_dt)
         return True
     except:
         return False
@@ -1439,7 +1439,7 @@ WHERE om.OrganizationId = @orgId
 
 
 def _set_awana_ev_date(people_id, field_key, date_str):
-    """Write training Extra Values. Minors use Child Protection EV; handbook is N/A."""
+    """Write training Extra Values. Minors use Child Protection EV on the video column."""
     if not _user_can_see_staff_tab():
         return {'error': 'Not authorized'}
     denied = _require_org_access(VOLUNTEERS_ORG_ID)
@@ -1457,7 +1457,11 @@ def _set_awana_ev_date(people_id, field_key, date_str):
             return {'error': 'Handbook is not applicable for minors'}
         field = EV_AWANA_HANDBOOK
     elif field_key == 'inperson':
-        field = EV_MINOR_INPERSON if is_minor else EV_AWANA_INPERSON
+        field = EV_AWANA_INPERSON
+    elif field_key == 'video':
+        if not is_minor:
+            return {'error': 'Adult video training comes from MinistrySafe, not Extra Values'}
+        field = EV_MINOR_INPERSON
     else:
         return {'error': 'Invalid field'}
     date_str = _s(date_str).strip()
@@ -2873,49 +2877,58 @@ ORDER BY PersonName
         }
         if include_staff:
             bg_date = _fmt_date(r.BgDate) if hasattr(r, 'BgDate') else ''
-            video_date = _fmt_date(r.VideoDate) if hasattr(r, 'VideoDate') else ''
             if is_minor:
                 bg_date = ''
-                video_date = ''
             item['bg_date'] = bg_date
-            item['video_date'] = video_date
             item['app_date'] = _fmt_date(r.AppDate) if hasattr(r, 'AppDate') else ''
             item['has_application'] = _i(r.AppOrgId, 0) > 0 if hasattr(r, 'AppOrgId') else bool(item['app_date'])
+            attend_dt = r.InPersonAttendDate if hasattr(r, 'InPersonAttendDate') else None
+            if attend_dt is not None and _is_null(attend_dt):
+                attend_dt = None
+            attend_meeting_id = (
+                _i(r.InPersonAttendMeetingId, 0)
+                if hasattr(r, 'InPersonAttendMeetingId') else 0)
+
             if is_minor:
-                ev_date = r.MinorInPersonDate if hasattr(r, 'MinorInPersonDate') else None
-                ev_str = r.MinorInPersonStr if hasattr(r, 'MinorInPersonStr') else ''
+                # Video / Safety Training = Minor_Child_Protection_Training_Date (date picker).
+                # In-Person Training uses the same meeting attendance path as adults.
                 item['handbook_date'] = ''
                 item['handbook_iso'] = ''
+                ev_date = r.MinorInPersonDate if hasattr(r, 'MinorInPersonDate') else None
+                ev_str = r.MinorInPersonStr if hasattr(r, 'MinorInPersonStr') else ''
+                item['video_from_meeting'] = False
+                item['video_meeting_id'] = 0
+                item['video_date'] = _fmt_date_or_str(ev_date, ev_str)
+                item['video_iso'] = _fmt_iso(ev_date, ev_str)
             else:
-                ev_date = r.InPersonDate if hasattr(r, 'InPersonDate') else None
-                ev_str = r.InPersonStr if hasattr(r, 'InPersonStr') else ''
+                item['video_date'] = _fmt_date(r.VideoDate) if hasattr(r, 'VideoDate') else ''
+                item['video_iso'] = ''
+                item['video_from_meeting'] = False
+                item['video_meeting_id'] = 0
                 item['handbook_date'] = _fmt_date_or_str(
                     r.HandbookDate if hasattr(r, 'HandbookDate') else None,
                     r.HandbookStr if hasattr(r, 'HandbookStr') else '')
                 item['handbook_iso'] = _fmt_iso(
                     r.HandbookDate if hasattr(r, 'HandbookDate') else None,
                     r.HandbookStr if hasattr(r, 'HandbookStr') else '')
-            attend_dt = r.InPersonAttendDate if hasattr(r, 'InPersonAttendDate') else None
-            if attend_dt is not None and _is_null(attend_dt):
-                attend_dt = None
-            ev_iso = _fmt_iso(ev_date, ev_str)
+            inperson_ev_date = r.InPersonDate if hasattr(r, 'InPersonDate') else None
+            inperson_ev_str = r.InPersonStr if hasattr(r, 'InPersonStr') else ''
+            inperson_ev_iso = _fmt_iso(inperson_ev_date, inperson_ev_str)
             if attend_dt is not None:
                 item['inperson_from_meeting'] = True
-                item['inperson_meeting_id'] = (
-                    _i(r.InPersonAttendMeetingId, 0)
-                    if hasattr(r, 'InPersonAttendMeetingId') else 0)
+                item['inperson_meeting_id'] = attend_meeting_id
                 item['inperson_date'] = _fmt_date(attend_dt)
                 try:
                     item['inperson_iso'] = attend_dt.ToString('yyyy-MM-dd')
                 except:
                     item['inperson_iso'] = _fmt_iso(attend_dt, '')
-                if item['inperson_iso'] and item['inperson_iso'] != ev_iso:
+                if item['inperson_iso'] and item['inperson_iso'] != inperson_ev_iso:
                     _sync_inperson_ev_from_meeting(pid, is_minor, attend_dt)
             else:
                 item['inperson_from_meeting'] = False
                 item['inperson_meeting_id'] = 0
-                item['inperson_date'] = _fmt_date_or_str(ev_date, ev_str)
-                item['inperson_iso'] = ev_iso
+                item['inperson_date'] = _fmt_date_or_str(inperson_ev_date, inperson_ev_str)
+                item['inperson_iso'] = inperson_ev_iso
         people.append(item)
     return {
         'org_id': _i(org_id, 0),
@@ -6122,11 +6135,12 @@ else:
                         <input type="text" id="cfg-inperson-meetings" name="inperson_meeting_ids"
                                placeholder="e.g. 12345, 12346" />
                         <p class="cfg-hint">
-                            Comma-separated MeetingIds. Present attendance on any of these fills the
-                            Volunteer Management In-Person Training column (latest meeting date) and
-                            writes the Extra Value. Adults use <strong>Awana In Person Training</strong>;
-                            minors use <strong>Minor_Child_Protection_Training_Date</strong>.
-                            People with no attendance still get a date picker. Update these IDs each year.
+                            Comma-separated MeetingIds. Present attendance on any of these fills
+                            <strong>In-Person Training</strong> for adults and minors (latest meeting date)
+                            and writes <strong>Awana In Person Training</strong>. People with no attendance
+                            still get a date picker. Minors also have <strong>Video / Safety Training</strong>
+                            from Extra Value <strong>Minor_Child_Protection_Training_Date</strong>.
+                            Update these IDs each year.
                         </p>
                     </div>
                     <div class="cfg-field">
@@ -7185,22 +7199,31 @@ else:
 
         function staffDateInput(p, field, iso) {
             var title = '';
-            if (field === 'inperson' && p && p.is_minor) {
-                title = ' title="Minor Child Protection Training"';
+            if (field === 'video' && p && p.is_minor) {
+                title = ' title="In-person safety training (Minor_Child_Protection_Training_Date)"';
             }
             return '<input type="date" class="staff-ev-date" data-pid="' +
                 esc(String(p.people_id || '')) + '" data-field="' + esc(field) +
                 '" value="' + esc(iso || '') + '"' + title + ' />';
         }
 
+        function staffNotePill(note, noteTitle) {
+            if (!note) return '';
+            return '<span class="meeting-attend-pill"' +
+                (noteTitle ? ' title="' + esc(noteTitle) + '"' : '') +
+                '>' + esc(note) + '</span>';
+        }
+
         function staffDateCell(p, field, iso, displayDate, opts) {
             opts = opts || {};
             var shown = displayDate || iso || '';
+            var noteHtml = staffNotePill(opts.note, opts.noteTitle);
             if (!shown) {
-                return staffDateInput(p, field, iso || '');
+                return staffDateInput(p, field, iso || '') + noteHtml;
             }
             var html = '<div class="staff-date-done">';
             html += '<div class="staff-date-value">' + esc(shown) + '</div>';
+            html += noteHtml;
             if (opts.fromMeeting) {
                 html += '<span class="meeting-attend-pill" title="From configured meeting';
                 if (opts.meetingId) html += ' #' + esc(String(opts.meetingId));
@@ -7251,7 +7274,8 @@ else:
             if (key === 'app') return s(a.app_date || (a.has_application ? 'On file' : '')).localeCompare(
                 s(b.app_date || (b.has_application ? 'On file' : '')));
             if (key === 'bg') return s(a.bg_date).localeCompare(s(b.bg_date));
-            if (key === 'video') return s(a.video_date).localeCompare(s(b.video_date));
+            if (key === 'video') return s(a.video_iso || a.video_date).localeCompare(
+                s(b.video_iso || b.video_date));
             if (key === 'inperson') return s(a.inperson_iso || a.inperson_date).localeCompare(
                 s(b.inperson_iso || b.inperson_date));
             if (key === 'handbook') return s(a.handbook_iso || a.handbook_date).localeCompare(
@@ -7329,7 +7353,7 @@ else:
                 return people.filter(function(p) { return !p.is_minor && !p.bg_date; });
             }
             if (filter === 'missing-video') {
-                return people.filter(function(p) { return !p.is_minor && !p.video_date; });
+                return people.filter(function(p) { return !p.video_date; });
             }
             if (filter === 'missing-app') {
                 return people.filter(function(p) { return !p.has_application; });
@@ -7353,7 +7377,7 @@ else:
                 { key: 'adults', label: 'All adults' },
                 { key: 'missing-app', label: 'Missing application' },
                 { key: 'missing-bc', label: 'Missing background check' },
-                { key: 'missing-video', label: 'Missing video training' },
+                { key: 'missing-video', label: 'Missing video / safety training' },
                 { key: 'missing-inperson-minor', label: 'Minors missing in-person training' },
                 { key: 'missing-inperson-adult', label: 'Adults missing in-person training' },
                 { key: 'missing-handbook', label: 'Adults missing handbook' }
@@ -7377,7 +7401,7 @@ else:
             if (filter === 'adults') return 'Awana Adult Volunteers';
             if (filter === 'missing-app') return 'Awana Missing Application';
             if (filter === 'missing-bc') return 'Awana Missing Background Check';
-            if (filter === 'missing-video') return 'Awana Missing Video Training';
+            if (filter === 'missing-video') return 'Awana Missing Video Safety Training';
             if (filter === 'missing-inperson-minor') return 'Awana Minors Missing Training';
             if (filter === 'missing-inperson-adult') return 'Awana Adults Missing Training';
             if (filter === 'missing-handbook') return 'Awana Missing Handbook';
@@ -7442,7 +7466,7 @@ else:
                 else if (filter === 'adults') emptyMsg = 'No adult volunteers.';
                 else if (filter === 'missing-app') emptyMsg = 'No volunteers missing an application.';
                 else if (filter === 'missing-bc') emptyMsg = 'No adults missing a background check.';
-                else if (filter === 'missing-video') emptyMsg = 'No adults missing video training.';
+                else if (filter === 'missing-video') emptyMsg = 'No volunteers missing video or safety training.';
                 else if (filter === 'missing-inperson-minor') emptyMsg = 'No minors missing in-person training.';
                 else if (filter === 'missing-inperson-adult') emptyMsg = 'No adults missing in-person training.';
                 else if (filter === 'missing-handbook') emptyMsg = 'No adults missing a handbook signature.';
@@ -7464,7 +7488,7 @@ else:
             if (key === 'staff') {
                 html += sortHeaderHtml('Application', 'app', sortKey, sortDir);
                 html += sortHeaderHtml('Background Check', 'bg', sortKey, sortDir);
-                html += sortHeaderHtml('Video Training', 'video', sortKey, sortDir);
+                html += sortHeaderHtml('Video / Safety Training', 'video', sortKey, sortDir);
                 html += sortHeaderHtml('In-Person Training', 'inperson', sortKey, sortDir);
                 html += sortHeaderHtml('Handbook', 'handbook', sortKey, sortDir);
             }
@@ -7483,7 +7507,10 @@ else:
                     html += '<td>' + esc(p.app_date || (p.has_application ? 'On file' : '')) + '</td>';
                     if (p.is_minor) {
                         html += '<td><span class="na-muted">not applicable</span></td>';
-                        html += '<td><span class="na-muted">not applicable</span></td>';
+                        html += '<td>' + staffDateCell(p, 'video', p.video_iso, p.video_date, {
+                            note: 'In-person safety',
+                            noteTitle: 'Minor_Child_Protection_Training_Date'
+                        }) + '</td>';
                     } else {
                         html += '<td>' + esc(p.bg_date || '') + '</td>';
                         html += '<td>' + esc(p.video_date || '') + '</td>';
@@ -7539,6 +7566,11 @@ else:
                         people[i].inperson_date = shown || iso;
                         people[i].inperson_from_meeting = false;
                         people[i].inperson_meeting_id = 0;
+                    } else if (field === 'video') {
+                        people[i].video_iso = iso;
+                        people[i].video_date = shown || iso;
+                        people[i].video_from_meeting = false;
+                        people[i].video_meeting_id = 0;
                     } else if (field === 'handbook') {
                         people[i].handbook_iso = iso;
                         people[i].handbook_date = shown || iso;
@@ -7658,20 +7690,22 @@ else:
                 if (mode === 'staff') {
                     header = [
                         'PeopleId', 'Last', 'First', 'Name', 'Age', 'Minor', 'Clubs', 'Email',
-                        'Application', 'Background Check', 'Video Training',
+                        'Application', 'Background Check', 'Video / Safety Training',
                         'In-Person Training', 'Handbook'
                     ];
                     people.forEach(function(p) {
                         var app = p.app_date || (p.has_application ? 'On file' : '');
                         var bg = p.is_minor ? 'n/a' : (p.bg_date || '');
-                        var video = p.is_minor ? 'n/a' : (p.video_date || '');
+                        var video = p.video_date || '';
+                        if (p.is_minor && video) video = video + ' (in-person safety)';
+                        var inperson = p.inperson_date || '';
                         var handbook = p.is_minor ? 'n/a' : (p.handbook_date || '');
                         rows.push([
                             p.people_id, p.last, p.first, p.name,
                             (p.age === 0 || p.age) ? p.age : '',
                             p.is_minor ? 'Yes' : 'No',
                             p.clubs_label || '', p.email,
-                            app, bg, video, p.inperson_date || '', handbook
+                            app, bg, video, inperson, handbook
                         ]);
                     });
                 } else if (mode === 'overview') {

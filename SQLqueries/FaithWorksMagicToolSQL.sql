@@ -4,8 +4,21 @@
 --          the single kept registration: most recent CompletedDate across both orgs (ties arbitrary).
 -- Uses new Registration Form architecture with subgroups for day/time and skill levels.
 -- Prep data for mail merge of volunteers who completed registration.
+-- Current members only: still enrolled on the registration involvement
+-- (not pending, not InActive 230, not Prospect 311).
 -- Author: FCC IT
 -- Date: 2026-04-23
+-- Updated: 2026-10-29 — current members only; add People ID.
+--
+-- Day, skill, and MC columns read subgroups (OrgMemMemTags).
+-- MC Project reads RegAnswer on the kept registration.
+-- Change those through PythonTools/faithworksRegAnswerSync. The member-dialog
+-- pencil writes RegAnswer only and leaves the subgroups stale, so this query
+-- would keep the old day and skill values.
+--
+-- JSON for an external app: save THIS file as a SQL Special Content script
+-- named FaithWorksMagicToolSQL, then call the Python script
+-- faithworksMagicToolJson (POST /PyScriptForm/faithworksMagicToolJson).
 --
 -- Subgroup Legend:
 --   Day/Time Subgroups: Mon00/01/02, Tue00/01/02, etc. (00=AM, 01=PM, 02=EVE)
@@ -67,6 +80,7 @@ SELECT
     rr.OrganizationId AS [Registration OrganizationId],
 
     -- General Info
+    p.PeopleId AS [People ID],
     p.FirstName AS [First],
     p.LastName AS [Last],
     ISNULL(p.PreferredName, p.NickName) AS [Goes By],
@@ -254,13 +268,15 @@ SELECT
 
 FROM RankedRegs rr
 JOIN dbo.People p ON p.PeopleId = rr.PeopleId
-OUTER APPLY (
+-- Current members of the registration involvement only
+CROSS APPLY (
     SELECT TOP 1 om.EnrollmentDate
     FROM dbo.OrganizationMembers om
     WHERE om.PeopleId = p.PeopleId
         AND om.OrganizationId = rr.OrganizationId
         AND ISNULL(om.Pending, 0) = 0
         AND om.MemberTypeId NOT IN (230, 311)  -- InActive, Prospect
+        AND om.EnrollmentDate <= @AsOfDate
     ORDER BY om.EnrollmentDate DESC
 ) omEnroll
 WHERE rr.rn = 1

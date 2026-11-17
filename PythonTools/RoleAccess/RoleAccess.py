@@ -1,0 +1,1344 @@
+#Roles=Admin
+# Script: RoleAccess.py
+# Purpose: Bird's-eye view of TouchPoint logins and roles, with grant, remove,
+#   and bulk updates for existing logins.
+# Author: Jake Pierson
+# Date: 2026-11-13
+#
+# Install: Special Content -> Python Scripts -> name RoleAccess
+# Run: /PyScriptForm/RoleAccess
+#
+# Admin only. Does not create logins. Does not edit what a role is allowed
+# to do (that stays on Admin -> Roles).
+#
+# Python cannot grant the same sensitive roles model.AddRole refuses:
+# Admin, Developer, Finance, FinanceAdmin, Delete, BackgroundCheck,
+# Membership, ManageTransactions, MemberDocs, Manager, Manager2,
+# ManageApplication. Remove still works. Grant those on Manage Users.
+#
+# Admin cannot be removed from the login you are using, and the church
+# must keep at least one Admin login.
+#
+# IronPython notes (TouchPoint embeds IronPython 2.7):
+#   - Use print without parentheses; except Exception, ex
+#   - Put UI in model.Form on GET (PyScriptForm ignores Output)
+#   - SQL params via model.DynamicData()
+#   - model.ExecuteSql is debug-only. Role rows are written with
+#     CMSDataContext.ExecuteCommand, then the CmsApi role cache is cleared
+#     so the change applies on the next request.
+#   - model.AddRole / model.RemoveRole update only the person's first login
+#     and AddRole will create a login when one is missing. This script
+#     targets UserId and only touches logins that already exist.
+
+import traceback
+import urllib
+
+SCRIPT_PATH = '/PyScriptForm/RoleAccess'
+BATCH_CAP = 500
+SEARCH_CAP = 40
+
+# Same names PythonModel.AddRole refuses, compared case-insensitively.
+BLOCKED_GRANT = {
+    'admin': 1,
+    'manageapplication': 1,
+    'backgroundcheck': 1,
+    'delete': 1,
+    'developer': 1,
+    'finance': 1,
+    'financeadmin': 1,
+    'manager': 1,
+    'manager2': 1,
+    'membership': 1,
+    'managetransactions': 1,
+    'memberdocs': 1,
+}
+
+BRAND = {
+    'black-pearl': '#001429',
+    'downriver': '#012B58',
+    'azure': '#019CFF',
+    'hawkes': '#CCEBFF',
+    'linen': '#F5F4E8',
+    'forest': '#005C3B',
+    'deep-copper': '#801D13',
+    'vermillion': '#E52300',
+    'crusta': '#FF7941',
+}
+
+USER_COLS = """
+    u.UserId,
+    u.PeopleId,
+    u.Username,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), NULLIF(LTRIM(RTRIM(u.Name2)), ''), u.Username) AS DisplayName,
+    CASE WHEN ISNULL(u.IsApproved, 0) = 1 THEN 1 ELSE 0 END AS IsApproved,
+    CASE WHEN ISNULL(u.IsLockedOut, 0) = 1 THEN 1 ELSE 0 END AS IsLockedOut
+"""
+
+GRANT_SQL = (
+    "INSERT INTO dbo.UserRole (UserId, RoleId) "
+    "SELECT {0}, r.RoleId FROM dbo.Roles r "
+    "WHERE r.RoleName = {1} "
+    "AND NOT EXISTS ("
+    "SELECT 1 FROM dbo.UserRole ur WHERE ur.UserId = {0} AND ur.RoleId = r.RoleId)"
+)
+
+REVOKE_SQL = (
+    "DELETE ur FROM dbo.UserRole ur "
+    "INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId "
+    "WHERE ur.UserId = {0} AND r.RoleName = {1}"
+)
+
+
+def _is_null(val):
+    if val is None:
+        return True
+    try:
+        from System import DBNull
+        if val is DBNull.Value:
+            return True
+    except:
+        pass
+    return False
+
+
+def _s(val, default=''):
+    if _is_null(val):
+        return default
+    try:
+        s = unicode(val).strip()
+    except:
+        try:
+            s = str(val).strip()
+        except:
+            return default
+    if s == '' or s == 'None' or s == 'null':
+        return default
+    return s
+
+
+def _i(val, default=0):
+    s = _s(val)
+    if not s:
+        return default
+    try:
+        return int(s)
+    except:
+        try:
+            return int(float(s))
+        except:
+            return default
+
+
+def _flag(val):
+    if val is True or val is False:
+        return bool(val)
+    s = _s(val).lower()
+    return s in ('1', 'true', 'yes')
+
+
+def _html(val):
+    s = _s(val)
+    return (s.replace('&', '&amp;')
+             .replace('<', '&lt;')
+             .replace('>', '&gt;')
+             .replace('"', '&quot;'))
+
+
+def _get(name, default=None):
+    try:
+        v = Data.GetValue(name)
+    except:
+        v = None
+    if _is_null(v):
+        return default
+    return v
+
+
+def _form_val(name, default=''):
+    v = _get(name, None)
+    if v is None:
+        return default
+    return _s(v, default)
+
+
+def _is_admin():
+    try:
+        return bool(model.UserIsInRole('Admin'))
+    except:
+        return False
+
+
+def _is_post():
+    try:
+        return _s(model.HttpMethod).lower() == 'post'
+    except:
+        return False
+
+
+def _dd():
+    return model.DynamicData()
+
+
+def _ex_msg(ex):
+    try:
+        msg = _s(ex.Message)
+        if msg:
+            return msg
+    except:
+        pass
+    return _s(ex)
+
+
+def _row(row, name, default=None):
+    try:
+        v = getattr(row, name)
+    except:
+        return default
+    if _is_null(v):
+        return default
+    return v
+
+
+def _actor():
+    try:
+        name = _s(model.UserName)
+    except:
+        name = ''
+    if not name:
+        return 'admin'
+    return name
+
+
+def _blocked(role_name):
+    # Compare one name at a time. A dict lookup with a non-ASCII role name
+    # can throw on IronPython 2.7.
+    key = _s(role_name).lower()
+    for name in BLOCKED_GRANT:
+        if key == name:
+            return True
+    return False
+
+
+def _query(sql, pairs=None):
+    if not pairs:
+        return list(q.QuerySql(sql))
+    p = _dd()
+    for name, val in pairs:
+        p.AddValue(name, '' if val is None else str(val))
+    return list(q.QuerySql(sql, p))
+
+
+def _view():
+    v = _form_val('view')
+    if v in ('role', 'person', 'empty'):
+        return v
+    return 'home'
+
+
+def _action():
+    if not _is_post():
+        return ''
+    a = _form_val('action')
+    if a in ('grant', 'revoke', 'grantfrom', 'grantroles', 'revokeroles'):
+        return a
+    return ''
+
+
+def _parse_ids(name):
+    raw = _s(_get(name, ''))
+    ids = []
+    seen = {}
+    for part in raw.replace(';', ',').split(','):
+        n = _i(part, 0)
+        if n > 0 and n not in seen:
+            seen[n] = 1
+            ids.append(n)
+    return ids
+
+
+def _id_csv(ids):
+    # Digits only. Built from ints parsed above, then spliced into IN (...).
+    parts = []
+    for n in ids:
+        if n > 0:
+            parts.append(str(int(n)))
+    return ','.join(parts)
+
+
+def _like_term(text):
+    s = _s(text)
+    s = s.replace('[', '[[]').replace('%', '[%]').replace('_', '[_]')
+    return '%' + s + '%'
+
+
+def _search_error(text):
+    s = _s(text)
+    if not s:
+        return ''
+    if s.isdigit():
+        return ''
+    if len(s) < 2:
+        return 'Enter at least 2 characters, or a people id or user id.'
+    return ''
+
+
+def _href(pairs):
+    bits = []
+    for key, val in pairs:
+        if val is None or _s(val) == '':
+            continue
+        try:
+            qv = urllib.quote(_s(val).encode('utf-8'))
+        except:
+            qv = urllib.quote(_s(val))
+        bits.append(urllib.quote(str(key)) + '=' + qv)
+    if not bits:
+        return SCRIPT_PATH
+    return SCRIPT_PATH + '?' + '&'.join(bits)
+
+
+def _styles():
+    css = """
+<style>
+.ra-root { max-width: 1100px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: #f5f5f5; box-sizing: border-box; }
+.ra-root * { box-sizing: border-box; }
+.ra-head { background: {{downriver}}; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+.ra-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
+.ra-head p { margin: 0; font-size: 14px; line-height: 1.45; color: {{hawkes}}; }
+.ra-nav { margin-top: 10px !important; }
+.ra-nav a { color: #fff; margin-right: 14px; }
+.ra-card { background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+.ra-card h2 { margin: 0 0 8px; font-size: 18px; color: {{downriver}}; }
+.ra-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.ra-tile { background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 12px 16px; min-width: 150px; text-decoration: none; color: inherit; }
+.ra-tile b { display: block; font-size: 22px; color: {{downriver}}; }
+.ra-tile span { font-size: 13px; }
+.ra-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.ra-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.ra-field input, .ra-field select { font: inherit; color: {{black-pearl}}; border: 1px solid #cfcabb; border-radius: 6px; padding: 7px 9px; min-width: 14em; background: #fff; }
+.ra-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ra-btn { font: inherit; border: 0; border-radius: 999px; padding: 8px 16px; cursor: pointer; }
+.ra-btn-primary { background: {{downriver}}; color: #fff; }
+.ra-btn-go { background: {{forest}}; color: #fff; }
+.ra-btn-danger { background: {{vermillion}}; color: #fff; }
+.ra-note { border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+.ra-note.ok { background: #e7f5ee; color: {{forest}}; }
+.ra-note.bad { background: #fdecea; color: {{deep-copper}}; }
+.ra-meta { font-size: 14px; margin: 0 0 10px; }
+.ra-meta a, .ra-card a, table.ra a { color: {{azure}}; text-decoration: none; }
+.ra-table-wrap { overflow-x: auto; }
+table.ra { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.ra th, table.ra td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
+table.ra th { font-size: 12px; letter-spacing: .02em; color: {{downriver}}; }
+.ra-pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; margin-left: 6px; }
+.ra-pill.lock { background: {{linen}}; color: {{crusta}}; }
+.ra-pill.off { background: #fdecea; color: {{deep-copper}}; }
+.ra-pill.block { background: {{hawkes}}; color: {{downriver}}; }
+.ra-muted { color: #667; }
+.ra-results { margin: 8px 0 0; padding-left: 18px; }
+.ra-results li { margin: 2px 0; }
+.ra-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 12px; }
+.ra-checks label { min-width: 220px; font-size: 14px; }
+.ra-filter { margin: 0 0 10px; }
+.ra-filter input { font: inherit; border: 1px solid #cfcabb; border-radius: 6px; padding: 7px 9px; min-width: 16em; }
+</style>
+"""
+    for key in BRAND.keys():
+        css = css.replace('{{' + key + '}}', BRAND[key])
+    return css
+
+
+def _script():
+    return """
+<script>
+function raCount(cls) {
+  var boxes = document.getElementsByClassName(cls);
+  var n = 0;
+  for (var i = 0; i < boxes.length; i++) {
+    if (boxes[i].checked && !boxes[i].disabled) n++;
+  }
+  return n;
+}
+function raAll(src, cls) {
+  var boxes = document.getElementsByClassName(cls);
+  for (var i = 0; i < boxes.length; i++) {
+    var el = boxes[i];
+    if (el.disabled) continue;
+    var row = el;
+    while (row && row.tagName !== 'TR' && row.tagName !== 'LABEL') row = row.parentNode;
+    if (row && row.style && row.style.display === 'none') continue;
+    el.checked = src.checked;
+  }
+}
+function raNeed(cls, msg) {
+  if (!raCount(cls)) { alert(msg); return false; }
+  return true;
+}
+function raRevoke(cls, isAdmin) {
+  var n = raCount(cls);
+  if (!n) { alert('Select at least one.'); return false; }
+  var msg = 'Remove this role from ' + n + ' login' + (n === 1 ? '' : 's') + '?';
+  if (isAdmin) msg += ' Your own Admin login stays, and the last Admin cannot be removed.';
+  return confirm(msg);
+}
+function raGrant(cls, roleName) {
+  var n = raCount(cls);
+  if (!n) { alert('Select at least one login.'); return false; }
+  return confirm('Grant ' + roleName + ' to ' + n + ' login' + (n === 1 ? '' : 's') + '?');
+}
+function raGrantRoles(cls) {
+  var n = raCount(cls);
+  if (!n) { alert('Select at least one role.'); return false; }
+  return confirm('Grant ' + n + ' role' + (n === 1 ? '' : 's') + ' to this login?');
+}
+function raRevokeRoles(cls) {
+  var n = raCount(cls);
+  if (!n) { alert('Select at least one role.'); return false; }
+  return confirm('Remove ' + n + ' role' + (n === 1 ? '' : 's') + ' from this login?');
+}
+function raGrantFrom(sel, roleName) {
+  var opt = sel.options[sel.selectedIndex];
+  if (!opt || !opt.value) { alert('Pick a role to copy from.'); return false; }
+  var fromName = opt.getAttribute('data-name') || opt.text;
+  return confirm('Grant ' + roleName + ' to every login in ' + fromName + ' that does not already have it? At most 500 are updated each time.');
+}
+function raNoEnter(e) {
+  e = e || window.event;
+  var code = e.keyCode || e.which;
+  if (code === 13) {
+    if (e.preventDefault) e.preventDefault();
+    return false;
+  }
+  return true;
+}
+function raFilter(input, tableId) {
+  var q = (input.value || '').toLowerCase();
+  var table = document.getElementById(tableId);
+  if (!table) return;
+  var rows = table.getElementsByTagName('tr');
+  for (var i = 1; i < rows.length; i++) {
+    var t = (rows[i].getAttribute('data-name') || '').toLowerCase();
+    rows[i].style.display = t.indexOf(q) < 0 ? 'none' : '';
+  }
+}
+function raFilterLabels(input, boxId) {
+  var q = (input.value || '').toLowerCase();
+  var box = document.getElementById(boxId);
+  if (!box) return;
+  var labels = box.getElementsByTagName('label');
+  for (var i = 0; i < labels.length; i++) {
+    var t = (labels[i].getAttribute('data-name') || '').toLowerCase();
+    labels[i].style.display = t.indexOf(q) < 0 ? 'none' : '';
+  }
+}
+</script>
+"""
+
+
+def _self_user_id():
+    name = ''
+    try:
+        name = _s(model.UserName)
+    except:
+        name = ''
+    if not name:
+        return 0
+    rows = _query(
+        "SELECT TOP 1 UserId FROM dbo.Users WHERE Username = @Username",
+        [('Username', name)])
+    if not rows:
+        return 0
+    return _i(_row(rows[0], 'UserId'), 0)
+
+
+def _admin_id_set():
+    rows = _query("""
+SELECT ur.UserId
+FROM dbo.UserRole ur
+INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+WHERE r.RoleName = 'Admin'
+""")
+    found = {}
+    for row in rows:
+        uid = _i(_row(row, 'UserId'), 0)
+        if uid > 0:
+            found[uid] = 1
+    return found
+
+
+def _admin_revoke_block(user_ids, self_id):
+    if self_id <= 0:
+        return 'Could not identify your login, so Admin was not changed.'
+    for uid in user_ids:
+        if uid == self_id:
+            return 'This tool will not remove Admin from the login you are using.'
+    admins = _admin_id_set()
+    drop = {}
+    for uid in user_ids:
+        drop[uid] = 1
+    left = 0
+    for uid in admins:
+        if uid not in drop:
+            left += 1
+    if left < 1:
+        return 'That would remove every Admin login. Leave at least one.'
+    return ''
+
+
+def _stats():
+    rows = _query("""
+SELECT
+  (SELECT COUNT(*) FROM dbo.Users) AS LoginCount,
+  (SELECT COUNT(*) FROM dbo.Roles) AS RoleCount,
+  (SELECT COUNT(*) FROM dbo.Users u
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.UserRole ur WHERE ur.UserId = u.UserId)) AS EmptyCount
+""")
+    if not rows:
+        return {'logins': 0, 'roles': 0, 'empty': 0}
+    row = rows[0]
+    return {
+        'logins': _i(_row(row, 'LoginCount'), 0),
+        'roles': _i(_row(row, 'RoleCount'), 0),
+        'empty': _i(_row(row, 'EmptyCount'), 0),
+    }
+
+
+def _all_roles():
+    return _query("""
+SELECT r.RoleId, r.RoleName, COUNT(ur.UserId) AS LoginCount
+FROM dbo.Roles r
+LEFT JOIN dbo.UserRole ur ON ur.RoleId = r.RoleId
+GROUP BY r.RoleId, r.RoleName
+ORDER BY r.RoleName
+""")
+
+
+def _role_by_id(role_id):
+    if role_id <= 0:
+        return None
+    rows = _query("""
+SELECT TOP 1 r.RoleId, r.RoleName,
+  (SELECT COUNT(*) FROM dbo.UserRole ur WHERE ur.RoleId = r.RoleId) AS LoginCount
+FROM dbo.Roles r
+WHERE r.RoleId = CAST(@RoleId AS int)
+""", [('RoleId', role_id)])
+    if not rows:
+        return None
+    return rows[0]
+
+
+def _users_by_ids(ids):
+    csv = _id_csv(ids)
+    if not csv:
+        return []
+    sql = """
+SELECT
+""" + USER_COLS + """
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE u.UserId IN (""" + csv + """)
+ORDER BY DisplayName, u.Username, u.UserId
+"""
+    return list(q.QuerySql(sql))
+
+
+def _user_by_id(user_id):
+    if user_id <= 0:
+        return None
+    rows = _query("""
+SELECT TOP 1
+""" + USER_COLS + """
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE u.UserId = CAST(@UserId AS int)
+""", [('UserId', user_id)])
+    if not rows:
+        return None
+    return rows[0]
+
+
+def _role_members(role_id):
+    total_rows = _query("""
+SELECT COUNT(*) AS Cnt
+FROM dbo.UserRole ur
+WHERE ur.RoleId = CAST(@RoleId AS int)
+""", [('RoleId', role_id)])
+    total = _i(_row(total_rows[0], 'Cnt'), 0) if total_rows else 0
+    rows = _query("""
+SELECT TOP """ + str(BATCH_CAP) + """
+""" + USER_COLS + """
+FROM dbo.UserRole ur
+INNER JOIN dbo.Users u ON u.UserId = ur.UserId
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE ur.RoleId = CAST(@RoleId AS int)
+ORDER BY DisplayName, u.Username, u.UserId
+""", [('RoleId', role_id)])
+    return rows, total
+
+
+def _search_logins(text, role_id):
+    term = _s(text)[:80]
+    rows = _query("""
+SELECT TOP """ + str(SEARCH_CAP) + """
+""" + USER_COLS + """,
+  CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.UserRole ur
+    WHERE ur.UserId = u.UserId AND ur.RoleId = CAST(@RoleId AS int)
+  ) THEN 1 ELSE 0 END AS HasRole
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE u.Username LIKE @Like
+   OR p.Name LIKE @Like
+   OR p.Name2 LIKE @Like
+   OR u.Name LIKE @Like
+   OR u.Name2 LIKE @Like
+   OR CAST(u.UserId AS varchar(20)) = @Exact
+   OR CAST(ISNULL(u.PeopleId, 0) AS varchar(20)) = @Exact
+ORDER BY DisplayName, u.Username, u.UserId
+""", [('Like', _like_term(term)), ('Exact', term), ('RoleId', role_id if role_id > 0 else 0)])
+    return rows
+
+
+def _empty_logins():
+    total_rows = _query("""
+SELECT COUNT(*) AS Cnt
+FROM dbo.Users u
+WHERE NOT EXISTS (SELECT 1 FROM dbo.UserRole ur WHERE ur.UserId = u.UserId)
+""")
+    total = _i(_row(total_rows[0], 'Cnt'), 0) if total_rows else 0
+    rows = _query("""
+SELECT TOP """ + str(BATCH_CAP) + """
+""" + USER_COLS + """
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE NOT EXISTS (SELECT 1 FROM dbo.UserRole ur WHERE ur.UserId = u.UserId)
+ORDER BY DisplayName, u.Username, u.UserId
+""")
+    return rows, total
+
+
+def _held_roles(user_id):
+    return _query("""
+SELECT r.RoleId, r.RoleName
+FROM dbo.UserRole ur
+INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+WHERE ur.UserId = CAST(@UserId AS int)
+ORDER BY r.RoleName
+""", [('UserId', user_id)])
+
+
+def _missing_from_role(from_id, target_id):
+    total_rows = _query("""
+SELECT COUNT(*) AS Cnt
+FROM dbo.UserRole ur
+WHERE ur.RoleId = CAST(@FromId AS int)
+  AND NOT EXISTS (
+    SELECT 1 FROM dbo.UserRole has
+    WHERE has.UserId = ur.UserId AND has.RoleId = CAST(@TargetId AS int)
+  )
+""", [('FromId', from_id), ('TargetId', target_id)])
+    total = _i(_row(total_rows[0], 'Cnt'), 0) if total_rows else 0
+    rows = _query("""
+SELECT TOP """ + str(BATCH_CAP) + """
+""" + USER_COLS + """
+FROM dbo.UserRole ur
+INNER JOIN dbo.Users u ON u.UserId = ur.UserId
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+WHERE ur.RoleId = CAST(@FromId AS int)
+  AND NOT EXISTS (
+    SELECT 1 FROM dbo.UserRole has
+    WHERE has.UserId = u.UserId AND has.RoleId = CAST(@TargetId AS int)
+  )
+ORDER BY DisplayName, u.Username, u.UserId
+""", [('FromId', from_id), ('TargetId', target_id)])
+    return rows, total
+
+
+def _writable_db():
+    # model.ExecuteSql only runs when TouchPoint is in debug.
+    from System import Array, Object, Type
+    from System.Reflection import BindingFlags
+    t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        try:
+            import clr
+            clr.AddReference('CmsData')
+        except:
+            pass
+        t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        raise Exception('Could not load CMSDataContext.')
+    host = _s(model.DatabaseName)
+    if not host:
+        raise Exception('Could not read the church database name.')
+    flags = BindingFlags.Public | BindingFlags.Static
+    chosen = None
+    for m in t.GetMethods(flags):
+        if m.Name != 'Create':
+            continue
+        ps = m.GetParameters()
+        if len(ps) == 2 and _s(ps[1].ParameterType.FullName) == 'System.Boolean':
+            chosen = m
+            break
+    if chosen is None:
+        raise Exception('Could not find CMSDataContext.Create.')
+    args = Array[Object]([host, False])
+    db = chosen.Invoke(None, args)
+    if db is None:
+        raise Exception('Could not open a writable database connection.')
+    return db
+
+
+def _log_change(db, actor, verb, role_name, row):
+    who = _s(_row(row, 'Username'), 'user ' + str(_i(_row(row, 'UserId'), 0)))
+    text = 'RoleAccess: ' + actor + ' ' + verb + ' ' + role_name + ' for ' + who
+    if len(text) > 180:
+        text = text[:180]
+    try:
+        db.LogActivity(text)
+    except:
+        pass
+
+
+def _clear_user_caches(db, user_ids):
+    # Same call PythonModel uses after AddRole / RemoveRole. Queued, so a
+    # failed clear is logged in Elmah and the role row is still saved.
+    unique = []
+    seen = {}
+    for uid in user_ids:
+        if uid > 0 and uid not in seen:
+            seen[uid] = 1
+            unique.append(uid)
+    if not unique:
+        return ''
+    try:
+        import clr
+        clr.AddReference('System.Configuration')
+        clr.AddReference('CmsData')
+        from System.Configuration import ConfigurationManager
+        from CmsData.Extensions import UseCmsApi
+        cms = _s(ConfigurationManager.AppSettings['CmsApiUrl'])
+    except Exception, ex:
+        return 'Saved. The role cache was not cleared (' + _ex_msg(ex) + '). They may keep the old roles until that cache expires.'
+    if not cms:
+        return 'Saved. CmsApiUrl is not set, so the role cache was not cleared.'
+    if cms[-1:] != '/':
+        cms = cms + '/'
+    failed = 0
+    for uid in unique:
+        try:
+            UseCmsApi.UseCmsApiHelperQueued(
+                db, cms + 'api/v1/Cache/Clear/Users/' + str(int(uid)), 'POST', '')
+        except:
+            failed += 1
+    if failed:
+        return 'Saved. Cache clear failed for ' + str(failed) + ' login(s). They may keep the old roles until the cache expires.'
+    return ''
+
+
+def _apply(db, mode, role_name, rows, actor):
+    changed_ids = []
+    changed = []
+    already = []
+    errors = []
+    sql = GRANT_SQL if mode == 'grant' else REVOKE_SQL
+    verb = 'granted' if mode == 'grant' else 'removed'
+    for row in rows:
+        uid = _i(_row(row, 'UserId'), 0)
+        label = _person_label(row)
+        if uid <= 0:
+            continue
+        try:
+            n = db.ExecuteCommand(sql, int(uid), role_name)
+        except Exception, ex:
+            errors.append(label + ' (' + _ex_msg(ex) + ')')
+            continue
+        if n > 0:
+            changed_ids.append(uid)
+            changed.append(label)
+            _log_change(db, actor, verb, role_name, row)
+        else:
+            already.append(label)
+    cache_note = _clear_user_caches(db, changed_ids) if changed_ids else ''
+    return changed, already, errors, cache_note
+
+
+def _person_label(row):
+    name = _s(_row(row, 'DisplayName'), '')
+    user = _s(_row(row, 'Username'), '')
+    if name and user and name != user:
+        return name + ' (' + user + ')'
+    if name:
+        return name
+    if user:
+        return user
+    return 'user ' + str(_i(_row(row, 'UserId'), 0))
+
+
+def _list_note(kind, lead, bits):
+    if not bits and not lead:
+        return ''
+    html = '<div class="ra-note ' + kind + '">' + _html(lead)
+    if bits:
+        shown = bits[:15]
+        html += '<ul class="ra-results">'
+        for bit in shown:
+            html += '<li>' + _html(bit) + '</li>'
+        extra = len(bits) - len(shown)
+        if extra > 0:
+            html += '<li>and ' + str(extra) + ' more</li>'
+        html += '</ul>'
+    html += '</div>'
+    return html
+
+
+def _run_writes(plans):
+    # plans: list of (mode, role_name, rows)
+    db = None
+    notes = []
+    try:
+        db = _writable_db()
+        actor = _actor()
+        for mode, role_name, rows in plans:
+            if not rows:
+                continue
+            changed, already, errors, cache_note = _apply(db, mode, role_name, rows, actor)
+            if mode == 'grant':
+                if changed:
+                    notes.append(_list_note('ok', 'Granted ' + role_name + ' to ' + str(len(changed)) + '.', changed))
+                if already:
+                    notes.append(_list_note('ok', str(len(already)) + ' already had ' + role_name + '.', already))
+            else:
+                if changed:
+                    notes.append(_list_note('ok', 'Removed ' + role_name + ' from ' + str(len(changed)) + '.', changed))
+                if already:
+                    notes.append(_list_note('ok', str(len(already)) + ' did not have ' + role_name + '.', already))
+            if errors:
+                notes.append(_list_note('bad', 'Could not update ' + str(len(errors)) + '.', errors))
+            if cache_note:
+                notes.append('<div class="ra-note bad">' + _html(cache_note) + '</div>')
+    finally:
+        if db is not None:
+            db.Dispose()
+    return ''.join(notes)
+
+
+def _guarded_role(role_id):
+    role = _role_by_id(role_id)
+    if role is None:
+        return None, 'That role does not exist.'
+    return role, ''
+
+
+def _prepare(action, self_id):
+    # Returns (error, plans). plans is empty when there is nothing to write.
+    if action == 'grant':
+        role, err = _guarded_role(_i(_form_val('roleid'), 0))
+        if err:
+            return err, []
+        name = _s(_row(role, 'RoleName'))
+        if _blocked(name):
+            return name + ' cannot be granted from this script. Use Manage Users.', []
+        ids = _parse_ids('userids')
+        if not ids:
+            return 'Select at least one login.', []
+        if len(ids) > BATCH_CAP:
+            return 'Select at most ' + str(BATCH_CAP) + ' logins at a time.', []
+        rows = _users_by_ids(ids)
+        if not rows:
+            return 'None of those logins exist.', []
+        return '', [('grant', name, rows)]
+
+    if action == 'revoke':
+        role, err = _guarded_role(_i(_form_val('roleid'), 0))
+        if err:
+            return err, []
+        name = _s(_row(role, 'RoleName'))
+        ids = _parse_ids('userids')
+        if not ids:
+            return 'Select at least one login.', []
+        if len(ids) > BATCH_CAP:
+            return 'Select at most ' + str(BATCH_CAP) + ' logins at a time.', []
+        if name.lower() == 'admin':
+            block = _admin_revoke_block(ids, self_id)
+            if block:
+                return block, []
+        rows = _users_by_ids(ids)
+        if not rows:
+            return 'None of those logins exist.', []
+        return '', [('revoke', name, rows)]
+
+    if action == 'grantfrom':
+        role, err = _guarded_role(_i(_form_val('roleid'), 0))
+        if err:
+            return err, []
+        name = _s(_row(role, 'RoleName'))
+        if _blocked(name):
+            return name + ' cannot be granted from this script. Use Manage Users.', []
+        from_id = _i(_form_val('fromroleid'), 0)
+        source, src_err = _guarded_role(from_id)
+        if src_err:
+            return 'Pick a role to copy from.', []
+        if from_id == _i(_row(role, 'RoleId'), 0):
+            return 'Pick a different role to copy from.', []
+        rows, total = _missing_from_role(from_id, _i(_row(role, 'RoleId'), 0))
+        src_name = _s(_row(source, 'RoleName'))
+        if _i(_row(source, 'LoginCount'), 0) <= 0:
+            return src_name + ' has no logins.', []
+        if total <= 0:
+            return 'Everyone in ' + src_name + ' already has ' + name + '.', []
+        return '', [('grant', name, rows)]
+
+    if action in ('grantroles', 'revokeroles'):
+        user = _user_by_id(_i(_form_val('userid'), 0))
+        if user is None:
+            return 'That login does not exist.', []
+        role_ids = _parse_ids('roleids')
+        if not role_ids:
+            return 'Select at least one role.', []
+        if len(role_ids) > BATCH_CAP:
+            return 'Select at most ' + str(BATCH_CAP) + ' roles at a time.', []
+        uid = _i(_row(user, 'UserId'), 0)
+        mode = 'grant' if action == 'grantroles' else 'revoke'
+        plans = []
+        refused = []
+        for rid in role_ids:
+            role, err = _guarded_role(rid)
+            if err:
+                refused.append('Role ' + str(rid) + ' does not exist.')
+                continue
+            name = _s(_row(role, 'RoleName'))
+            if mode == 'grant' and _blocked(name):
+                refused.append(name + ' cannot be granted from this script. Use Manage Users.')
+                continue
+            if mode == 'revoke' and name.lower() == 'admin':
+                block = _admin_revoke_block([uid], self_id)
+                if block:
+                    refused.append(block)
+                    continue
+            plans.append((mode, name, [user]))
+        if refused and not plans:
+            return ' '.join(refused), []
+        # Stash refused lines on the plans list by returning them as an error
+        # only when nothing was granted. Mixed results are reported after write.
+        return ('REFUSED:' + ' '.join(refused)) if refused else '', plans
+
+    return '', []
+
+
+def _head():
+    html = '<div class="ra-head"><h1>Role access</h1>'
+    html += '<p>See which logins hold which roles, then grant or remove them. '
+    html += 'Bulk actions update existing logins only. '
+    html += 'Admin stays on your own login, and the church keeps at least one Admin. '
+    html += 'Sensitive roles such as Admin, Finance, and Developer are granted on Manage Users.</p>'
+    html += '<p class="ra-nav">'
+    html += '<a href="' + SCRIPT_PATH + '">All roles</a>'
+    html += '<a href="' + _href([('view', 'person')]) + '">Find a login</a>'
+    html += '<a href="' + _href([('view', 'empty')]) + '">No roles</a>'
+    html += '<a href="/Users" target="_blank" rel="noopener">Manage Users</a>'
+    html += '</p></div>'
+    return html
+
+
+def _status_pills(row):
+    html = ''
+    if _flag(_row(row, 'IsLockedOut')):
+        html += '<span class="ra-pill lock">Locked</span>'
+    if not _flag(_row(row, 'IsApproved')):
+        html += '<span class="ra-pill off">Not approved</span>'
+    return html
+
+
+def _people_cell(row):
+    pid = _i(_row(row, 'PeopleId'), 0)
+    if pid <= 0:
+        return '<span class="ra-muted">—</span>'
+    return '<a href="/Person2/' + str(pid) + '" target="_blank" rel="noopener">' + str(pid) + '</a>'
+
+
+def _user_table(rows, box_class, protect_id=0):
+    table_id = (box_class + '-table') if box_class else 'ra-people'
+    html = '<div class="ra-table-wrap"><table class="ra" id="' + table_id + '"><thead><tr>'
+    if box_class:
+        html += '<th><input type="checkbox" onclick="raAll(this, \'' + box_class + '\')" title="Select all" /></th>'
+    html += '<th>Name</th><th>Username</th><th>People ID</th><th>Status</th>'
+    html += '</tr></thead><tbody>'
+    for row in rows:
+        uid = _i(_row(row, 'UserId'), 0)
+        label = _person_label(row)
+        pills = _status_pills(row)
+        html += '<tr data-name="' + _html(label + ' ' + _s(_row(row, 'Username'))) + '">'
+        if box_class:
+            disabled = ''
+            if box_class == 'ra-has' and _flag(_row(row, 'HasRole')):
+                disabled = ' disabled="disabled"'
+            if protect_id > 0 and uid == protect_id:
+                disabled = ' disabled="disabled"'
+            html += '<td><input class="' + box_class + '" type="checkbox" name="userids" value="' + str(uid) + '"' + disabled + ' /></td>'
+        html += '<td><a href="' + _href([('view', 'person'), ('user', uid)]) + '">' + _html(_row(row, 'DisplayName')) + '</a>'
+        if protect_id > 0 and uid == protect_id:
+            html += '<span class="ra-pill block">Your login</span>'
+        if box_class == 'ra-has' and _flag(_row(row, 'HasRole')):
+            html += '<span class="ra-pill block">Has role</span>'
+        html += '</td>'
+        html += '<td>' + _html(_row(row, 'Username')) + '</td>'
+        html += '<td>' + _people_cell(row) + '</td>'
+        html += '<td>' + (pills if pills else '<span class="ra-muted">—</span>') + '</td>'
+        html += '</tr>'
+    html += '</tbody></table></div>'
+    return html
+
+
+def _home(stats, roles):
+    html = '<div class="ra-tiles">'
+    html += '<div class="ra-tile"><b>' + str(stats['logins']) + '</b><span>Logins</span></div>'
+    html += '<div class="ra-tile"><b>' + str(stats['roles']) + '</b><span>Roles</span></div>'
+    html += '<a class="ra-tile" href="' + _href([('view', 'empty')]) + '"><b>' + str(stats['empty']) + '</b><span>Logins with no roles</span></a>'
+    html += '</div>'
+    html += '<div class="ra-card">'
+    html += '<h2>Roles</h2>'
+    html += '<p class="ra-meta">Open a role to see who has it, remove it, or grant it to other logins.</p>'
+    html += '<div class="ra-filter"><input type="text" placeholder="Filter roles" onkeyup="raFilter(this, \'ra-roles\')" /></div>'
+    html += '<div class="ra-table-wrap"><table class="ra" id="ra-roles"><thead><tr>'
+    html += '<th>Role</th><th>Logins</th></tr></thead><tbody>'
+    for row in roles:
+        rid = _i(_row(row, 'RoleId'), 0)
+        name = _s(_row(row, 'RoleName'))
+        html += '<tr data-name="' + _html(name) + '">'
+        html += '<td><a href="' + _href([('view', 'role'), ('roleid', rid)]) + '">' + _html(name) + '</a>'
+        if _blocked(name):
+            html += '<span class="ra-pill block">Grant on Manage Users</span>'
+        html += '</td>'
+        html += '<td>' + str(_i(_row(row, 'LoginCount'), 0)) + '</td>'
+        html += '</tr>'
+    html += '</tbody></table></div></div>'
+    return html
+
+
+def _role_page(role, members, member_total, matches, q, roles, self_id):
+    rid = _i(_row(role, 'RoleId'), 0)
+    name = _s(_row(role, 'RoleName'))
+    blocked = _blocked(name)
+    is_admin_role = name.lower() == 'admin'
+    protect_id = self_id if is_admin_role else 0
+    html = '<div class="ra-card">'
+    html += '<h2>' + _html(name) + '</h2>'
+    html += '<p class="ra-meta">' + str(_i(_row(role, 'LoginCount'), 0)) + ' login'
+    html += '' if _i(_row(role, 'LoginCount'), 0) == 1 else 's'
+    html += '. <a href="/Roles/' + str(rid) + '" target="_blank" rel="noopener">Role settings</a>'
+    html += ' shows what this role can do.</p>'
+    if blocked:
+        html += '<p class="ra-meta">This script will not grant ' + _html(name) + '. Use <a href="/Users" target="_blank" rel="noopener">Manage Users</a>. Removing it here is allowed.</p>'
+    if member_total > len(members):
+        html += '<p class="ra-meta">Showing the first ' + str(len(members)) + ' of ' + str(member_total) + ', alphabetically. Remove these, then open the role again for the rest.</p>'
+    if not members:
+        html += '<p class="ra-meta">Nobody has this role.</p>'
+    else:
+        html += '<form method="post" action="' + SCRIPT_PATH + '" onsubmit="return raRevoke(\'ra-mem\', ' + ('true' if is_admin_role else 'false') + ');">'
+        html += '<input type="hidden" name="view" value="role" />'
+        html += '<input type="hidden" name="action" value="revoke" />'
+        html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+        html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
+        html += '<div class="ra-filter"><input type="text" placeholder="Filter people" onkeyup="raFilter(this, \'ra-mem-table\')" onkeydown="return raNoEnter(event)" /></div>'
+        html += _user_table(members, 'ra-mem', protect_id)
+        html += '<div class="ra-actions" style="margin-top:12px">'
+        html += '<button type="submit" class="ra-btn ra-btn-danger">Remove from selected</button>'
+        html += '</div></form>'
+    html += '</div>'
+
+    html += '<div class="ra-card"><h2>Grant ' + _html(name) + '</h2>'
+    if blocked:
+        html += '<p class="ra-meta">Grant this role on <a href="/Users" target="_blank" rel="noopener">Manage Users</a>.</p>'
+    else:
+        html += '<form method="get" action="' + SCRIPT_PATH + '">'
+        html += '<input type="hidden" name="view" value="role" />'
+        html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+        html += '<div class="ra-row">'
+        html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
+        html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
+        html += '</div></form>'
+        if q:
+            if not matches:
+                html += '<p class="ra-meta">No logins matched.</p>'
+            else:
+                html += '<form method="post" action="' + SCRIPT_PATH + '" style="margin-top:12px" data-role="' + _html(name) + '" onsubmit="return raGrant(\'ra-has\', this.getAttribute(\'data-role\'));">'
+                html += '<input type="hidden" name="view" value="role" />'
+                html += '<input type="hidden" name="action" value="grant" />'
+                html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+                html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
+                html += '<p class="ra-meta">People who already have the role are marked and cannot be selected.</p>'
+                html += _user_table(matches, 'ra-has')
+                html += '<div class="ra-actions" style="margin-top:12px">'
+                html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
+                html += '</div></form>'
+        html += '<form method="post" action="' + SCRIPT_PATH + '" style="margin-top:16px" data-role="' + _html(name) + '" onsubmit="return raGrantFrom(this.fromroleid, this.getAttribute(\'data-role\'));">'
+        html += '<input type="hidden" name="view" value="role" />'
+        html += '<input type="hidden" name="action" value="grantfrom" />'
+        html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+        html += '<div class="ra-row">'
+        html += '<label class="ra-field">Also grant to everyone in<select name="fromroleid">'
+        html += '<option value="">Choose a role</option>'
+        for other in roles:
+            oid = _i(_row(other, 'RoleId'), 0)
+            if oid == rid:
+                continue
+            oname = _s(_row(other, 'RoleName'))
+            count = _i(_row(other, 'LoginCount'), 0)
+            html += '<option value="' + str(oid) + '" data-name="' + _html(oname) + '">'
+            html += _html(oname) + ' (' + str(count) + ')</option>'
+        html += '</select></label>'
+        html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-go">Grant to that role</button></div>'
+        html += '</div>'
+        html += '<p class="ra-meta">People who already have ' + _html(name) + ' are skipped. At most ' + str(BATCH_CAP) + ' logins are updated each time. Run it again if more remain.</p>'
+        html += '</form>'
+    html += '</div>'
+    return html
+
+
+def _role_checks(rows, box_class, box_id, disable_blocked, disable_admin, self_holds_admin):
+    html = '<div class="ra-filter"><input type="text" placeholder="Filter roles" onkeyup="raFilterLabels(this, \'' + box_id + '\')" onkeydown="return raNoEnter(event)" /></div>'
+    html += '<div class="ra-checks" id="' + box_id + '">'
+    for row in rows:
+        rid = _i(_row(row, 'RoleId'), 0)
+        name = _s(_row(row, 'RoleName'))
+        disabled = False
+        extra = ''
+        if disable_blocked and _blocked(name):
+            disabled = True
+            extra = '<span class="ra-pill block">Manage Users</span>'
+        if disable_admin and name.lower() == 'admin' and self_holds_admin:
+            disabled = True
+            extra = '<span class="ra-pill block">Your login</span>'
+        html += '<label data-name="' + _html(name) + '">'
+        html += '<input class="' + box_class + '" type="checkbox" name="roleids" value="' + str(rid) + '"'
+        if disabled:
+            html += ' disabled="disabled"'
+        html += ' /> ' + _html(name) + extra + '</label>'
+    html += '</div>'
+    return html
+
+
+def _person_page(user, held, roles, q, self_id):
+    html = '<div class="ra-card">'
+    html += '<form method="get" action="' + SCRIPT_PATH + '">'
+    html += '<input type="hidden" name="view" value="person" />'
+    html += '<div class="ra-row">'
+    html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
+    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
+    html += '</div></form>'
+    html += '</div>'
+    if user is None:
+        if q:
+            html += '<div class="ra-card"><p class="ra-meta">No logins matched. Search stays on this page until you open one.</p></div>'
+        else:
+            html += '<div class="ra-card"><p class="ra-meta">Search by name, username, people id, or user id.</p></div>'
+        return html
+
+    uid = _i(_row(user, 'UserId'), 0)
+    html += '<div class="ra-card">'
+    html += '<h2>' + _html(_row(user, 'DisplayName')) + '</h2>'
+    html += '<p class="ra-meta">' + _html(_row(user, 'Username'))
+    pid = _i(_row(user, 'PeopleId'), 0)
+    if pid > 0:
+        html += ' · <a href="/Person2/' + str(pid) + '" target="_blank" rel="noopener">People ' + str(pid) + '</a>'
+    html += _status_pills(user)
+    html += '</p>'
+
+    held_ids = {}
+    for row in held:
+        held_ids[_i(_row(row, 'RoleId'), 0)] = 1
+
+    html += '<h2>Roles they have</h2>'
+    if not held:
+        html += '<p class="ra-meta">This login has no roles.</p>'
+    else:
+        html += '<form method="post" action="' + SCRIPT_PATH + '" onsubmit="return raRevokeRoles(\'ra-held\');">'
+        html += '<input type="hidden" name="view" value="person" />'
+        html += '<input type="hidden" name="action" value="revokeroles" />'
+        html += '<input type="hidden" name="userid" value="' + str(uid) + '" />'
+        html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
+        self_holds = uid == self_id
+        html += _role_checks(held, 'ra-held', 'ra-held-box', False, True, self_holds)
+        html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-danger">Remove selected</button></div>'
+        html += '</form>'
+
+    others = []
+    for row in roles:
+        if _i(_row(row, 'RoleId'), 0) not in held_ids:
+            others.append(row)
+    html += '<h2 style="margin-top:18px">Add roles</h2>'
+    if not others:
+        html += '<p class="ra-meta">This login already has every role.</p>'
+    else:
+        html += '<form method="post" action="' + SCRIPT_PATH + '" onsubmit="return raGrantRoles(\'ra-add\');">'
+        html += '<input type="hidden" name="view" value="person" />'
+        html += '<input type="hidden" name="action" value="grantroles" />'
+        html += '<input type="hidden" name="userid" value="' + str(uid) + '" />'
+        html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
+        html += _role_checks(others, 'ra-add', 'ra-add-box', True, False, False)
+        html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-go">Grant selected</button></div>'
+        html += '</form>'
+    html += '</div>'
+    return html
+
+
+def _person_results(rows, q):
+    html = '<div class="ra-card">'
+    html += '<form method="get" action="' + SCRIPT_PATH + '">'
+    html += '<input type="hidden" name="view" value="person" />'
+    html += '<div class="ra-row">'
+    html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
+    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
+    html += '</div></form>'
+    html += '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '. Open one to change roles.</p>'
+    html += _user_table(rows, '')
+    html += '</div>'
+    return html
+
+
+def _empty_page(rows, total, roles):
+    html = '<div class="ra-card">'
+    html += '<h2>Logins with no roles</h2>'
+    if total <= 0:
+        html += '<p class="ra-meta">Every login has at least one role.</p></div>'
+        return html
+    html += '<p class="ra-meta">' + str(total) + ' login' + ('' if total == 1 else 's') + ' with no roles.</p>'
+    if total > len(rows):
+        html += '<p class="ra-meta">Showing the first ' + str(len(rows)) + '. Grant a role, then open this page again for the rest.</p>'
+    html += '<form method="post" action="' + SCRIPT_PATH + '" onsubmit="if(!this.roleid.value){alert(\'Choose a role.\');return false;}return raGrant(\'ra-empty\', this.roleid.options[this.roleid.selectedIndex].text);">'
+    html += '<input type="hidden" name="view" value="empty" />'
+    html += '<input type="hidden" name="action" value="grant" />'
+    html += '<div class="ra-row" style="margin-bottom:12px">'
+    html += '<label class="ra-field">Grant a role<select name="roleid">'
+    html += '<option value="">Choose a role</option>'
+    for row in roles:
+        name = _s(_row(row, 'RoleName'))
+        if _blocked(name):
+            continue
+        rid = _i(_row(row, 'RoleId'), 0)
+        html += '<option value="' + str(rid) + '">' + _html(name) + '</option>'
+    html += '</select></label></div>'
+    html += '<div class="ra-filter"><input type="text" placeholder="Filter people" onkeyup="raFilter(this, \'ra-empty-table\')" onkeydown="return raNoEnter(event)" /></div>'
+    html += _user_table(rows, 'ra-empty')
+    html += '<div class="ra-actions" style="margin-top:12px">'
+    html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
+    html += '</div></form></div>'
+    return html
+
+
+def _page(view, notice, error, body):
+    html = _styles()
+    html += '<div class="ra-root">'
+    html += _head()
+    if error:
+        html += '<div class="ra-note bad">' + _html(error) + '</div>'
+    if notice:
+        html += notice
+    html += body
+    html += _script()
+    html += '</div>'
+    return html
+
+
+def _show(html):
+    if _is_post():
+        print html
+    else:
+        model.Form = html
+
+
+def _error_page(ex):
+    html = _styles()
+    html += '<div class="ra-root"><div class="ra-head"><h1>Role access</h1>'
+    html += '<p>The page failed before it could finish.</p></div>'
+    html += '<div class="ra-card"><pre style="white-space:pre-wrap;font-size:12px">'
+    try:
+        html += _html(traceback.format_exc())
+    except:
+        html += _html(_ex_msg(ex))
+    html += '</pre></div></div>'
+    return html
+
+
+model.Header = 'Role access'
+model.Title = 'Role access'
+
+try:
+    if not _is_admin():
+        _show(_styles() + '<div class="ra-root"><div class="ra-note bad">Admin role is required.</div></div>')
+    else:
+        view = _view()
+        action = _action()
+        q = _form_val('q')[:80]
+        notice = ''
+        error = ''
+        search_err = _search_error(q)
+        if search_err and action == '':
+            error = search_err
+            q = ''
+        if action:
+            self_id = _self_user_id()
+            err, plans = _prepare(action, self_id)
+            refused = ''
+            if err.startswith('REFUSED:'):
+                refused = err[8:]
+                err = ''
+            if err:
+                error = err
+            elif plans:
+                notice = _run_writes(plans)
+                if action == 'grantfrom':
+                    try:
+                        role = _role_by_id(_i(_form_val('roleid'), 0))
+                        source = _role_by_id(_i(_form_val('fromroleid'), 0))
+                        if role is not None and source is not None:
+                            _left_rows, left = _missing_from_role(
+                                _i(_row(source, 'RoleId'), 0), _i(_row(role, 'RoleId'), 0))
+                            if left > 0:
+                                notice += '<div class="ra-note ok">' + str(left) + ' login'
+                                notice += '' if left == 1 else 's'
+                                notice += ' in ' + _html(_s(_row(source, 'RoleName'))) + ' still do not have '
+                                notice += _html(_s(_row(role, 'RoleName'))) + '. Run it again to continue.</div>'
+                    except:
+                        pass
+            if refused:
+                notice += '<div class="ra-note bad">' + _html(refused) + '</div>'
+
+        self_id = _self_user_id()
+        if view == 'role':
+            role = _role_by_id(_i(_form_val('roleid'), 0))
+            if role is None:
+                body = '<div class="ra-card"><p class="ra-meta">That role does not exist.</p></div>'
+            else:
+                members, member_total = _role_members(_i(_row(role, 'RoleId'), 0))
+                matches = []
+                if q and not _blocked(_s(_row(role, 'RoleName'))):
+                    matches = _search_logins(q, _i(_row(role, 'RoleId'), 0))
+                body = _role_page(role, members, member_total, matches, q, _all_roles(), self_id)
+        elif view == 'person':
+            user_id = _i(_form_val('user'), 0)
+            if user_id <= 0 and _is_post():
+                user_id = _i(_form_val('userid'), 0)
+            if user_id > 0:
+                user = _user_by_id(user_id)
+                if user is None:
+                    if not error:
+                        error = 'That login does not exist.'
+                    body = _person_page(None, [], [], q, self_id)
+                else:
+                    held = _held_roles(user_id)
+                    body = _person_page(user, held, _all_roles(), q, self_id)
+            elif q:
+                matches = _search_logins(q, 0)
+                body = _person_results(matches, q)
+            else:
+                body = _person_page(None, [], [], '', self_id)
+        elif view == 'empty':
+            rows, total = _empty_logins()
+            body = _empty_page(rows, total, _all_roles())
+        else:
+            body = _home(_stats(), _all_roles())
+        _show(_page(view, notice, error, body))
+except Exception, ex:
+    _show(_error_page(ex))

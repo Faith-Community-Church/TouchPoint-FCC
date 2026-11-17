@@ -57,6 +57,8 @@ BRAND = {
     'dark-gray': '#565E66',
     'artisan': '#DD5B58',
     'azure': '#019CFF',
+    'forest': '#005C3B',
+    'vermillion': '#E52300',
 }
 
 NAV_TABS_TOP = [
@@ -505,6 +507,10 @@ def _default_config():
         'version': 1,
         'ms_orgid': 0,
         'hs_orgid': 0,
+        'ly_ms_orgid': 0,
+        'ly_hs_orgid': 0,
+        'ly2_ms_orgid': 0,
+        'ly2_hs_orgid': 0,
         'sunday_attendance_orgid': SUNDAY_ATTEND_ORGID,
         'week_start_dow': 2,
         'awag_division_ids': '',
@@ -513,6 +519,7 @@ def _default_config():
         'event_date_extra': 'Date',
         'leaders_orgid': 0,
         'student_leaders_orgid': 0,
+        'reach_team_orgid': 0,
         'coaches_group_name': 'Refuge Coaches',
         'onboarding_url': '/PyScriptForm/VolunteerOnboardingDashboard',
         'involvement_dash_url': '/PyScriptForm/InvolvementDashboard',
@@ -656,6 +663,21 @@ def _cfg_i(cfg, key):
 def _standing_orgs(cfg):
     out = []
     for key in ('ms_orgid', 'hs_orgid'):
+        n = _cfg_i(cfg, key)
+        if n > 0:
+            out.append(n)
+    return out
+
+
+def _year_orgs(cfg, years_ago):
+    """MS/HS involvement Ids for this year (0), last year (1), or two years ago (2)."""
+    keys = {
+        0: ('ms_orgid', 'hs_orgid'),
+        1: ('ly_ms_orgid', 'ly_hs_orgid'),
+        2: ('ly2_ms_orgid', 'ly2_hs_orgid'),
+    }.get(_i(years_ago), ())
+    out = []
+    for key in keys:
         n = _cfg_i(cfg, key)
         if n > 0:
             out.append(n)
@@ -997,7 +1019,20 @@ def _org_members(org_ids, extra_where='', exclude_leaders=False):
     if exclude_leaders:
         extra_where += """
 AND ISNULL(lmt.AttendanceTypeId, 0) <> 10
-AND UPPER(LTRIM(RTRIM(ISNULL(lmt.Description,'')))) NOT LIKE '%LEADER%'
+AND UPPER(LTRIM(RTRIM(ISNULL(lmt.Description,'')))) NOT LIKE '%LEAD%'
+AND UPPER(LTRIM(RTRIM(ISNULL(lmt.Code,'')))) NOT LIKE '%LEAD%'
+AND NOT EXISTS (
+    SELECT 1
+    FROM dbo.OrganizationMembers omL
+    LEFT JOIN lookup.MemberType mtL ON mtL.Id = omL.MemberTypeId
+    WHERE omL.PeopleId = om.PeopleId
+    AND omL.OrganizationId IN (""" + frag + """)
+    AND (
+        ISNULL(mtL.AttendanceTypeId, 0) = 10
+        OR UPPER(LTRIM(RTRIM(ISNULL(mtL.Description,'')))) LIKE '%LEAD%'
+        OR UPPER(LTRIM(RTRIM(ISNULL(mtL.Code,'')))) LIKE '%LEAD%'
+    )
+)
 """
     sql = """
 SELECT DISTINCT
@@ -1027,7 +1062,38 @@ ORDER BY PersonName
     except Exception, ex:
         _warn('org members: ' + _ex_msg(ex))
         return []
-    return [_person_row(r) for r in rows]
+    out = [_person_row(r) for r in rows]
+    if exclude_leaders:
+        out = _without_leader_people(out)
+    return out
+
+
+def _is_leader_member_type(person):
+    mt = _s(person.get('member_type')).upper()
+    if not mt:
+        return False
+    return ('LEAD' in mt)
+
+
+def _without_leader_people(people):
+    """Drop Leader member-type rows and anyone who has a Leader row on these orgs."""
+    leader_ids = {}
+    for p in people or []:
+        if _is_leader_member_type(p):
+            pid = _i(p.get('people_id'))
+            if pid > 0:
+                leader_ids[pid] = True
+    seen = {}
+    out = []
+    for p in people or []:
+        pid = _i(p.get('people_id'))
+        if pid <= 0 or pid in leader_ids or pid in seen:
+            continue
+        if _is_leader_member_type(p):
+            continue
+        seen[pid] = True
+        out.append(p)
+    return out
 
 
 def _org_member_count(org_id):
@@ -1317,6 +1383,37 @@ AND ISNULL(pe.IsDeceased, 0) = 0
     except Exception, ex:
         _warn('unique attend: ' + _ex_msg(ex))
     return 0
+
+
+def _attend_counts(org_ids, start=None, end=None):
+    """AttendanceFlag=1 count per person on these involvements."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    if not org_ids:
+        return {}
+    frag, names = _sql_in_int(org_ids, 'oid')
+    date_sql = ''
+    if start is not None and end is not None:
+        date_sql = ' AND a.MeetingDate >= @d1 AND a.MeetingDate < @d2 '
+    sql = """
+SELECT a.PeopleId, COUNT(*) AS Cnt
+FROM dbo.Attend a
+WHERE a.OrganizationId IN (""" + frag + """)
+AND a.AttendanceFlag = 1
+""" + date_sql + """
+GROUP BY a.PeopleId
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    if start is not None and end is not None:
+        p.AddValue('d1', _ymd(start))
+        p.AddValue('d2', _ymd(end))
+    out = {}
+    try:
+        for r in list(q.QuerySql(sql, p)):
+            out[_i(r.PeopleId)] = _i(r.Cnt)
+    except Exception, ex:
+        _warn('attend counts: ' + _ex_msg(ex))
+    return out
 
 
 def _sunday_headcount_average(org_id, start, end):
@@ -1679,6 +1776,15 @@ def _awag_average(days, start, end):
     return float(sum(included)) / float(len(included)), len(included)
 
 
+def _avg_yoy(cur, cur_n, other, other_n):
+    """Delta of two AWAG averages. None when either side has no weeks."""
+    if cur is None or other is None:
+        return None
+    if _i(cur_n) <= 0 or _i(other_n) <= 0:
+        return None
+    return float(cur) - float(other)
+
+
 def _month_weekly_average(days, year, month, dow):
     """Mean of weekly present totals that fall in this calendar month."""
     first, nxt = _month_bounds(year, month)
@@ -1694,6 +1800,7 @@ def _attendance_bundle(cfg):
     this_ws = _week_start(today, dow)
     last_ws = _add_days(this_ws, -7)
     ly_ws = _add_days(this_ws, -364)
+    ly2_ws = _add_days(this_ws, -728)
     this_end = _add_days(today, 1)
     prev_m = today.month - 1
     prev_y = today.year
@@ -1712,6 +1819,10 @@ def _attendance_bundle(cfg):
     ly_this_end = _add_years(this_end, -1)
     ly_last_first = _add_years(last_first, -1)
     ly_last_next = _add_years(last_next, -1)
+    ly2_this_first = _add_years(this_first, -2)
+    ly2_this_end = _add_years(this_end, -2)
+    ly2_last_first = _add_years(last_first, -2)
+    ly2_last_next = _add_years(last_next, -2)
     ay_start = _academic_year_start(today)
     fq_specs = _academic_fq_specs(today)
 
@@ -1727,19 +1838,23 @@ def _attendance_bundle(cfg):
     org_days = _merge_meeting_days(ms_days, hs_days)
     this_c = _week_present_total(org_days, this_ws, _add_days(this_ws, 7))
     last_c = _week_present_total(org_days, last_ws, this_ws)
+    ms_week = _week_present_total(ms_days, this_ws, _add_days(this_ws, 7))
+    hs_week = _week_present_total(hs_days, this_ws, _add_days(this_ws, 7))
+    ms_last_week = _week_present_total(ms_days, last_ws, this_ws)
+    hs_last_week = _week_present_total(hs_days, last_ws, this_ws)
     this_avg, this_n = _awag_average(org_days, this_first, this_end)
     last_avg, last_n = _awag_average(org_days, last_first, last_next)
     prev2_avg, prev2_n = _awag_average(org_days, prev2_first, prev2_next)
     fq_rows = []
     for fid, key, sub, start, end in fq_specs:
         if start >= this_end:
-            fq_rows.append({'id': fid, 'key': key, 'sub': sub, 'avg': None, 'weeks': 0})
+            fq_rows.append({'id': fid, 'key': key, 'sub': sub, 'avg': None, 'weeks': 0, 'qoq': None, 'yoy': None, 'yoy2': None})
         else:
             use_end = end
             if use_end > this_end:
                 use_end = this_end
             avg, n = _awag_average(org_days, start, use_end)
-            fq_rows.append({'id': fid, 'key': key, 'sub': sub, 'avg': avg, 'weeks': n})
+            fq_rows.append({'id': fid, 'key': key, 'sub': sub, 'avg': avg, 'weeks': n, 'qoq': None, 'yoy': None, 'yoy2': None})
     ms_avg, ms_n = _awag_average(ms_days, this_first, this_end)
     hs_avg, hs_n = _awag_average(hs_days, this_first, this_end)
     ms_last_avg, ms_last_n = _awag_average(ms_days, last_first, last_next)
@@ -1747,17 +1862,76 @@ def _attendance_bundle(cfg):
     ms_prev2_avg, ms_prev2_n = _awag_average(ms_days, prev2_first, prev2_next)
     hs_prev2_avg, hs_prev2_n = _awag_average(hs_days, prev2_first, prev2_next)
 
-    div_ids = _awag_div_ids(cfg)
-    prog_id = _cfg_i(cfg, 'next_gen_program_id') or NEXT_GEN_PROGRAM_ID
-    div_start = ly_ws
-    if ly_this_first < div_start:
-        div_start = ly_this_first
-    if ly_last_first < div_start:
-        div_start = ly_last_first
-    div_days = _meeting_days_for_divs(div_ids, prog_id, div_start, this_end)
-    ly_c = _week_present_total(div_days, ly_ws, _add_days(ly_ws, 7))
-    ly_avg, ly_n = _awag_average(div_days, ly_this_first, ly_this_end)
-    ly_last_avg, ly_last_n = _awag_average(div_days, ly_last_first, ly_last_next)
+    ly_ms_oid = _cfg_i(cfg, 'ly_ms_orgid')
+    ly_hs_oid = _cfg_i(cfg, 'ly_hs_orgid')
+    ly2_ms_oid = _cfg_i(cfg, 'ly2_ms_orgid')
+    ly2_hs_oid = _cfg_i(cfg, 'ly2_hs_orgid')
+    ly_orgs = _year_orgs(cfg, 1)
+    ly2_orgs = _year_orgs(cfg, 2)
+    ly_ay_start = _add_years(ay_start, -1)
+    ly2_ay_start = _add_years(ay_start, -2)
+    ly_start = ly_ws
+    for d in (ly_this_first, ly_last_first, ly_ay_start):
+        if d is not None and d < ly_start:
+            ly_start = d
+    ly2_start = ly2_ws
+    for d in (ly2_this_first, ly2_last_first, ly2_ay_start):
+        if d is not None and d < ly2_start:
+            ly2_start = d
+    ly_ms_days = _meeting_days_for_orgs([ly_ms_oid], ly_start, this_end) if ly_ms_oid > 0 else []
+    ly_hs_days = _meeting_days_for_orgs([ly_hs_oid], ly_start, this_end) if ly_hs_oid > 0 else []
+    ly_days = _merge_meeting_days(ly_ms_days, ly_hs_days)
+    ly2_ms_days = _meeting_days_for_orgs([ly2_ms_oid], ly2_start, this_end) if ly2_ms_oid > 0 else []
+    ly2_hs_days = _meeting_days_for_orgs([ly2_hs_oid], ly2_start, this_end) if ly2_hs_oid > 0 else []
+    ly2_days = _merge_meeting_days(ly2_ms_days, ly2_hs_days)
+    ly_fq = []
+    ly2_fq = []
+    for _fid, _key, _sub, start, end in fq_specs:
+        ly_favg, ly_fn = _awag_average(ly_days, _add_years(start, -1), _add_years(end, -1))
+        ly_fq.append({'avg': ly_favg, 'weeks': ly_fn})
+        ly2_favg, ly2_fn = _awag_average(ly2_days, _add_years(start, -2), _add_years(end, -2))
+        ly2_fq.append({'avg': ly2_favg, 'weeks': ly2_fn})
+    fi = 0
+    while fi < len(fq_rows):
+        cur = fq_rows[fi]
+        cur_n = _i(cur.get('weeks'))
+        cur_avg = cur.get('avg')
+        yoy = None
+        yoy2 = None
+        if cur_avg is not None and cur_n > 0 and fi < len(ly_fq):
+            yoy = _avg_yoy(cur_avg, cur_n, ly_fq[fi].get('avg'), ly_fq[fi].get('weeks'))
+        if cur_avg is not None and cur_n > 0 and fi < len(ly2_fq):
+            yoy2 = _avg_yoy(cur_avg, cur_n, ly2_fq[fi].get('avg'), ly2_fq[fi].get('weeks'))
+        qoq = None
+        if cur_avg is not None and cur_n > 0:
+            if fi > 0:
+                prev = fq_rows[fi - 1]
+                if prev.get('avg') is not None and _i(prev.get('weeks')) > 0:
+                    qoq = float(cur_avg) - float(prev.get('avg'))
+            elif len(ly_fq) > 3 and _i(ly_fq[3].get('weeks')) > 0:
+                qoq = float(cur_avg) - float(ly_fq[3].get('avg'))
+        cur['qoq'] = qoq
+        cur['yoy'] = yoy
+        cur['yoy2'] = yoy2
+        fi += 1
+    ly_c = _week_present_total(ly_days, ly_ws, _add_days(ly_ws, 7)) if ly_orgs else None
+    ly2_c = _week_present_total(ly2_days, ly2_ws, _add_days(ly2_ws, 7)) if ly2_orgs else None
+    ly_avg, ly_n = _awag_average(ly_days, ly_this_first, ly_this_end)
+    ly_last_avg, ly_last_n = _awag_average(ly_days, ly_last_first, ly_last_next)
+    ly2_avg, ly2_n = _awag_average(ly2_days, ly2_this_first, ly2_this_end)
+    ly2_last_avg, ly2_last_n = _awag_average(ly2_days, ly2_last_first, ly2_last_next)
+    ly_ms_c = _week_present_total(ly_ms_days, ly_ws, _add_days(ly_ws, 7)) if ly_ms_oid > 0 else None
+    ly2_ms_c = _week_present_total(ly2_ms_days, ly2_ws, _add_days(ly2_ws, 7)) if ly2_ms_oid > 0 else None
+    ly_hs_c = _week_present_total(ly_hs_days, ly_ws, _add_days(ly_ws, 7)) if ly_hs_oid > 0 else None
+    ly2_hs_c = _week_present_total(ly2_hs_days, ly2_ws, _add_days(ly2_ws, 7)) if ly2_hs_oid > 0 else None
+    ly_ms_avg, ly_ms_n = _awag_average(ly_ms_days, ly_this_first, ly_this_end)
+    ly2_ms_avg, ly2_ms_n = _awag_average(ly2_ms_days, ly2_this_first, ly2_this_end)
+    ly_ms_last_avg, ly_ms_last_n = _awag_average(ly_ms_days, ly_last_first, ly_last_next)
+    ly2_ms_last_avg, ly2_ms_last_n = _awag_average(ly2_ms_days, ly2_last_first, ly2_last_next)
+    ly_hs_avg, ly_hs_n = _awag_average(ly_hs_days, ly_this_first, ly_this_end)
+    ly2_hs_avg, ly2_hs_n = _awag_average(ly2_hs_days, ly2_this_first, ly2_this_end)
+    ly_hs_last_avg, ly_hs_last_n = _awag_average(ly_hs_days, ly_last_first, ly_last_next)
+    ly2_hs_last_avg, ly2_hs_last_n = _awag_average(ly2_hs_days, ly2_last_first, ly2_last_next)
 
     this_first_b, this_next_b = _month_bounds(today.year, today.month)
     this_unique = _attend_unique_count(orgs, this_first_b, this_next_b)
@@ -1766,19 +1940,26 @@ def _attendance_bundle(cfg):
     hs_unique = _attend_unique_count([hs_oid], this_first_b, this_next_b) if hs_oid > 0 else 0
     ms_last_unique = _attend_unique_count([ms_oid], last_first, last_next) if ms_oid > 0 else 0
     hs_last_unique = _attend_unique_count([hs_oid], last_first, last_next) if hs_oid > 0 else 0
+    week_end_ex = _add_days(this_ws, 7)
+    ms_week_unique = _attend_unique_count([ms_oid], this_ws, week_end_ex) if ms_oid > 0 else 0
+    hs_week_unique = _attend_unique_count([hs_oid], this_ws, week_end_ex) if hs_oid > 0 else 0
     return {
         'this_week': this_c,
         'last_week': last_c,
         'last_year_week': ly_c,
+        'ly2_week': ly2_c,
         'wow': this_c - last_c,
-        'yoy_week': this_c - ly_c,
+        'yoy_week': (this_c - ly_c) if ly_c is not None else None,
+        'yoy2_week': (this_c - ly2_c) if ly2_c is not None else None,
         'month_avg': this_avg,
         'last_month_avg': last_avg,
         'last_year_month_avg': ly_avg,
         'month_delta': this_avg - last_avg,
-        'month_yoy': this_avg - ly_avg,
+        'month_yoy': _avg_yoy(this_avg, this_n, ly_avg, ly_n),
+        'month_yoy2': _avg_yoy(this_avg, this_n, ly2_avg, ly2_n),
         'last_month_delta': last_avg - prev2_avg,
-        'last_month_yoy': last_avg - ly_last_avg,
+        'last_month_yoy': _avg_yoy(last_avg, last_n, ly_last_avg, ly_last_n),
+        'last_month_yoy2': _avg_yoy(last_avg, last_n, ly2_last_avg, ly2_last_n),
         'week_start': this_ws,
         'week_end': _add_days(this_ws, 6),
         'month_unique': this_unique,
@@ -1786,6 +1967,7 @@ def _attendance_bundle(cfg):
         'month_weeks': this_n,
         'last_month_weeks': last_n,
         'ly_month_weeks': ly_n,
+        'ly2_month_weeks': ly2_n,
         'this_week_people': _attend_people(orgs, this_ws, _add_days(this_ws, 7)),
         'ay_start': ay_start,
         'fq': fq_rows,
@@ -1793,18 +1975,36 @@ def _attendance_bundle(cfg):
         'ms_weeks': ms_n,
         'ms_unique': ms_unique,
         'ms_delta': ms_avg - ms_last_avg,
+        'ms_yoy': _avg_yoy(ms_avg, ms_n, ly_ms_avg, ly_ms_n),
+        'ms_yoy2': _avg_yoy(ms_avg, ms_n, ly2_ms_avg, ly2_ms_n),
         'ms_last_avg': ms_last_avg,
         'ms_last_weeks': ms_last_n,
         'ms_last_unique': ms_last_unique,
         'ms_last_delta': ms_last_avg - ms_prev2_avg,
+        'ms_last_yoy': _avg_yoy(ms_last_avg, ms_last_n, ly_ms_last_avg, ly_ms_last_n),
+        'ms_last_yoy2': _avg_yoy(ms_last_avg, ms_last_n, ly2_ms_last_avg, ly2_ms_last_n),
+        'ms_week': ms_week,
+        'ms_week_unique': ms_week_unique,
+        'ms_wow': ms_week - ms_last_week,
+        'ms_week_yoy': (ms_week - ly_ms_c) if ly_ms_c is not None else None,
+        'ms_week_yoy2': (ms_week - ly2_ms_c) if ly2_ms_c is not None else None,
         'hs_avg': hs_avg,
         'hs_weeks': hs_n,
         'hs_unique': hs_unique,
         'hs_delta': hs_avg - hs_last_avg,
+        'hs_yoy': _avg_yoy(hs_avg, hs_n, ly_hs_avg, ly_hs_n),
+        'hs_yoy2': _avg_yoy(hs_avg, hs_n, ly2_hs_avg, ly2_hs_n),
         'hs_last_avg': hs_last_avg,
         'hs_last_weeks': hs_last_n,
         'hs_last_unique': hs_last_unique,
         'hs_last_delta': hs_last_avg - hs_prev2_avg,
+        'hs_last_yoy': _avg_yoy(hs_last_avg, hs_last_n, ly_hs_last_avg, ly_hs_last_n),
+        'hs_last_yoy2': _avg_yoy(hs_last_avg, hs_last_n, ly2_hs_last_avg, ly2_hs_last_n),
+        'hs_week': hs_week,
+        'hs_week_unique': hs_week_unique,
+        'hs_wow': hs_week - hs_last_week,
+        'hs_week_yoy': (hs_week - ly_hs_c) if ly_hs_c is not None else None,
+        'hs_week_yoy2': (hs_week - ly2_hs_c) if ly2_hs_c is not None else None,
     }
 
 
@@ -2142,6 +2342,37 @@ def _grade_key(label):
     return 0
 
 
+def _grade_from_level_id(n):
+    """Numeric 6–12, or lookup.GradeLevel Id (130=6th … 190=12th)."""
+    n = _i(n)
+    if n >= 6 and n <= 12:
+        return n
+    if n >= 130 and n <= 190 and (n % 10) == 0:
+        g = _i((n - 70) / 10)
+        if g >= 6 and g <= 12:
+            return g
+    return 0
+
+
+def _then_grade(et_grade, current_label):
+    """Grade during last ministry year.
+
+    EnrollmentTransaction.Grade is copied from OrganizationMembers.Grade on
+    drop and is usually NULL. Join transactions do not store grade. When the
+    snapshot is empty, use current person grade minus one (TouchPoint
+    promotes GradeLevel on July 1).
+    """
+    g = _grade_from_level_id(et_grade)
+    if g:
+        return g
+    now = _grade_key(current_label)
+    if now >= 7 and now <= 12:
+        return now - 1
+    if now == 6:
+        return 6
+    return 0
+
+
 def _sql_org_in_program(org_alias, div_alias, prog_param):
     """Org is under a Program via DivOrg + ProgDiv, or Division.ProgId."""
     return (
@@ -2394,8 +2625,10 @@ def _save_config_from_form(cfg):
     if not _is_admin():
         return False, 'Admin only.'
     keys = [
-        'ms_orgid', 'hs_orgid', 'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
+        'ms_orgid', 'hs_orgid', 'ly_ms_orgid', 'ly_hs_orgid', 'ly2_ms_orgid', 'ly2_hs_orgid',
+        'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
         'event_division_ids', 'event_date_extra', 'leaders_orgid', 'student_leaders_orgid',
+        'reach_team_orgid',
         'coaches_group_name', 'onboarding_url', 'involvement_dash_url',
         'kw_decision', 'kw_decision_scope', 'kw_stories', 'baptism_scope',
         'next_gen_program_id', 'kids_division_id', 'awana_division_id',
@@ -2404,8 +2637,9 @@ def _save_config_from_form(cfg):
         'small_group_names', 'campus_group_names', 'header_logo_url',
     ]
     int_keys = {
-        'ms_orgid', 'hs_orgid', 'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
-        'leaders_orgid', 'student_leaders_orgid',
+        'ms_orgid', 'hs_orgid', 'ly_ms_orgid', 'ly_hs_orgid', 'ly2_ms_orgid', 'ly2_hs_orgid',
+        'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
+        'leaders_orgid', 'student_leaders_orgid', 'reach_team_orgid',
         'next_gen_program_id', 'kids_division_id', 'awana_division_id',
         'senior_year_orgid', 'volunteer_program_id', 'volunteer_list_orgid',
     }
@@ -2653,6 +2887,40 @@ def _delta_html(n, kind='int'):
     return '<span class="delta ' + cls + '">' + _html(label) + '</span>'
 
 
+def _delta_or_dash(n, kind='int'):
+    if n is None:
+        return '—'
+    return _delta_html(n, kind)
+
+
+def _signed_n_html(n):
+    """+N / -N with census green/red. None when there is no comparison."""
+    if n is None:
+        return '—'
+    nshow = _i(n)
+    label = ('+' if nshow > 0 else '') + str(nshow)
+    cls = 'census-pct-flat'
+    if nshow > 0:
+        cls = 'census-pct-up'
+    elif nshow < 0:
+        cls = 'census-pct-down'
+    return '<span class="' + cls + '">' + _html(label) + '</span>'
+
+
+def _signed_pct_html(pct):
+    """+X% growth / -X% decrease. None when there is no last-year baseline."""
+    if pct is None:
+        return '—'
+    nshow = _round_half_up(float(pct) * 100.0)
+    label = ('+' if nshow > 0 else '') + str(nshow) + '%'
+    cls = 'census-pct-flat'
+    if nshow > 0:
+        cls = 'census-pct-up'
+    elif nshow < 0:
+        cls = 'census-pct-down'
+    return '<span class="' + cls + '">' + _html(label) + '</span>'
+
+
 def _att_drill_href(key):
     return _script_path() + '?view=home&drill=meetings&att=' + _url_enc(key) + '#sm-drill-list'
 
@@ -2682,8 +2950,10 @@ def _att_drill_spec(cfg, key):
         'week': ('This week present', all_orgs, this_ws, _add_days(this_ws, 7), False),
         'last_month': (last_month_name + ' avg attendance', all_orgs, last_first, last_next, True),
         'month': (month_name + ' avg attendance', all_orgs, this_first, this_end, True),
+        'ms_week': ('Middle School · this week', [ms_oid], this_ws, _add_days(this_ws, 7), False),
         'ms_last': ('Middle School · ' + last_month_name, [ms_oid], last_first, last_next, True),
         'ms_month': ('Middle School · ' + month_name, [ms_oid], this_first, this_end, True),
+        'hs_week': ('High School · this week', [hs_oid], this_ws, _add_days(this_ws, 7), False),
         'hs_last': ('High School · ' + last_month_name, [hs_oid], last_first, last_next, True),
         'hs_month': ('High School · ' + month_name, [hs_oid], this_first, this_end, True),
     }
@@ -2770,7 +3040,18 @@ def _meetings_drill_html(cfg, key):
     return html
 
 
-def _month_avg_card(avg, weeks, label, unique, delta, href=''):
+def _week_present_card(count, unique, wow, href, label='This week present', yoy=None, yoy2=None):
+    html = '<a class="stat-card" href="' + href + '">'
+    html += '<div class="stat-value">' + str(_i(count)) + '</div>'
+    html += '<div class="stat-label">' + _html(label) + '</div>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(unique)) + '</span> unique'
+    html += '<span class="cmp-delta"> · WoW ' + _delta_html(wow)
+    html += ' · vs LY ' + _delta_or_dash(yoy)
+    html += ' · vs 2yr ' + _delta_or_dash(yoy2) + '</span></div></a>'
+    return html
+
+
+def _month_avg_card(avg, weeks, label, unique, delta, href='', yoy=None, yoy2=None):
     if _i(weeks) <= 0:
         val = '—'
     else:
@@ -2781,12 +3062,23 @@ def _month_avg_card(avg, weeks, label, unique, delta, href=''):
         html = '<div class="stat-card">'
     html += '<div class="stat-value">' + val + '</div>'
     html += '<div class="stat-label">' + _html(label) + '</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(unique)) + '</span> unique · vs last mo '
-    html += _delta_html(delta, 'float') + '</div>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(unique)) + '</span> unique'
+    html += '<span class="cmp-delta"> · vs last mo ' + _delta_or_dash(delta, 'float')
+    html += ' · vs LY ' + _delta_or_dash(yoy, 'float')
+    html += ' · vs 2yr ' + _delta_or_dash(yoy2, 'float') + '</span></div>'
     if href:
         html += '</a>'
     else:
         html += '</div>'
+    return html
+
+
+def _month_col_head(title, note=''):
+    html = '<div class="home-month-head">'
+    html += '<h4 class="home-month-title">' + _html(title) + '</h4>'
+    if note:
+        html += '<div class="home-month-note">' + _html(note) + '</div>'
+    html += '</div>'
     return html
 
 
@@ -2825,7 +3117,7 @@ def _unique_values(people, key):
     return out
 
 
-def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student Ministry', show_groups=False, show_extra=False, checkboxes=False, show_grade=True, show_school=True, sg_extras=False, show_member_type=False):
+def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student Ministry', show_groups=False, show_extra=False, checkboxes=False, show_grade=True, show_school=True, sg_extras=False, show_member_type=False, show_attends=False):
     n = 0
     try:
         n = len(people)
@@ -2849,6 +3141,8 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
         html += '<th class="sm-sort" data-sort="text">School District</th>'
     if show_groups:
         html += '<th class="sm-sort" data-sort="text">Groups</th>'
+    if show_attends:
+        html += '<th class="sm-sort num" data-sort="num">Number of Attends</th>'
     if show_extra:
         html += '<th class="sm-sort" data-sort="text">' + _html(extra_label or 'Detail') + '</th>'
     if sg_extras:
@@ -2858,6 +3152,7 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
     html += '</tr></thead><tbody>'
     cols = 3 + (1 if checkboxes else 0) + (1 if show_grade else 0) + (1 if show_school else 0)
     cols += (1 if show_groups else 0) + (1 if show_extra else 0) + (1 if show_member_type else 0)
+    cols += (1 if show_attends else 0)
     if sg_extras:
         cols += 3
     if not people:
@@ -2877,6 +3172,8 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
             html += '<td>' + _html(p.get('school')) + '</td>'
         if show_groups:
             html += '<td>' + _html(p.get('groups')) + '</td>'
+        if show_attends:
+            html += '<td class="num">' + str(_i(p.get('attends'))) + '</td>'
         if show_extra:
             html += '<td>' + _html(p.get('extra')) + '</td>'
         if sg_extras:
@@ -3129,6 +3426,7 @@ def _view_home(cfg, can_write):
     campus = _campus_people(cfg)
     sg_leaders, sg_coaches = _partition_leaders_and_coaches(cfg)
     slt_n = _org_member_count(_cfg_i(cfg, 'student_leaders_orgid'))
+    reach_n = _org_member_count(_cfg_i(cfg, 'reach_team_orgid'))
     body_n = _student_body_count(cfg)
     today = _today()
     month_name = today.strftime('%B')
@@ -3138,6 +3436,8 @@ def _view_home(cfg, can_write):
         prev_m = 12
         prev_y -= 1
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
+    missed, _wed_days = _students_missing_wednesdays(cfg, 2)
+    low_att = _students_low_attends(cfg, 2)
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
     html += _demo_subnav(
@@ -3146,69 +3446,98 @@ def _view_home(cfg, can_write):
         'Home sections')
     html += '<div class="home-band home-band-b" id="sm-home-attendance">'
     html += '<div class="home-row">'
-    html += '<h3 class="home-row-title home-row-title-artisan">Attendance</h3>'
+    html += '<div class="home-att-head">'
+    html += '<h3 class="home-row-title home-row-title-artisan">Total Refuge Attendance</h3>'
+    html += '<div class="home-att-toggles">'
+    html += '<button type="button" class="btn-col-toggle" id="sm-cmp-toggle" aria-pressed="false">Comparisons</button>'
+    html += '<button type="button" class="btn-col-toggle" id="sm-level-toggle" aria-pressed="false">MS/HS</button>'
+    html += '<button type="button" class="btn-col-toggle" id="sm-fq-toggle" aria-pressed="false">FQ averages</button>'
+    html += '</div></div>'
     html += '<div class="stats-grid home-row-att">'
+    html += '<div class="home-month-col">'
+    html += _month_col_head('Present Week')
     html += '<a class="stat-card" href="' + _att_drill_href('week') + '">'
     html += '<div class="stat-value">' + str(att['this_week']) + '</div>'
     html += '<div class="stat-label">This week present</div>'
-    html += '<div class="stat-sub">WoW ' + _delta_html(att['wow']) + ' · LY week ' + _delta_html(att['yoy_week']) + '</div></a>'
-    html += '<div class="home-month-col">'
-    html += '<h4 class="home-month-title">' + _html(last_month_name) + '</h4>'
-    html += '<a class="stat-card" href="' + _att_drill_href('last_month') + '">'
-    html += '<div class="stat-value">' + _avg_label(att['last_month_avg']) + '</div>'
-    html += '<div class="stat-label">Last month avg attendance</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('last_month_unique'))) + '</span> unique · vs last mo '
-    html += _delta_html(att.get('last_month_delta'), 'float')
-    html += ' · vs LY ' + _delta_html(att.get('last_month_yoy'), 'float') + '</div></a>'
+    html += '<div class="stat-sub cmp-delta">WoW ' + _delta_html(att['wow'])
+    html += ' · vs LY ' + _delta_or_dash(att.get('yoy_week'))
+    html += ' · vs 2yr ' + _delta_or_dash(att.get('yoy2_week')) + '</div></a>'
     html += '</div>'
     html += '<div class="home-month-col">'
-    html += '<h4 class="home-month-title">' + _html(month_name) + '</h4>'
+    html += _month_col_head(month_name, 'This Month')
     html += '<a class="stat-card" href="' + _att_drill_href('month') + '">'
     html += '<div class="stat-value">' + _avg_label(att['month_avg']) + '</div>'
     html += '<div class="stat-label">Month avg attendance</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('month_unique'))) + '</span> unique · vs last mo '
-    html += _delta_html(att['month_delta'], 'float')
-    html += ' · vs LY ' + _delta_html(att['month_yoy'], 'float') + '</div></a>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('month_unique'))) + '</span> unique'
+    html += '<span class="cmp-delta"> · vs last mo ' + _delta_or_dash(att['month_delta'], 'float')
+    html += ' · vs LY ' + _delta_or_dash(att.get('month_yoy'), 'float')
+    html += ' · vs 2yr ' + _delta_or_dash(att.get('month_yoy2'), 'float') + '</span></div></a>'
     html += '</div>'
+    html += '<div class="home-month-col">'
+    html += _month_col_head(last_month_name, 'Last Month')
+    html += '<a class="stat-card" href="' + _att_drill_href('last_month') + '">'
+    html += '<div class="stat-value">' + _avg_label(att['last_month_avg']) + '</div>'
+    html += '<div class="stat-label">Last month avg attendance</div>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('last_month_unique'))) + '</span> unique'
+    html += '<span class="cmp-delta"> · vs last mo ' + _delta_or_dash(att.get('last_month_delta'), 'float')
+    html += ' · vs LY ' + _delta_or_dash(att.get('last_month_yoy'), 'float')
+    html += ' · vs 2yr ' + _delta_or_dash(att.get('last_month_yoy2'), 'float') + '</span></div></a>'
+    html += '</div>'
+    html += '<div class="home-month-col">'
+    html += _month_col_head('Percent of Sunday Attendance')
     html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=fy_unique#sm-drill-list">'
     html += '<div class="stat-value">' + sunday_pct_label + '</div>'
-    html += '<div class="stat-label">Percent of Sunday Attendance</div>'
+    html += '<div class="stat-label">FY unique vs Sunday avg</div>'
     html += '<div class="stat-sub"><span class="unique-count">' + str(fy_unique_attends) + '</span> unique / '
     html += ('%.0f' % float(sun_avg)) + ' avg In-Person Sunday (FY) · ' + str(sun_n) + ' Sundays</div></a>'
     html += '</div>'
+    html += '</div>'
+    html += '<div id="sm-home-level">'
     html += '<div class="stats-grid home-row-level">'
     html += '<div class="home-level-col">'
     html += '<h4 class="home-level-title">Middle School</h4>'
     html += '<div class="stats-grid home-row-level-months">'
-    html += '<div class="home-month-col"><h4 class="home-month-title">' + _html(last_month_name) + '</h4>'
-    html += _month_avg_card(att.get('ms_last_avg'), att.get('ms_last_weeks'),
-        'Last month avg attendance', att.get('ms_last_unique'),
-        att.get('ms_last_delta'), _att_drill_href('ms_last'))
+    html += '<div class="home-month-col">' + _month_col_head('Present Week')
+    html += _week_present_card(
+        att.get('ms_week'), att.get('ms_week_unique'), att.get('ms_wow'),
+        _att_drill_href('ms_week'), 'This week present',
+        att.get('ms_week_yoy'), att.get('ms_week_yoy2'))
     html += '</div>'
-    html += '<div class="home-month-col"><h4 class="home-month-title">' + _html(month_name) + '</h4>'
+    html += '<div class="home-month-col">' + _month_col_head(month_name, 'This Month')
     html += _month_avg_card(att.get('ms_avg'), att.get('ms_weeks'),
         'Month avg attendance', att.get('ms_unique'),
-        att.get('ms_delta'), _att_drill_href('ms_month'))
+        att.get('ms_delta'), _att_drill_href('ms_month'),
+        att.get('ms_yoy'), att.get('ms_yoy2'))
+    html += '</div>'
+    html += '<div class="home-month-col">' + _month_col_head(last_month_name, 'Last Month')
+    html += _month_avg_card(att.get('ms_last_avg'), att.get('ms_last_weeks'),
+        'Last month avg attendance', att.get('ms_last_unique'),
+        att.get('ms_last_delta'), _att_drill_href('ms_last'),
+        att.get('ms_last_yoy'), att.get('ms_last_yoy2'))
     html += '</div></div></div>'
     html += '<div class="home-level-col">'
     html += '<h4 class="home-level-title">High School</h4>'
     html += '<div class="stats-grid home-row-level-months">'
-    html += '<div class="home-month-col"><h4 class="home-month-title">' + _html(last_month_name) + '</h4>'
-    html += _month_avg_card(att.get('hs_last_avg'), att.get('hs_last_weeks'),
-        'Last month avg attendance', att.get('hs_last_unique'),
-        att.get('hs_last_delta'), _att_drill_href('hs_last'))
+    html += '<div class="home-month-col">' + _month_col_head('Present Week')
+    html += _week_present_card(
+        att.get('hs_week'), att.get('hs_week_unique'), att.get('hs_wow'),
+        _att_drill_href('hs_week'), 'This week present',
+        att.get('hs_week_yoy'), att.get('hs_week_yoy2'))
     html += '</div>'
-    html += '<div class="home-month-col"><h4 class="home-month-title">' + _html(month_name) + '</h4>'
+    html += '<div class="home-month-col">' + _month_col_head(month_name, 'This Month')
     html += _month_avg_card(att.get('hs_avg'), att.get('hs_weeks'),
         'Month avg attendance', att.get('hs_unique'),
-        att.get('hs_delta'), _att_drill_href('hs_month'))
-    html += '</div></div></div>'
+        att.get('hs_delta'), _att_drill_href('hs_month'),
+        att.get('hs_yoy'), att.get('hs_yoy2'))
     html += '</div>'
-    html += '<div class="fq-block demo-row is-collapsed">'
-    html += '<button type="button" class="demo-row-caret fq-caret" aria-expanded="false">'
-    html += '<span class="fq-title">Academic Year FQ Averages</span>'
-    html += '<i class="fa fa-caret-down" aria-hidden="true"></i></button>'
-    html += '<div class="demo-row-body stats-grid home-row-fq">'
+    html += '<div class="home-month-col">' + _month_col_head(last_month_name, 'Last Month')
+    html += _month_avg_card(att.get('hs_last_avg'), att.get('hs_last_weeks'),
+        'Last month avg attendance', att.get('hs_last_unique'),
+        att.get('hs_last_delta'), _att_drill_href('hs_last'),
+        att.get('hs_last_yoy'), att.get('hs_last_yoy2'))
+    html += '</div></div></div>'
+    html += '</div></div>'
+    html += '<div id="sm-home-fq" class="stats-grid home-row-fq">'
     for fq in (att.get('fq') or []):
         n = _i(fq.get('weeks'))
         avg = fq.get('avg')
@@ -3216,12 +3545,33 @@ def _view_home(cfg, can_write):
             val = '—'
         else:
             val = _avg_label(avg, n)
+        qoq = fq.get('qoq')
+        yoy = fq.get('yoy')
+        yoy2 = fq.get('yoy2')
+        qoq_html = _delta_or_dash(qoq, 'float')
+        yoy_html = _delta_or_dash(yoy, 'float')
+        yoy2_html = _delta_or_dash(yoy2, 'float')
         html += '<a class="stat-card" href="' + _att_drill_href(_s(fq.get('id') or fq.get('key')).lower()) + '">'
         html += '<div class="stat-label">' + _html(fq.get('key')) + '</div>'
         html += '<div class="stat-value">' + val + '</div>'
-        html += '<div class="stat-sub">Academic year · ' + _html(fq.get('sub')) + '</div></a>'
-    html += '</div></div>'
+        html += '<div class="stat-sub">Academic year · ' + _html(fq.get('sub')) + '</div>'
+        html += '<div class="stat-sub cmp-delta">QoQ ' + qoq_html + ' · vs LY ' + yoy_html + ' · vs 2yr ' + yoy2_html + '</div>'
+        if _s(fq.get('id') or '').lower() == 'fq1':
+            html += '<div class="stat-sub stat-sub-note cmp-delta">vs FQ4 Apr - May LY</div>'
+        html += '</a>'
+    html += '</div>'
+    html += '<div class="home-att-foot">'
     html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
+    html += '<div class="home-opp">'
+    html += '<div class="home-opp-label">Opportunities</div>'
+    html += '<div class="home-opp-tiles">'
+    html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-missed">'
+    html += '<span class="vol-prospect-n">' + str(_people_n(missed)) + '</span>'
+    html += '<span class="vol-prospect-l">Missed 2</span></a>'
+    html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-low">'
+    html += '<span class="vol-prospect-n">' + str(_people_n(low_att)) + '</span>'
+    html += '<span class="vol-prospect-l">2/Less</span></a>'
+    html += '</div></div></div>'
     html += '</div></div>'
 
     html += '<div class="home-band home-band-navy" id="sm-home-milestones">'
@@ -3253,9 +3603,13 @@ def _view_home(cfg, can_write):
     html += '<div class="stat-value">' + str(slt_n) + '</div>'
     html += '<div class="stat-label">Student Lead Team</div>'
     html += '<div class="stat-sub">' + _html(_body_pct_label(slt_n, body_n)) + '</div></a>'
+    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=reach#sm-vol-reach">'
+    html += '<div class="stat-value">' + str(reach_n) + '</div>'
+    html += '<div class="stat-label">Refuge Reach Team</div>'
+    html += '<div class="stat-sub">' + _html(_body_pct_label(reach_n, body_n)) + '</div></a>'
     html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=campus#sm-vol-campus">'
     html += '<div class="stat-value">' + str(len(campus)) + '</div>'
-    html += '<div class="stat-label">Campus Ministry</div>'
+    html += '<div class="stat-label">Campus Ministry Leaders</div>'
     html += '<div class="stat-sub">' + _html(_body_pct_label(len(campus), body_n)) + '</div></a>'
     html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=serving#sm-serving-beyond">'
     html += '<div class="stat-value">' + str(len(serving)) + '</div>'
@@ -3375,6 +3729,7 @@ def _vol_list_hash(which):
         'leaders': '#sm-vol-leaders',
         'coaches': '#sm-vol-coaches',
         'students': '#sm-vol-students',
+        'reach': '#sm-vol-reach',
         'campus': '#sm-vol-campus',
         'serving': '#sm-serving-beyond',
     }
@@ -3388,12 +3743,16 @@ def _people_n(people):
         return 0
 
 
-def _vol_card_open(anchor, title, count=0):
-    html = '<div class="vbs-card vol-fold demo-row is-collapsed" id="' + _html(anchor) + '">'
+def _vol_card_open(anchor, title, count=0, collapsed=True):
+    cls = 'vbs-card vol-fold demo-row'
+    if collapsed:
+        cls += ' is-collapsed'
+    aria = 'false' if collapsed else 'true'
+    html = '<div class="' + cls + '" id="' + _html(anchor) + '">'
     html += '<div class="vol-fold-head">'
     html += '<span class="vol-fold-count">' + str(_i(count)) + '</span>'
     html += '<span class="demo-row-title">' + _html(title) + '</span>'
-    html += '<button type="button" class="demo-row-caret" aria-expanded="false" aria-label="Expand ' + _html(title) + '">'
+    html += '<button type="button" class="demo-row-caret" aria-expanded="' + aria + '" aria-label="Expand ' + _html(title) + '">'
     html += '<i class="fa fa-caret-down" aria-hidden="true"></i></button>'
     html += '</div><div class="demo-row-body">'
     return html
@@ -3437,7 +3796,8 @@ def _view_volunteers(cfg, can_write):
             ('sm-vol-leaders', 'Volunteer Leaders'),
             ('sm-vol-coaches', 'SG Coaches'),
             ('sm-vol-students', 'Student Lead Team'),
-            ('sm-vol-campus', 'Campus Ministry'),
+            ('sm-vol-reach', 'Refuge Reach Team'),
+            ('sm-vol-campus', 'Campus Ministry Leaders'),
             ('sm-serving-beyond', 'Students Serving Beyond Refuge'),
         ],
         'Volunteers sections')
@@ -3461,16 +3821,18 @@ def _view_volunteers(cfg, can_write):
     html += _vol_card_close()
     html += _vol_org_card(
         'sm-vol-students', 'Student Lead Team', _cfg_i(cfg, 'student_leaders_orgid'), can_write, True)
+    html += _vol_org_card(
+        'sm-vol-reach', 'Refuge Reach Team', _cfg_i(cfg, 'reach_team_orgid'), can_write, True)
     campus_names = _campus_group_names(cfg)
     campus_people = _campus_people(cfg) if campus_names else []
-    html += _vol_card_open('sm-vol-campus', 'Campus Ministry', _people_n(campus_people))
+    html += _vol_card_open('sm-vol-campus', 'Campus Ministry Leaders', _people_n(campus_people))
     if not campus_names:
-        html += '<div class="empty-state">Set Campus Ministry small group names on the Config tab.</div>'
+        html += '<div class="empty-state">Set Campus Ministry Leaders small group names on the Config tab.</div>'
     else:
         html += '<p class="meta-line">SubGroups on MS/HS and leader involvements: '
         html += _html(', '.join(campus_names)) + '.</p>'
         html += _roster_table(
-            campus_people, '', can_write, 'SM Campus Ministry', True, False, False, True, True)
+            campus_people, '', can_write, 'SM Campus Ministry Leaders', True, False, False, True, True)
     html += _vol_card_close()
     html += _vol_card_open('sm-serving-beyond', 'Students Serving Beyond Refuge', _people_n(serving))
     html += '<p class="meta-line">Refuge standing members who are also in Volunteer Program '
@@ -3523,42 +3885,295 @@ def _view_demographics(cfg, can_write):
         sel = ' selected' if g.lower() == gender_f.lower() else ''
         html += '<option value="' + _html(g) + '"' + sel + '>' + _html(g) + '</option>'
     html += '</select><button type="submit" class="btn-secondary">Filter</button></form>'
-    html += _roster_table(filtered, '', can_write, 'SM Roster', True, False)
+    att_counts = _attend_counts(_standing_orgs(cfg))
+    for p in filtered:
+        p['attends'] = att_counts.get(_i(p.get('people_id')), 0)
+    html += _roster_table(filtered, '', can_write, 'SM Roster', True, False, show_attends=True)
     html += '</div>'
     return html
 
 
-def _attrition_pairs(people):
-    """Census ratio current(N+1) / current(N) for grades 6–12. Not a true cohort."""
+def _past_wednesdays(n=2, today=None):
+    """Most recent n completed Wednesday meetings (newest first).
+
+    A Wednesday enters the window on Thursday, so Wednesday itself still
+    uses the prior two weeks.
+    """
+    if today is None:
+        today = _today()
+    back = (today.weekday() - 2) % 7
+    latest = _add_days(today, -back)
+    if latest == today:
+        latest = _add_days(latest, -7)
+    out = []
+    i = 0
+    while i < _i(n):
+        out.append(latest)
+        latest = _add_days(latest, -7)
+        i += 1
+    return out
+
+
+def _people_present_on_days(org_ids, days):
+    """PeopleIds with AttendanceFlag=1 on any of the given calendar dates."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    dates = [d for d in (days or []) if d]
+    if not org_ids or not dates:
+        return {}
+    frag, names = _sql_in_int(org_ids, 'oid')
+    day_parts = []
+    p = _dd()
+    _bind_ids(p, names)
+    i = 0
+    for d in dates:
+        nm = 'wd' + str(i)
+        day_parts.append('@' + nm)
+        p.AddValue(nm, _ymd(d))
+        i += 1
+    sql = """
+SELECT DISTINCT a.PeopleId
+FROM dbo.Attend a
+WHERE a.OrganizationId IN (""" + frag + """)
+AND a.AttendanceFlag = 1
+AND CAST(a.MeetingDate AS date) IN (""" + ','.join(day_parts) + """)
+"""
+    seen = {}
+    try:
+        for r in list(q.QuerySql(sql, p)):
+            seen[_i(r.PeopleId)] = True
+    except Exception, ex:
+        _warn('present on days: ' + _ex_msg(ex))
+    return seen
+
+
+def _students_missing_wednesdays(cfg, n=2):
+    days = _past_wednesdays(n)
+    standing = _org_members(_standing_orgs(cfg), exclude_leaders=True)
+    present = _people_present_on_days(_standing_orgs(cfg), days)
+    missing = []
+    for p in standing or []:
+        if _i(p.get('people_id')) not in present:
+            missing.append(p)
+    return missing, days
+
+
+def _students_low_attends(cfg, max_n=2):
+    """Standing MS/HS students with max_n or fewer AttendanceFlag=1 this ministry year."""
+    fy_s, fy_e = _fy_bounds()
+    today = _today()
+    end = fy_e
+    if end > _add_days(today, 1):
+        end = _add_days(today, 1)
+    standing = _org_members(_standing_orgs(cfg), exclude_leaders=True)
+    counts = _attend_counts(_standing_orgs(cfg), fy_s, end)
+    out = []
+    for p in standing or []:
+        n = counts.get(_i(p.get('people_id')), 0)
+        if n > max_n:
+            continue
+        rec = {}
+        for k in p:
+            rec[k] = p[k]
+        rec['attends'] = n
+        out.append(rec)
+    try:
+        out.sort(key=lambda r: (
+            _i(r.get('attends')),
+            _s(r.get('last')).lower(),
+            _s(r.get('first')).lower(),
+        ))
+    except:
+        pass
+    return out
+
+
+def _prior_fy_bounds(years_ago):
+    """Ministry-year window years_ago ago. years_ago=1 is last year, 2 is two years ago."""
+    fy_s, _fy_e = _fy_bounds()
+    years_ago = _i(years_ago)
+    if years_ago <= 0:
+        return fy_s, _fy_e
+    start = _add_years(fy_s, -years_ago)
+    end = _add_years(fy_s, -(years_ago - 1))
+    return start, end
+
+
+def _prior_may_bounds(years_ago=1):
+    """May of that ministry year (July–June): May is in the year of fy end."""
+    _fy_s, fy_e = _prior_fy_bounds(years_ago)
+    y = fy_e.year
+    return datetime.date(y, 5, 1), datetime.date(y, 6, 1)
+
+
+def _last_year_student_people(cfg, years_ago=1, may_only=False):
+    """Members of that year's MS/HS orgs. may_only = enrolled during May of that year.
+
+    Previous Members (dropped) plus leftover current members. May snapshot:
+    joined before June 1 and dropped on/after May 1 (or still a member).
+    """
+    org_ids = _year_orgs(cfg, years_ago)
+    if not org_ids:
+        return []
+    if may_only:
+        last_s, fy_end = _prior_may_bounds(years_ago)
+    else:
+        last_s, fy_end = _prior_fy_bounds(years_ago)
+    frag, names = _sql_in_int(org_ids, 'oid')
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(last_s))
+    p.AddValue('d2', _ymd(fy_end))
+    person_cols = """
+    pe.PeopleId,
+    ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName,'') + ' ' + ISNULL(pe.LastName,'')))) AS PersonName,
+    pe.FirstName, pe.LastName, pe.Age,
+    """ + _sql_school_select() + """,
+    CASE pe.GenderId WHEN 1 THEN 'Male' WHEN 2 THEN 'Female' ELSE 'Unknown' END AS GenderLabel
+"""
+    sql = """
+SELECT DISTINCT
+""" + person_cols + """,
+    COALESCE(
+        NULLIF(LTRIM(RTRIM(ISNULL(gl_pe.Description,''))), ''),
+        CASE WHEN ISNULL(pe.Grade, 0) BETWEEN 6 AND 12 THEN 'Grade ' + CAST(pe.Grade AS varchar(4)) ELSE NULL END,
+        'Unknown'
+    ) AS GradeLabel,
+    ISNULL(etd.Grade, 0) AS EtGrade
+FROM dbo.EnrollmentTransaction etd
+LEFT JOIN dbo.EnrollmentTransaction etj ON etj.TransactionId = etd.EnrollmentTransactionId
+INNER JOIN dbo.People pe ON pe.PeopleId = etd.PeopleId
+LEFT JOIN lookup.GradeLevel gl_pe ON pe.GradeLevelId = gl_pe.Id
+LEFT JOIN lookup.MemberType mt ON mt.Id = etd.MemberTypeId
+""" + _sql_school_join('pe') + """
+WHERE etd.OrganizationId IN (""" + frag + """)
+AND etd.TransactionStatus = 0
+AND etd.TransactionTypeId >= 4
+AND etd.TransactionDate = (
+    SELECT MAX(m.TransactionDate)
+    FROM dbo.EnrollmentTransaction m
+    WHERE m.PeopleId = etd.PeopleId
+    AND m.OrganizationId = etd.OrganizationId
+    AND m.TransactionTypeId > 3
+    AND m.TransactionStatus = 0
+)
+AND NOT EXISTS (
+    SELECT 1 FROM dbo.OrganizationMembers om0
+    WHERE om0.PeopleId = etd.PeopleId
+    AND om0.OrganizationId = etd.OrganizationId
+)
+AND COALESCE(etj.EnrollmentDate, etd.EnrollmentDate, etd.TransactionDate) < @d2
+AND etd.TransactionDate >= @d1
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND ISNULL(etd.MemberTypeId, 0) <> 311
+AND ISNULL(mt.AttendanceTypeId, 0) <> 10
+AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description,'')))) NOT LIKE '%LEADER%'
+UNION
+SELECT DISTINCT
+""" + person_cols + """,
+    COALESCE(
+        NULLIF(LTRIM(RTRIM(ISNULL(gl_pe.Description,''))), ''),
+        CASE WHEN ISNULL(pe.Grade, 0) BETWEEN 6 AND 12 THEN 'Grade ' + CAST(pe.Grade AS varchar(4)) ELSE NULL END,
+        'Unknown'
+    ) AS GradeLabel,
+    ISNULL(NULLIF(om.Grade, 0), ISNULL(om.GradeLevelId, 0)) AS EtGrade
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+LEFT JOIN lookup.GradeLevel gl_pe ON pe.GradeLevelId = gl_pe.Id
+LEFT JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId
+""" + _sql_school_join('pe') + """
+WHERE om.OrganizationId IN (""" + frag + """)
+AND om.EnrollmentDate < @d2
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND ISNULL(om.MemberTypeId, 0) <> 311
+AND ISNULL(mt.AttendanceTypeId, 0) <> 10
+AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description,'')))) NOT LIKE '%LEADER%'
+ORDER BY PersonName
+"""
+    try:
+        rows = list(q.QuerySql(sql, p))
+    except Exception, ex:
+        _warn('prior-year student people: ' + _ex_msg(ex))
+        return []
+    out = []
+    seen = {}
+    for r in rows:
+        rec = _person_row(r)
+        pid = _i(rec.get('people_id'))
+        if pid <= 0 or pid in seen:
+            continue
+        etg = _i(r.EtGrade) if hasattr(r, 'EtGrade') else 0
+        rec['asof_grade'] = _then_grade(etg, rec.get('grade'))
+        seen[pid] = True
+        out.append(rec)
+    return out
+
+
+def _grade_people_map(people, asof=False):
+    """Counts and people lists keyed by grade 6–12."""
     counts = {}
-    buckets = {}
+    by_grade = {}
+    g = 6
+    while g <= 12:
+        counts[g] = 0
+        by_grade[g] = []
+        g += 1
     for p in people or []:
-        n = _grade_key(p.get('grade'))
+        if asof:
+            n = _i(p.get('asof_grade'))
+        else:
+            n = _grade_key(p.get('grade'))
         if n < 6 or n > 12:
             continue
         counts[n] = counts.get(n, 0) + 1
-        if n not in buckets:
-            buckets[n] = []
-        buckets[n].append(p)
+        by_grade[n].append(p)
+    return counts, by_grade
+
+
+def _missing_from_current(prior_list, current_ids):
+    missing = []
+    for p in prior_list or []:
+        if _i(p.get('people_id')) not in current_ids:
+            missing.append(p)
+    return missing
+
+
+def _census_grade_to_grade(cfg, people):
+    """This year's grade G (today) vs last May members who are currently grade G.
+
+    Last year's 6th = last year's May roster filtered to people who are 7th today.
+    """
+    ly = _last_year_student_people(cfg, 1, True)
+    this_counts, _this_by = _grade_people_map(people, False)
+    ly_counts, ly_by = _grade_people_map(ly, False)
+    current_ids = {}
+    for p in people or []:
+        pid = _i(p.get('people_id'))
+        if pid > 0:
+            current_ids[pid] = True
     rows = []
-    g = 6
-    while g < 12:
-        a = counts.get(g, 0)
-        b = counts.get(g + 1, 0)
-        rate = None
-        if a > 0:
-            rate = 1.0 - (float(b) / float(a))
+    g = 7
+    while g <= 12:
+        last_n = ly_counts.get(g, 0)
+        this_n = this_counts.get(g, 0)
+        pct = None
+        if last_n > 0:
+            pct = (float(this_n) - float(last_n)) / float(last_n)
         rows.append({
-            'from': g,
-            'to': g + 1,
-            'from_n': a,
-            'to_n': b,
-            'rate': rate,
-            'from_people': buckets.get(g) or [],
-            'to_people': buckets.get(g + 1) or [],
+            'from': g - 1,
+            'to': g,
+            'last_n': last_n,
+            'this_n': this_n,
+            'diff': this_n - last_n,
+            'pct': pct,
+            'missing_people': _missing_from_current(ly_by.get(g), current_ids),
         })
         g += 1
     return rows
+
+
+def _census_drill_href(gfrom, gto):
+    return (_script_path() + '?view=ministry&drill=census&gfrom=' + str(_i(gfrom))
+            + '&gto=' + str(_i(gto)) + '#sm-drill-list')
 
 
 def _view_ministry(cfg, can_write):
@@ -3566,69 +4181,125 @@ def _view_ministry(cfg, can_write):
     baptisms = _baptism_people(cfg)
     decisions = _people_with_keywords(
         [_s(cfg.get('kw_decision')), _s(cfg.get('kw_decision_scope'))], True, cfg)
-    standing = _org_members(_standing_orgs(cfg))
-    kids_divs = []
-    for k in ('kids_division_id', 'awana_division_id'):
-        n = _cfg_i(cfg, k)
-        if n > 0:
-            kids_divs.append(n)
-    kids_people = _people_on_divisions(kids_divs, _cfg_i(cfg, 'next_gen_program_id'))
-    sixth = []
-    for p in standing:
-        if _grade_key(p.get('grade')) == 6:
-            sixth.append(p)
-    denom = len(kids_people)
-    handoff_rate = None
-    # Snapshot: 6th on Refuge vs current Kids/Awana membership (not a true cohort)
-    if denom > 0:
-        handoff_rate = 1.0 - (float(len(sixth)) / float(denom))
-
-    senior_oid = _cfg_i(cfg, 'senior_year_orgid')
-    pairs = _attrition_pairs(standing)
+    standing = _org_members(_standing_orgs(cfg), exclude_leaders=True)
+    census_rows = _census_grade_to_grade(cfg, standing)
+    missed, wed_days = _students_missing_wednesdays(cfg, 2)
+    low_att = _students_low_attends(cfg, 2)
+    wed_show = list(wed_days or [])
+    try:
+        wed_show.sort()
+    except:
+        pass
+    wed_bits = []
+    for d in wed_show:
+        wed_bits.append(_date_display(d))
+    fy_s, fy_e = _fy_bounds()
 
     html = '<div class="cover-head"><h2>Ministry</h2>'
-    html += '<p class="meta-line">FY notes, baptisms, and grade census. Adjacent-grade rates are current census ratios until a true cohort is locked (Q9).</p></div>'
-    html += '<div class="stats-grid">'
-    html += '<div class="stat-card"><div class="stat-value">' + str(len(stories)) + '</div><div class="stat-label">Stories of Transformation</div></div>'
-    html += '<div class="stat-card"><div class="stat-value">' + str(len(baptisms)) + '</div><div class="stat-label">Baptisms</div></div>'
-    html += '<div class="stat-card"><div class="stat-value">' + str(len(decisions)) + '</div><div class="stat-label">Decisions</div></div>'
-    html += '<div class="stat-card"><div class="stat-value">' + str(len(sixth)) + ' / ' + str(denom) + '</div>'
-    html += '<div class="stat-label">6th on Refuge / Kids+Awana now</div>'
-    if handoff_rate is not None:
-        html += '<div class="stat-sub">census gap ' + ('%.0f' % (handoff_rate * 100.0)) + '%</div>'
-    html += '</div>'
-    if senior_oid > 0:
-        html += '<div class="stat-card"><div class="stat-value">' + str(_org_member_count(senior_oid)) + '</div>'
-        html += '<div class="stat-label">Senior Year of Discipleship</div></div>'
-    else:
-        html += '<div class="stat-card"><div class="stat-value">—</div><div class="stat-label">Senior Year (placeholder)</div></div>'
-    html += '</div>'
+    html += '<p class="meta-line">Grade-to-grade census, attendance follow-up, and wins.</p></div>'
+    html += _demo_subnav(
+        [('sm-min-census', 'Census'), ('sm-min-missed', 'Missed 2'),
+        ('sm-min-low', '2 or less'), ('sm-min-wins', 'Wins')],
+        'Ministry sections')
 
-    html += '<div class="vbs-card"><h3>Grade-to-grade census</h3>'
+    census_n = 0
+    for row in census_rows:
+        census_n += _i(row.get('this_n'))
+    html += _vol_card_open('sm-min-census', 'Grade-to-grade census', census_n, _s(_form_val('drill')) != 'census')
+    html += '<p class="meta-line">Last year = May roster on last year\'s MS/HS involvements, grouped by today\'s grade (current 7ths were last year\'s 6ths). This year = standing MS/HS as of today. Click a row to see who from last May is not registered this year.</p>'
+    if not _year_orgs(cfg, 1):
+        html += '<div class="empty-state">Set last year Middle School and High School Org# on the Config tab.</div>'
     html += '<div class="table-scroll"><table class="people-table"><thead><tr>'
-    html += '<th>From</th><th>To</th><th>From #</th><th>To #</th><th>Gap</th></tr></thead><tbody>'
-    for row in pairs:
-        gap = '—'
-        if row['rate'] is not None:
-            gap = ('%.0f' % (row['rate'] * 100.0)) + '%'
-        html += '<tr><td>Grade ' + str(row['from']) + '</td><td>Grade ' + str(row['to']) + '</td>'
-        html += '<td>' + str(row['from_n']) + '</td><td>' + str(row['to_n']) + '</td><td>' + gap + '</td></tr>'
-    html += '</tbody></table></div></div>'
+    html += '<th>This year</th><th>Last year (Grade)</th><th>Now</th><th>Last May</th>'
+    html += '<th>Difference</th><th>Change</th></tr></thead><tbody>'
+    tot_this = 0
+    tot_last = 0
+    for row in census_rows:
+        gfrom = _i(row.get('from'))
+        gto = _i(row.get('to'))
+        href = _census_drill_href(gfrom, gto)
+        tot_this += _i(row.get('this_n'))
+        tot_last += _i(row.get('last_n'))
+        html += '<tr class="census-row">'
+        html += '<td><a href="' + href + '">' + str(gto) + 'th</a></td>'
+        html += '<td><a href="' + href + '">' + str(gfrom) + 'th</a></td>'
+        html += '<td><a href="' + href + '">' + str(_i(row.get('this_n'))) + '</a></td>'
+        html += '<td><a href="' + href + '">' + str(_i(row.get('last_n'))) + '</a></td>'
+        html += '<td><a href="' + href + '">' + _signed_n_html(row.get('diff')) + '</a></td>'
+        html += '<td><a href="' + href + '">' + _signed_pct_html(row.get('pct')) + '</a></td></tr>'
+    tot_diff = tot_this - tot_last
+    tot_pct = None
+    if tot_last > 0:
+        tot_pct = (float(tot_this) - float(tot_last)) / float(tot_last)
+    html += '</tbody><tfoot><tr><td><strong>Total</strong></td><td></td>'
+    html += '<td><strong>' + str(tot_this) + '</strong></td>'
+    html += '<td><strong>' + str(tot_last) + '</strong></td>'
+    html += '<td><strong>' + _signed_n_html(tot_diff) + '</strong></td>'
+    html += '<td><strong>' + _signed_pct_html(tot_pct) + '</strong></td></tr></tfoot></table></div>'
+    drill = _s(_form_val('drill'))
+    if drill == 'census':
+        gfrom = _i(_form_val('gfrom'))
+        gto = _i(_form_val('gto'))
+        match = None
+        for row in census_rows:
+            if _i(row.get('from')) == gfrom and _i(row.get('to')) == gto:
+                match = row
+                break
+        html += '<div id="sm-drill-list">'
+        if not match:
+            html += '<h3>Grade census</h3><div class="empty-state">Unknown grade pair.</div>'
+        else:
+            missing = match.get('missing_people') or []
+            title = str(gto) + 'th this year · ' + str(len(missing)) + ' not registered this year'
+            note = 'On last year\'s MS/HS involvements in May, currently ' + str(gto)
+            note += 'th, and not on standing MS/HS this year. Last year grade: ' + str(gfrom) + 'th.'
+            html += '<h3>' + _html(title) + '</h3>'
+            html += '<p class="meta-line">' + _html(note) + '</p>'
+            html += _roster_table(missing, '', can_write, 'SM Census Missing', True, False)
+        html += '</div>'
+    html += _vol_card_close()
 
-    html += '<div class="vbs-card"><h3>Stories of Transformation</h3>'
-    html += _roster_table(stories, 'Note date', can_write, 'SM Stories', False, True) + '</div>'
-    html += '<div class="vbs-card"><h3>Baptisms</h3>'
-    html += _roster_table(baptisms, 'Baptism date', can_write, 'SM Baptisms', False, True) + '</div>'
-    html += '<div class="vbs-card"><h3>Decisions</h3>'
-    html += _roster_table(decisions, 'Note date', can_write, 'SM Decisions', False, True) + '</div>'
-    html += '<div class="vbs-card"><h3>Current 6th grade (Refuge)</h3>'
-    html += _roster_table(sixth, '', can_write, 'SM 6th', True, False) + '</div>'
+    html += _vol_card_open('sm-min-missed', 'Missed 2', _people_n(missed), True)
+    html += '<p class="meta-line">Rolling window; the current Wednesday counts starting Thursday. Standing MS/HS students (excluding Leader member types) with no recorded check-in on '
+    html += _html(' or '.join(wed_bits) or 'the last two Wednesdays') + '.</p>'
+    html += _roster_table(missed, '', can_write, 'SM Missed Wednesdays', True, False)
+    html += _vol_card_close()
+
+    html += _vol_card_open('sm-min-low', '2 or less', _people_n(low_att), True)
+    html += '<p class="meta-line">Standing MS/HS students (excluding Leader member types) with two or fewer recorded attends on this year\'s involvements since '
+    html += _html(_date_display(fy_s)) + '.</p>'
+    html += _roster_table(low_att, '', can_write, 'SM Two or Less', True, False, show_attends=True)
+    html += _vol_card_close()
+
+    html += _vol_card_open('sm-min-wins', 'Wins',
+        _people_n(stories) + _people_n(baptisms) + _people_n(decisions), True)
+    html += '<h3>Stories of Transformation</h3>'
+    html += _roster_table(stories, 'Note date', can_write, 'SM Stories', False, True)
+    html += '<h3>Baptisms</h3>'
+    html += _roster_table(baptisms, 'Baptism date', can_write, 'SM Baptisms', False, True)
+    html += '<h3>Decisions</h3>'
+    html += _roster_table(decisions, 'Note date', can_write, 'SM Decisions', False, True)
+    html += _vol_card_close()
     return html
 
 
 def _person_in_group(person, group_name):
     g = ',' + _s(person.get('groups')).replace(', ', ',').lower() + ','
     return (',' + _s(group_name).lower() + ',') in g
+
+
+def _people_without_groups(people, group_names):
+    """Standing people who are not in any of the named small groups."""
+    out = []
+    for p in people or []:
+        found = False
+        for gname in group_names or []:
+            if _person_in_group(p, gname):
+                found = True
+                break
+        if not found:
+            out.append(p)
+    return out
 
 
 def _partition_leaders_and_coaches(cfg):
@@ -3646,7 +4317,7 @@ def _partition_leaders_and_coaches(cfg):
 
 
 def _campus_people(cfg):
-    """Unique people on standing/leader orgs who are in Campus Ministry small groups."""
+    """Unique people on standing/leader orgs who are in Campus Ministry Leaders small groups."""
     names = _campus_group_names(cfg)
     if not names:
         return []
@@ -3823,22 +4494,51 @@ def _group_block_html(gname, leaders, students, can_write, idx=0, total=1):
 
 def _view_groups(cfg, can_write):
     names = _all_group_names(cfg)
-    students = _org_members(_standing_orgs(cfg))
+    students = _org_members(_standing_orgs(cfg), exclude_leaders=True)
     leaders = _org_members(_leader_orgs(cfg))
     grade_f = _s(_form_val('grade'))
     gender_f = _s(_form_val('gender'))
     q = _s(_form_val('q'))
-    filtered = _filter_people(students, grade_f, gender_f, q)
+    ungrouped = _people_without_groups(students, names)
+    ungrouped_on = _s(_form_val('ungrouped')) == '1'
+    if ungrouped_on:
+        filtered = _filter_people(ungrouped, grade_f, gender_f, q)
+    else:
+        filtered = _filter_people(students, grade_f, gender_f, q)
 
     html = '<div class="cover-head sm-screen-only"><h2>Small Groups</h2>'
     html += '<p class="meta-line">Same SubGroup name on student and leader involvements. Assign can add a second group; Move replaces one name.</p></div>'
     html += _demo_subnav(
         [('sm-sg-groups', 'Groups'), ('sm-sg-assign', 'Assign')],
         'Small Groups sections')
+    ug_n = _people_n(ungrouped)
+    if ungrouped_on:
+        ug_href = _script_path() + '?view=groups&section=sm-sg-assign#sm-sg-assign'
+    else:
+        ug_href = _script_path() + '?view=groups&ungrouped=1&section=sm-sg-assign#sm-sg-assign'
+    html += '<div class="stats-grid sg-unassigned-row sm-screen-only">'
+    html += '<a class="stat-card'
+    if ungrouped_on:
+        html += ' sg-unassigned-on'
+    html += '" href="' + ug_href + '">'
+    html += '<div class="stat-value">' + str(ug_n) + '</div>'
+    html += '<div class="stat-label">No small group</div>'
+    html += '<div class="stat-sub">Standing students not in a group'
+    if ungrouped_on:
+        html += ' · click to show all'
+    else:
+        html += ' · click to list'
+    html += '</div></a></div>'
 
     html += '<div id="sm-sg-root" class="sg-print-view">'
     html += '<div class="sg-print-header sg-print-only">Student Ministry Central — Small Groups</div>'
-    html += '<div id="sm-sg-groups" class="sg-stack">'
+    html += '<div id="sm-sg-groups" class="sg-section-fold demo-row">'
+    html += '<button type="button" class="demo-row-caret sm-screen-only" aria-expanded="true">'
+    html += '<span class="demo-row-title">Groups</span>'
+    html += '<i class="fa fa-caret-down" aria-hidden="true"></i></button>'
+    html += '<h2 class="sg-print-heading sg-print-only">Groups</h2>'
+    html += '<div class="demo-row-body">'
+    html += '<div class="sg-stack">'
     html += _sg_section_toolbar('groups', 'Print Groups — landscape Letter', True)
     if not names:
         html += '<div class="empty-state">No groups yet. Create one below.</div>'
@@ -3859,7 +4559,7 @@ def _view_groups(cfg, can_write):
                 g_kids.append(p)
         html += _group_block_html(gname, g_leaders, g_kids, can_write, gi, nlen)
         gi += 1
-    html += '</div>'
+    html += '</div></div></div>'
 
     html += '<div class="vbs-card" id="sm-sg-assign"><h3 class="sm-screen-only">Assign</h3>'
     html += '<h2 class="sg-print-heading sg-print-only">Assign</h2>'
@@ -3869,6 +4569,8 @@ def _view_groups(cfg, can_write):
     html += '<form method="get" action="' + _script_path() + '#sm-sg-assign" class="filter-bar sm-screen-only">'
     html += '<input type="hidden" name="view" value="groups" />'
     html += '<input type="hidden" name="section" value="sm-sg-assign" />'
+    if ungrouped_on:
+        html += '<input type="hidden" name="ungrouped" value="1" />'
     html += '<input type="search" name="q" value="' + _html(q) + '" placeholder="Search name" />'
     html += '<select name="grade"><option value="">All grades</option>'
     for g in _unique_values(students, 'grade'):
@@ -3905,7 +4607,8 @@ def _view_groups(cfg, can_write):
         stu_n = 0
     html += '<div class="sg-assign-fold demo-row">'
     html += '<button type="button" class="demo-row-caret" aria-expanded="true">'
-    html += '<span class="demo-row-title">Students (' + str(stu_n) + ')</span>'
+    stu_title = 'Students without a group' if ungrouped_on else 'Students'
+    html += '<span class="demo-row-title">' + stu_title + ' (' + str(stu_n) + ')</span>'
     html += '<i class="fa fa-caret-down" aria-hidden="true"></i></button>'
     html += '<div class="demo-row-body">'
     html += _roster_table(filtered, '', can_write, 'SM Assign', True, False, True)
@@ -3938,12 +4641,25 @@ def _view_config(cfg):
     html += '<input type="hidden" name="view" value="config" />'
     html += '<input type="hidden" name="action" value="save_config" />'
     html += '<div class="vbs-card"><h3>Standing weekly orgs</h3>'
-    html += _cfg_field(cfg, 'ms_orgid', 'Middle School Org#')
-    html += _cfg_field(cfg, 'hs_orgid', 'High School Org#')
+    html += '<p class="meta-line">Each ministry year has its own MS and HS involvement. Home vs LY / vs 2yr uses that year\'s meetings. Census uses Previous Members whose Enrollment Date falls in that ministry year (July 1 – June 30).</p>'
+    html += _cfg_field(cfg, 'ms_orgid', 'This year Middle School Org#')
+    html += _cfg_field(cfg, 'hs_orgid', 'This year High School Org#')
+    html += _cfg_field(
+        cfg, 'ly_ms_orgid', 'Last year Middle School Org#',
+        'Prior ministry-year MS involvement.')
+    html += _cfg_field(
+        cfg, 'ly_hs_orgid', 'Last year High School Org#',
+        'Prior ministry-year HS involvement.')
+    html += _cfg_field(
+        cfg, 'ly2_ms_orgid', 'Two years ago Middle School Org#',
+        'Ministry year before last. Used for vs 2yr attendance and census.')
+    html += _cfg_field(
+        cfg, 'ly2_hs_orgid', 'Two years ago High School Org#',
+        'Ministry year before last. Used for vs 2yr attendance and census.')
     html += _cfg_field(cfg, 'sunday_attendance_orgid', 'Sunday in-person attendance Org#', 'FCC default 35 — two Sunday meeting times, head count')
     html += _cfg_field(cfg, 'week_start_dow', 'Week start (0=Mon … 6=Sun)', 'Default 2 = Wednesday')
     html += _cfg_field(cfg, 'awag_division_ids', 'Average Week at a Glance Division Ids',
-                    'Blank = divisions of the MS/HS orgs. Used for year-over-year (new involvements each year).')
+                    'Optional. Year-over-year attendance now uses last year and two years ago Org#s, not these divisions.')
     html += '</div>'
     html += '<div class="vbs-card"><h3>Events (Prog/Div)</h3>'
     html += _cfg_field(cfg, 'event_program_id', 'Next Generation Program Id', 'FCC default 1112 — all Next Gen')
@@ -3958,8 +4674,9 @@ def _view_config(cfg):
         cfg, 'coaches_group_name', 'SG Coaches SubGroup',
         'MemberTag / SubGroup name on the Refuge Leaders involvement. FCC default: Refuge Coaches')
     html += _cfg_field(cfg, 'student_leaders_orgid', 'Student Lead Team Org#')
+    html += _cfg_field(cfg, 'reach_team_orgid', 'Refuge Reach Team Org#')
     html += _cfg_field(
-        cfg, 'campus_group_names', 'Campus Ministry small groups',
+        cfg, 'campus_group_names', 'Campus Ministry Leaders small groups',
         'Comma-separated SubGroup names. FCC default: YCI Leadership, FCA Leadership')
     html += '</div>'
     html += '<div class="vbs-card"><h3>Keywords &amp; URLs</h3>'
@@ -4019,6 +4736,8 @@ def _css():
     dg = BRAND['dark-gray']
     ar = BRAND['artisan']
     az = BRAND['azure']
+    fo = BRAND['forest']
+    vm = BRAND['vermillion']
     return (
         '.sm-root{display:block!important;visibility:visible!important;max-width:1400px;margin:0 auto;'
         'padding:20px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
@@ -4073,17 +4792,33 @@ def _css():
         '.home-band-navy .stat-value,.home-band-navy .stat-label{color:' + ny + '!important}'
         '.home-row-title{margin:0 0 8px;color:' + ny + ';font-size:16px}'
         '.home-row-title-artisan{color:' + ar + ';font-weight:700}'
+        '.home-att-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px}'
+        '.home-att-head .home-row-title{margin:0}'
+        '.home-att-toggles{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
+        '.home-att-toggles .btn-col-toggle{border-color:' + ar + '}'
+        '.home-att-toggles .btn-col-toggle:hover,.home-att-toggles .btn-col-toggle.is-on{border-color:' + ar + '}'
+        '#sm-home-attendance:not(.show-cmp) .cmp-delta{display:none!important}'
+        '#sm-home-attendance:not(.show-level) #sm-home-level{display:none!important}'
+        '#sm-home-attendance:not(.show-fq) #sm-home-fq{display:none!important}'
         '.home-row-hero{grid-template-columns:1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
         '.home-row-att{grid-template-columns:1fr 1fr 1fr 1fr;align-items:end}'
+        '.home-row-att .home-month-head{min-height:3.4em}'
         '.home-row-att .stat-card{display:flex;flex-direction:column;justify-content:center;'
         'box-sizing:border-box;height:144px;min-height:144px;overflow:hidden}'
         '.home-row-fq{grid-template-columns:repeat(4,1fr);margin:12px 0 10px}'
         '.home-row-fq .stat-label{color:' + ar + ';margin-top:0;margin-bottom:6px}'
         '.home-row-level{grid-template-columns:1fr 1fr;margin:12px 0 10px;gap:16px}'
         '.home-level-col{display:flex;flex-direction:column;min-width:0}'
-        '.home-row-level-months{grid-template-columns:1fr 1fr;margin:0;align-items:end}'
+        '.home-row-level-months{grid-template-columns:1fr 1fr 1fr;margin:0;align-items:end}'
         '.home-month-col{display:flex;flex-direction:column;min-width:0}'
-    '.home-month-title{margin:0 0 6px;color:' + dg + ';font-size:18px;font-weight:700}'
+        '.home-att-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 2px}'
+        '.home-att-foot .meta-line{margin:0}'
+        '.home-opp{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-left:auto}'
+        '.home-opp-label{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:' + ar + '}'
+        '.home-opp-tiles{display:flex;gap:8px}'
+        '.home-month-head{margin:0 0 6px}'
+    '.home-month-title{margin:0;color:' + dg + ';font-size:18px;font-weight:700}'
+        '.home-month-note{display:block;margin-top:2px;font-size:11px;font-weight:400;font-style:italic;color:' + dg + ';opacity:.65}'
     '.home-level-title{margin:0 0 6px;color:' + ar + ';font-size:18px;font-weight:700}'
         '.home-row-events{grid-template-columns:repeat(4,1fr)}'
         '.demo-row{margin:0 0 16px;width:100%}'
@@ -4095,7 +4830,7 @@ def _css():
         'border:1px solid ' + ny + ';background:' + wt + ';border-radius:4px}'
         '.fq-block{margin:0 0 10px}'
         '.demo-row-caret.fq-caret{justify-content:center;cursor:pointer;padding:4px 0 8px}'
-    '.fq-title{margin:0;font-size:16px;font-weight:700;color:' + ny + ';text-align:center}'
+    '.fq-title{margin:0;font-size:16px;font-weight:700;color:' + ar + ';text-align:center}'
         '.demo-row-caret.fq-caret i{display:inline-block;color:' + ny + ';font-size:16px}'
         '.fq-block.is-collapsed .demo-row-body{display:none!important}'
         '.fq-block.is-collapsed .fq-caret i{transform:none}'
@@ -4113,13 +4848,18 @@ def _css():
         '.demo-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0}'
         '.demo-pie-name{flex:1;font-weight:600}'
         '.demo-pie-n{opacity:.7;white-space:nowrap}'
-        '.home-row-leaders{grid-template-columns:repeat(5,1fr)}'
-        '#sm-drill-list{scroll-margin-top:16px}'
+        '.home-row-leaders{grid-template-columns:repeat(6,1fr)}'
+        '.sg-unassigned-row{grid-template-columns:minmax(180px,240px);margin:0 0 16px;justify-content:start}'
+        '.sg-unassigned-row .stat-card.sg-unassigned-on{border-color:' + ar + ';box-shadow:0 0 0 3px ' + ar + '}'
+        '#sm-drill-list{scroll-margin-top:16px;margin-top:28px;padding-top:4px}'
+        '#sm-drill-list h3{margin-top:0}'
+        '.vol-fold .demo-row-body h3{margin:28px 0 10px;color:' + ny + ';font-size:18px}'
+        '.vol-fold .demo-row-body h3:first-child{margin-top:4px}'
         '#sm-home-attendance,#sm-home-milestones,#sm-home-leaders,#sm-home-events,'
         '#sm-filtered-list,#sm-demo-grade,#sm-demo-schools,#sm-demo-birthdays,'
         '#sm-sg-groups,#sm-sg-assign,'
-        '#sm-vol-leaders,#sm-vol-coaches,#sm-vol-students,#sm-vol-campus,'
-        '#sm-serving-beyond{scroll-margin-top:52px}'
+        '#sm-vol-leaders,#sm-vol-coaches,#sm-vol-students,#sm-vol-reach,#sm-vol-campus,'
+        '#sm-serving-beyond,#sm-min-missed,#sm-min-census,#sm-min-low,#sm-min-wins{scroll-margin-top:52px}'
         '.stat-card{background:' + wt + ';border:1px solid #E2E5E8;border-radius:10px;padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);'
         'text-decoration:none!important;color:inherit!important;display:block}'
         '.stat-card.stat-hero{padding:28px 20px;text-align:center}'
@@ -4129,6 +4869,7 @@ def _css():
         '.stat-value{font-size:28px;font-weight:700;color:' + ny + ';line-height:1.1}'
         '.stat-label{font-size:12px;font-weight:600;color:' + ny + ';margin-top:4px}'
         '.stat-sub{font-size:11px;color:' + ny + ';margin-top:4px}'
+        '.stat-sub-note{font-size:10px;opacity:.5;margin-top:2px}'
         '.delta-up{color:' + ny + ';font-weight:700}'
         '.delta-down{color:' + ar + ';font-weight:700}'
         '.delta-flat{color:' + ny + ';opacity:.7;font-weight:600}'
@@ -4143,6 +4884,18 @@ def _css():
         '.sm-sort{cursor:pointer}'
         '.people-table a{color:' + ny + ';font-weight:600;text-decoration:none}'
         '.people-table a:hover{text-decoration:underline}'
+        '.census-row{cursor:pointer}'
+        '.census-row td{padding:0}'
+        '.census-row a{display:block;padding:7px 8px;color:' + ny + '!important;font-weight:600;'
+        'text-decoration:none!important}'
+        '.census-plain{display:block;padding:7px 8px;font-weight:600}'
+        '.census-row:hover td{background:' + gy + '}'
+        '.census-pct-up{color:' + fo + ';font-weight:700}'
+        '.census-pct-down{color:' + vm + ';font-weight:700}'
+        '.census-pct-flat{color:' + ny + ';opacity:.7;font-weight:600}'
+        '.census-row a .census-pct-up{color:' + fo + '!important}'
+        '.census-row a .census-pct-down{color:' + vm + '!important}'
+        '.census-row a .census-pct-flat{color:' + ny + '!important}'
         '.table-scroll{overflow-x:auto}'
         '.empty-state{padding:16px;color:' + ny + ';opacity:.65;text-align:center}'
         '.list-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}'
@@ -4183,13 +4936,18 @@ def _css():
         '.sg-block.is-collapsed .sg-caret i{transform:none}'
         '.sg-block:not(.is-collapsed) .sg-caret i{transform:rotate(180deg)}'
         '.sg-block.is-collapsed .sg-block-body{display:none!important}'
-        '.sg-assign-fold,.vol-fold{margin:0 0 16px}'
-        '.sg-assign-fold .demo-row-caret,.vol-fold .demo-row-caret{cursor:pointer;padding:4px 0}'
-        '.sg-assign-fold .demo-row-caret i,.vol-fold .demo-row-caret i{display:inline-block}'
-        '.sg-assign-fold.is-collapsed .demo-row-body,.vol-fold.is-collapsed .demo-row-body{display:none!important}'
-        '.sg-assign-fold.is-collapsed .demo-row-caret i,.vol-fold.is-collapsed .demo-row-caret i{transform:none}'
+        '.sg-assign-fold,.vol-fold,.sg-section-fold{margin:0 0 16px}'
+        '.sg-assign-fold .demo-row-caret,.vol-fold .demo-row-caret,.sg-section-fold .demo-row-caret{'
+        'cursor:pointer;padding:4px 0}'
+        '.sg-assign-fold .demo-row-caret i,.vol-fold .demo-row-caret i,.sg-section-fold .demo-row-caret i{'
+        'display:inline-block}'
+        '.sg-assign-fold.is-collapsed .demo-row-body,.vol-fold.is-collapsed .demo-row-body,'
+        '.sg-section-fold.is-collapsed .demo-row-body{display:none!important}'
+        '.sg-assign-fold.is-collapsed .demo-row-caret i,.vol-fold.is-collapsed .demo-row-caret i,'
+        '.sg-section-fold.is-collapsed .demo-row-caret i{transform:none}'
         '.sg-assign-fold:not(.is-collapsed) .demo-row-caret i,'
-        '.vol-fold:not(.is-collapsed) .demo-row-caret i{transform:rotate(180deg)}'
+        '.vol-fold:not(.is-collapsed) .demo-row-caret i,'
+        '.sg-section-fold:not(.is-collapsed) .demo-row-caret i{transform:rotate(180deg)}'
         '.vol-fold-head{display:flex;align-items:center;gap:10px;margin:0 0 8px}'
         '.vol-fold.is-collapsed .vol-fold-head{margin-bottom:0}'
         '.vol-fold-count{flex:0 0 auto;min-width:1.4em;font-size:13px;font-weight:600;'
@@ -4232,6 +4990,14 @@ def _css():
         '.vol-prospect-l{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;'
         'color:' + ny + ';margin-top:2px}'
         '.vol-prospect-tile:hover{background:' + gy + '}'
+        '.home-opp-tile{min-width:72px;width:72px;min-height:72px;padding:8px 6px;box-sizing:border-box;'
+        'border:2px solid ' + ar + '}'
+        '.home-opp-tile:hover{background:' + wt + ';border-color:' + ar + '}'
+        '.home-opp-tile .vol-prospect-n{display:block;text-align:center}'
+        '.home-opp-tile .vol-prospect-n:after{content:"";display:block;width:16px;height:1px;'
+        'background:' + dg + ';opacity:.4;margin:4px auto 0}'
+        '.home-opp-tile .vol-prospect-l{color:' + dg + '!important;text-align:center;width:100%;'
+        'white-space:nowrap;text-transform:none}'
         '.sm-root .tag-modal-overlay{display:none!important;position:fixed;inset:0;background:rgba(20,40,60,.45);'
         'z-index:40;align-items:center;justify-content:center}'
         '.sm-root .tag-modal-overlay.visible{display:flex!important}'
@@ -4272,6 +5038,8 @@ def _css():
         '.vol-fold:not(.is-collapsed) .demo-row-caret i{transform:rotate(180deg)}'
         '.sg-assign-fold.is-collapsed .demo-row-caret i{transform:none}'
         '.sg-assign-fold:not(.is-collapsed) .demo-row-caret i{transform:rotate(180deg)}'
+        '.sg-section-fold.is-collapsed .demo-row-caret i{transform:none}'
+        '.sg-section-fold:not(.is-collapsed) .demo-row-caret i{transform:rotate(180deg)}'
         '.group-grid{grid-template-columns:1fr}'
         '.cfg-form .vbs-card{grid-template-columns:1fr}'
         '.filter-bar,.assign-form .filter-bar,.list-actions{flex-direction:column;align-items:stretch}'
@@ -4297,8 +5065,9 @@ def _css():
         '.sg-block:last-child{page-break-after:auto}'
         '.sg-block-header{display:none!important}'
         '.sg-block.is-collapsed .sg-block-body,.sg-block .sg-block-body{display:block!important}'
-        '.sg-assign-fold.is-collapsed .demo-row-body,.vol-fold.is-collapsed .demo-row-body{display:block!important}'
-        '.vol-fold-head .demo-row-caret i{display:none!important}'
+        '.sg-assign-fold.is-collapsed .demo-row-body,.vol-fold.is-collapsed .demo-row-body,'
+        '.sg-section-fold.is-collapsed .demo-row-body{display:block!important}'
+        '.vol-fold-head .demo-row-caret i,.sg-section-fold .demo-row-caret{display:none!important}'
         '.sg-leader-row{background:#fff!important;border-left:2px solid #000;color:#000}'
         '.people-table th,.people-table td{padding:5px 6px!important;font-size:10pt!important;color:#000!important;'
         'border-bottom:1px solid #ccc}'
@@ -4342,6 +5111,18 @@ def _page_script():
         "if(col!=='allergy'&&col!=='contact')return;"
         "var on=!hasClass(root,col==='allergy'?'show-allergy':'show-contact');"
         "apply(col,on);write(col==='allergy'?KEYA:KEYC,on);});}}"
+        "function initAttToggles(){var band=document.getElementById('sm-home-attendance');if(!band)return;"
+        "var specs=[{id:'sm-cmp-toggle',cls:'show-cmp',key:'sm-home-show-cmp'},"
+        "{id:'sm-level-toggle',cls:'show-level',key:'sm-home-show-level'},"
+        "{id:'sm-fq-toggle',cls:'show-fq',key:'sm-home-show-fq'}];"
+        "function applyOne(spec,on){if(on)addClass(band,spec.cls);else removeClass(band,spec.cls);"
+        "var btn=document.getElementById(spec.id);if(btn){if(on)addClass(btn,'is-on');else removeClass(btn,'is-on');"
+        "btn.setAttribute('aria-pressed',on?'true':'false');}}"
+        "function read(key){try{return window.localStorage&&localStorage.getItem(key)==='1';}catch(e){return false;}}"
+        "function write(key,on){try{if(window.localStorage)localStorage.setItem(key,on?'1':'0');}catch(e){}}"
+        "for(var i=0;i<specs.length;i++){(function(spec){applyOne(spec,read(spec.key));"
+        "var btn=document.getElementById(spec.id);if(btn)btn.addEventListener('click',function(e){"
+        "e.preventDefault();e.stopPropagation();var on=!hasClass(band,spec.cls);applyOne(spec,on);write(spec.key,on);});})(specs[i]);}}"
         "function printSg(which){var root=document.querySelector('.sm-root');"
         "if(!root){window.print();return;}"
         "removeClass(root,'sm-print-groups');removeClass(root,'sm-print-assign');"
@@ -4423,19 +5204,24 @@ def _page_script():
         "if(kind==='num'){var na=parseFloat(ta)||0,nb=parseFloat(tb)||0;return dir==='asc'?na-nb:nb-na;}"
         "ta=ta.toLowerCase();tb=tb.toLowerCase();if(ta<tb)return dir==='asc'?-1:1;if(ta>tb)return dir==='asc'?1:-1;return 0;});"
         "var tbod=table.tBodies[0];for(var j=0;j<rows.length;j++)tbod.appendChild(rows[j]);}"
-        "function jumpTo(id){if(!id)return;var el=document.getElementById(id);"
-        "if(el)setTimeout(function(){try{el.scrollIntoView({behavior:'smooth',block:'start'});}catch(e3){el.scrollIntoView(true);}},80);}"
+        "function jumpTo(id){if(!id)return;var el=document.getElementById(id);if(!el)return;"
+        "var row=el;while(row&&row!==document){if(row.className&&(' '+row.className+' ').indexOf(' demo-row ')>=0){"
+        "removeClass(row,'is-collapsed');var caret=row.querySelector?row.querySelector('.demo-row-caret'):null;"
+        "if(caret)caret.setAttribute('aria-expanded','true');}row=row.parentNode;}"
+        "setTimeout(function(){try{el.scrollIntoView({behavior:'smooth',block:'start'});}catch(e3){el.scrollIntoView(true);}},80);}"
         "var sec='';var qs='';try{qs=window.location.search||'';var m=qs.match(/[?&]section=([^&]+)/);if(m)sec=decodeURIComponent(m[1]);}catch(e2){}"
         "if(!sec&&window.location.hash)sec=String(window.location.hash).replace(/^#/,'');"
         "if(sec==='serving')sec='sm-serving-beyond';"
         "if(!sec){try{if(/[?&]drill=/.test(qs))sec='sm-drill-list';"
         "else if(/[?&]view=volunteers/.test(qs)){var lm=qs.match(/[?&]list=([^&]+)/);var lk=lm?decodeURIComponent(lm[1]):'';"
         "if(lk==='coaches')sec='sm-vol-coaches';else if(lk==='students')sec='sm-vol-students';"
+        "else if(lk==='reach')sec='sm-vol-reach';"
         "else if(lk==='campus')sec='sm-vol-campus';else if(lk==='serving')sec='sm-serving-beyond';"
         "else if(lk==='leaders')sec='sm-vol-leaders';}"
         "else if(/[?&](grade|gender|school|q)=/.test(qs)&&/[?&]view=demographics/.test(qs))sec='sm-filtered-list';"
-        "else if(/[?&]view=groups/.test(qs)&&/[?&](grade|gender|q|section)=/.test(qs))sec='sm-sg-assign';}catch(e4){}}"
+        "else if(/[?&]view=groups/.test(qs)&&/[?&](grade|gender|q|section|ungrouped)=/.test(qs))sec='sm-sg-assign';}catch(e4){}}"
         "initSgColToggles();"
+        "initAttToggles();"
         "jumpTo(sec);"
         "}catch(err){}}"
         ")();"
