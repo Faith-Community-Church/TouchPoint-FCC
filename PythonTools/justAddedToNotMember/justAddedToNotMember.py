@@ -285,61 +285,45 @@ def _query_label(desc):
     return "Just Added"
 
 
-def _update_all(from_id, from_desc, status, problems):
+def _update_all(from_id, from_desc, status):
     query = "MemberStatusId = {0}[{1}]".format(int(from_id), _query_label(from_desc))
+    model.UpdateMemberStatus(query, status)
+
+
+def _update_one(person, to_desc, to_id):
+    # A PeopleId is a valid query argument for UpdateMemberStatus.
     try:
-        model.UpdateMemberStatus(query, status)
+        model.UpdateMemberStatus(int(person["id"]), to_desc)
+        return ""
     except Exception, ex:
-        problems.append("All-at-once update failed: {0}".format(_ex_msg(ex)))
-
-
-def _update_each(people, status, problems):
-    for person in people:
-        try:
-            # A PeopleId is a valid query argument for UpdateMemberStatus.
-            model.UpdateMemberStatus(int(person["id"]), status)
-        except Exception, ex:
-            problems.append(
-                "{0} ({1}): {2}".format(person["name"], person["id"], _ex_msg(ex))
-            )
-
-
-def _still_just_added(from_id, people):
-    left = {}
-    for person in _load_people(from_id):
-        left[person["id"]] = 1
-    remaining = []
-    for person in people:
-        if person["id"] in left:
-            remaining.append(person)
-    return remaining
+        first = _ex_msg(ex)
+    try:
+        model.UpdateMemberStatus(int(person["id"]), int(to_id))
+        return ""
+    except Exception, ex:
+        return "{0} ({1}): {2}; {3}".format(
+            person["name"], person["id"], first, _ex_msg(ex)
+        )
 
 
 def _convert(from_id, from_desc, to_id, to_desc, people):
-    # Description first, because that is how UpdateMemberStatus is documented.
-    # The status id is the fallback when the description does not match a row.
+    # Do not recount with q.QuerySql in this same run. That read can still
+    # list Just Added after UpdateMemberStatus has saved, and a later
+    # Search Builder query shows the new status.
+    try:
+        _update_all(from_id, from_desc, to_desc)
+        return len(people), []
+    except Exception, ex:
+        bulk_error = _ex_msg(ex)
     problems = []
-    notes = []
-    _update_all(from_id, from_desc, to_desc, problems)
-    left = _still_just_added(from_id, people)
-    if left:
-        notes.append(
-            "Retrying {0} one person at a time.".format(
-                _count_phrase(len(left), "person", "people")
-            )
-        )
-        _update_each(left, to_desc, problems)
-        left = _still_just_added(from_id, people)
-    if left:
-        notes.append("Retrying the rest with status id {0}.".format(int(to_id)))
-        _update_each(left, int(to_id), problems)
-        left = _still_just_added(from_id, people)
-    changed = len(people) - len(left)
-    for person in left:
-        problems.append(
-            "{0} ({1}) is still {2}.".format(person["name"], person["id"], from_desc)
-        )
-    return changed, left, notes, problems
+    for person in people:
+        message = _update_one(person, to_desc, to_id)
+        if message:
+            problems.append(message)
+    if not problems:
+        return len(people), []
+    problems.insert(0, "All-at-once update failed: {0}".format(bulk_error))
+    return len(people) - (len(problems) - 1), problems
 
 
 def _count_phrase(count, singular, plural):
@@ -430,7 +414,7 @@ def _main():
     else:
         lines.append("FORCE_RUN is on. Updating now.")
 
-    changed, left, notes, problems = _convert(from_id, from_desc, to_id, to_desc, people)
+    changed, problems = _convert(from_id, from_desc, to_id, to_desc, people)
     lines.append(
         "Changed {0} from {1} to {2}.".format(
             _count_phrase(changed, "person", "people"),
@@ -438,25 +422,13 @@ def _main():
             to_desc,
         )
     )
-    lines.append(
-        "{0} still {1}.".format(
-            _count_phrase(len(left), "person is", "people are"),
-            from_desc,
-        )
-    )
+    lines.append("Confirm in Search Builder: Church Member Status = {0}.".format(from_desc))
     _append_people(lines, people)
-    for note in notes:
-        lines.append(note)
     for problem in problems:
         lines.append("Problem: " + problem)
     _emit(lines)
-    if left:
-        raise Exception(
-            "{0} still {1}.".format(
-                _count_phrase(len(left), "person is", "people are"),
-                from_desc,
-            )
-        )
+    if problems:
+        raise Exception("Could not change every Just Added person.")
 
 
 try:

@@ -5,17 +5,20 @@
 #   participationWaiverOnEnroll. Preview is the default. Nothing is emailed
 #   until an admin confirms Send.
 # Author: Jake Pierson
-# Date: 2026-11-02
+# Date: 2026-11-18
 #
 # Install: Special Content -> Python Scripts -> name participationWaiverBackfill
 # Run: /PyScriptForm/participationWaiverBackfill
 #
 # Enter an involvement number on the page. Leave the template ids blank
 # to use the Dropbox Sign question saved on that involvement. Type them
-# when that question has been removed.
+# when that question has been removed. The document-id box looks up
+# SignatureTemplates.TemplateId from a Dropbox ExternalId.
 # People who already have an open or completed request for that template
 # are skipped. TouchPoint treats expiration 0 as still valid, so a second
 # run does not email them again.
+# An enrolled adult with no registration is sent from the profile name
+# and email. A minor with no registration is listed and not sent.
 #
 # A downloadable waiver on the registration response is the signature
 # question's saved answer. That answer points at PeopleSignatureRequests
@@ -31,6 +34,9 @@ import sys
 
 SCRIPT_PATH = '/PyScriptForm/participationWaiverBackfill'
 SCRIPT = 'participation_waiver_backfill'
+
+# Special Content SQL script. The button opens /RunScript/<this name>.
+TEMPLATE_LIST_SCRIPT = 'DropboxTemplates'
 
 BRAND = {
     'black-pearl': '#001429',
@@ -308,16 +314,78 @@ ORDER BY ISNULL(IsDisabled, 0), [Order]
     return found
 
 
-def _page_url(org_id, minor_id, adult_id, action=None):
-    url = _script_url()
-    if not org_id:
-        return url
-    url += '?orgId=' + str(int(org_id))
-    url += '&minorId=' + str(int(minor_id or 0))
-    url += '&adultId=' + str(int(adult_id or 0))
+def _page_url(org_id, minor_id, adult_id, action=None, external_id=''):
+    parts = []
+    if org_id:
+        parts.append('orgId=' + str(int(org_id)))
+        parts.append('minorId=' + str(int(minor_id or 0)))
+        parts.append('adultId=' + str(int(adult_id or 0)))
+    if external_id:
+        parts.append('externalId=' + external_id)
     if action:
-        url += '&action=' + action
-    return url
+        parts.append('action=' + action)
+    if not parts:
+        return _script_url()
+    return _script_url() + '?' + '&'.join(parts)
+
+
+def _clean_external_id(raw):
+    text = _s(raw).replace(' ', '').replace('\r', '').replace('\n', '')
+    if len(text) >= 2 and text[0] in ('"', "'") and text[-1] == text[0]:
+        text = text[1:-1]
+    return text
+
+
+def _hex_ok(text):
+    if not text or len(text) > 80:
+        return False
+    for ch in text.lower():
+        if ch not in '0123456789abcdef':
+            return False
+    return True
+
+
+def _role_names(raw):
+    try:
+        roles = json.loads(raw) if raw else []
+    except:
+        return ''
+    if not isinstance(roles, list):
+        return ''
+    names = []
+    for role in roles:
+        if not isinstance(role, dict):
+            continue
+        name = _s(role.get('name') or role.get('Name'))
+        if name:
+            names.append(name)
+    return ', '.join(names)
+
+
+def _find_templates(raw):
+    """TouchPoint template id for a Dropbox document id (SignatureTemplates.ExternalId)."""
+    external_id = _clean_external_id(raw)
+    if not _hex_ok(external_id):
+        return '', [], 'Document id should be the Dropbox id: letters a-f and numbers only.'
+    sql = """
+SELECT TemplateId, Title, ExternalId, SignerRoles, IsDeleted
+FROM dbo.SignatureTemplates
+WHERE ExternalId = @ExternalId
+"""
+    p = model.DynamicData()
+    p.ExternalId = external_id
+    found = []
+    for row in q.QuerySql(sql, p):
+        found.append({
+            'template_id': _int_or_none(_row_val(row, 'TemplateId')),
+            'title': _s(_row_val(row, 'Title')),
+            'external_id': _s(_row_val(row, 'ExternalId')),
+            'roles': _role_names(_row_val(row, 'SignerRoles')),
+            'deleted': _is_true(_row_val(row, 'IsDeleted')),
+        })
+    if not found:
+        return external_id, [], 'No template found for that document id.'
+    return external_id, found, ''
 
 
 def _load_org(org_id):
@@ -443,20 +511,23 @@ def _signers_completed(signers):
     """Same rule as the registration Download button: every signer is signed."""
     saw = False
     signed_label = ''
+    request_id = None
     for signer in signers:
         if not isinstance(signer, dict):
             continue
+        if request_id is None:
+            request_id = _int_or_none(signer.get('requestId') or signer.get('RequestId'))
         status = _s(signer.get('status') or signer.get('Status')).lower()
         if not status:
             continue
         saw = True
         if status not in SIGNED_STATUSES:
-            return False, ''
+            return False, '', None
         if not signed_label:
             signed_label = _json_date_label(signer.get('signedDate') or signer.get('SignedDate'))
     if not saw:
-        return False, ''
-    return True, signed_label
+        return False, '', None
+    return True, signed_label, request_id
 
 
 def _json_date_label(val):
@@ -476,6 +547,7 @@ def _load_existing(org_id, minor_id, adult_id):
     sql = """
 SELECT
     COALESCE(r.PeopleId, rp.PeopleId) AS PeopleId,
+    r.RequestId,
     r.TemplateId,
     r.Status,
     r.SignedDate,
@@ -524,6 +596,7 @@ WHERE ISNULL(r.IsDeleted, 0) = 0
         if not signed_label:
             signed_label = _date_label(_row_val(row, 'SignerSignedDate'))
         _remember(existing, people_id, {
+            'request_id': _int_or_none(_row_val(row, 'RequestId')),
             'template_id': template_id,
             'status': _s(_row_val(row, 'Status')).lower(),
             'signer_status': _s(_row_val(row, 'SignerStatus')).lower(),
@@ -549,10 +622,11 @@ WHERE r.OrganizationId = @OrgId
 """
     for row in _query_org(sql, org_id):
         people_id = _int_or_none(_row_val(row, 'PeopleId'))
-        completed, signed_label = _signers_completed(_parse_signers(_row_val(row, 'AnswerValue')))
+        completed, signed_label, request_id = _signers_completed(_parse_signers(_row_val(row, 'AnswerValue')))
         if not completed:
             continue
         _remember(existing, people_id, {
+            'request_id': request_id,
             'template_id': 0,
             'status': 'all_signed',
             'signer_status': 'signed',
@@ -674,6 +748,7 @@ def _classify(row, answers, existing, minor_template, adult_template):
         'signer_email': '',
         'role': None,
         'expiration': 0,
+        'request_id': 0,
         'state': 'skip',
         'reason': '',
     }
@@ -685,9 +760,14 @@ def _classify(row, answers, existing, minor_template, adult_template):
     if on_file:
         chosen = on_file[0]
         for rec in on_file:
-            if rec.get('signed_label') and not chosen.get('signed_label'):
+            chosen_id = chosen.get('request_id')
+            rec_id = rec.get('request_id')
+            if rec_id and not chosen_id:
+                chosen = rec
+            elif rec.get('signed_label') and not chosen.get('signed_label') and (rec_id or not chosen_id):
                 chosen = rec
         item['state'] = 'onfile'
+        item['request_id'] = chosen.get('request_id') or 0
         item['kind'] = chosen.get('title') or ''
         item['reason'] = _on_file_reason(chosen)
         return item
@@ -695,19 +775,19 @@ def _classify(row, answers, existing, minor_template, adult_template):
         item['reason'] = 'Deceased'
         return item
     reg_id = _row_val(row, 'RegPeopleId')
-    if not _s(reg_id):
-        item['reason'] = 'Enrolled, no registration on this involvement'
-        return item
-
+    has_reg = bool(_s(reg_id))
+    answer_map = _answers_for(answers, people_id, reg_id) if has_reg else {}
     age = _int_or_none(_row_val(row, 'Age'))
     if age is None:
         age = _age_from_birth(row)
-    answer_map = _answers_for(answers, people_id, reg_id)
     if age is None and _s(AGE_LABEL):
         age = _int_or_none(_first_label(answer_map, AGE_LABEL))
     item['age'] = age
     if age is None:
         item['reason'] = 'No age or birth year'
+        return item
+    if not has_reg and age < ADULT_MIN_AGE:
+        item['reason'] = 'Add registration form and involvement.'
         return item
 
     is_minor = age < ADULT_MIN_AGE
@@ -927,26 +1007,98 @@ def _styles():
 .pw-sent { color: #005C3B; font-weight: bold; }
 .pw-btn { background: #012B58; color: #F5F4E8; border: 0; padding: 8px 14px; cursor: pointer; }
 .pw-btn-go { background: #E52300; }
-.pw-field { display: inline-block; margin: 0 16px 8px 0; color: #012B58; }
+.pw-field { display: inline-block; margin: 0 16px 8px 0; color: #012B58; vertical-align: bottom; }
 .pw-field input { display: block; width: 150px; margin-top: 4px; padding: 6px 8px; border: 1px solid #012B58; color: #001429; }
+.pw-field-wide input { width: 440px; }
+.pw-field select { display: block; margin-top: 4px; padding: 6px 8px; border: 1px solid #012B58; color: #001429; background: #fff; }
 a { color: #019CFF; }
 </style>
 """
 
 
+def _download_script():
+    return """
+<script>
+function pwParseDoc(text) {
+  var data = null;
+  try { data = JSON.parse(text); } catch (e) { data = null; }
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch (e2) { data = null; }
+  }
+  if (!data) return '';
+  return data.file_url || data.fileUrl || '';
+}
+function pwGetFile(requestId, done, fail) {
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', '/api/v1/ESignature/GetDocument/' + requestId, true);
+  xhr.onload = function() {
+    var url = pwParseDoc(xhr.responseText || '');
+    if (!url) { fail('No file for request ' + requestId); return; }
+    done(url);
+  };
+  xhr.onerror = function() { fail('Could not reach the signature service.'); };
+  xhr.send();
+}
+function pwDownloadOne(requestId) {
+  pwGetFile(requestId, function(url) { window.open(url, '_blank'); }, function(msg) { alert(msg); });
+}
+function pwFilter() {
+  var pick = document.getElementById('pw-filter');
+  var value = pick ? pick.value : '';
+  var rows = document.querySelectorAll('#pw-roster tr[data-state]');
+  for (var i = 0; i < rows.length; i++) {
+    var show = !value || rows[i].getAttribute('data-state') === value;
+    rows[i].style.display = show ? '' : 'none';
+  }
+}
+function pwDownloadVisible() {
+  var rows = document.querySelectorAll('#pw-roster tr[data-state="onfile"]');
+  var ids = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].style.display === 'none') continue;
+    var id = rows[i].getAttribute('data-request');
+    if (id && ids.indexOf(id) < 0) ids.push(id);
+  }
+  if (!ids.length) { alert('No signed waivers in the current list.'); return; }
+  var note = document.getElementById('pw-download-note');
+  var n = 0;
+  function next() {
+    if (n >= ids.length) {
+      if (note) note.innerHTML = 'Opened ' + ids.length + ' waiver' + (ids.length === 1 ? '' : 's') + '.';
+      return;
+    }
+    if (note) note.innerHTML = 'Opening ' + (n + 1) + ' of ' + ids.length + '...';
+    pwGetFile(ids[n], function(url) {
+      window.open(url, '_blank');
+      n += 1;
+      setTimeout(next, 700);
+    }, function(msg) {
+      if (note) note.innerHTML = msg;
+    });
+  }
+  next();
+}
+</script>
+"""
+
+
 def _table(items):
-    html = '<table class="pw-table"><thead><tr>'
-    html += '<th>Person</th><th>Age</th><th>Waiver</th><th>Signer</th><th>Email</th><th>Result</th>'
+    html = '<table class="pw-table" id="pw-roster"><thead><tr>'
+    html += '<th>Person</th><th>Age</th><th>Waiver</th><th>Signer</th><th>Email</th><th>Result</th><th>File</th>'
     html += '</tr></thead><tbody>'
     if not items:
-        html += '<tr><td colspan="6">No current members on this involvement.</td></tr>'
+        html += '<tr><td colspan="7">No current members on this involvement.</td></tr>'
     for item in items:
         state = item['state']
         age = '' if item['age'] is None else str(item['age'])
         kind = item['kind']
         if item['template_title']:
             kind = (kind + ' — ' + item['template_title']).strip(' —')
-        html += '<tr>'
+        request_id = _int_or_none(item.get('request_id')) or 0
+        html += '<tr data-state="' + _html(state) + '"'
+        if request_id:
+            html += ' data-request="' + str(request_id) + '"'
+        html += '>'
         html += '<td><a href="/Person2/' + str(item['people_id']) + '" target="_blank" rel="noopener">'
         html += _html(item['name']) + '</a><br />#' + str(item['people_id']) + '</td>'
         html += '<td>' + _html(age) + '</td>'
@@ -954,13 +1106,53 @@ def _table(items):
         html += '<td>' + _html(item['signer_name']) + '</td>'
         html += '<td>' + _html(item['signer_email']) + '</td>'
         html += '<td class="pw-' + _html(state) + '">' + _html(item['reason']) + '</td>'
+        html += '<td>'
+        if state == 'onfile' and request_id:
+            html += '<button type="button" class="pw-btn" onclick="pwDownloadOne(' + str(request_id) + ')">Download</button>'
+        html += '</td>'
         html += '</tr>'
     html += '</tbody></table>'
     return html
 
 
-def _lookup_form(org_id, minor_id, adult_id):
+def _hidden(name, value):
+    text = _s(value)
+    if text == '' or text == '0':
+        return ''
+    return '<input type="hidden" name="' + name + '" value="' + _html(text) + '" />'
+
+
+def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id):
     html = '<form method="get" action="' + _html(_script_url()) + '" class="pw-card">'
+    html += _hidden('orgId', org_id)
+    html += _hidden('minorId', minor_id)
+    html += _hidden('adultId', adult_id)
+    html += '<label class="pw-field pw-field-wide">Document id'
+    html += '<input name="externalId" value="' + _html(external_id) + '" />'
+    html += '</label>'
+    html += '<button class="pw-btn" type="submit">Find template</button>'
+    html += '<a class="pw-btn" style="display:inline-block;text-decoration:none;margin-left:8px" href="/RunScript/'
+    html += _html(TEMPLATE_LIST_SCRIPT) + '" target="_blank" rel="noopener">All templates</a>'
+    html += '<p>Paste the Dropbox document id. This returns the TouchPoint template id to use below. '
+    html += 'All templates opens the DropboxTemplates SQL script.</p>'
+    if lookup_error:
+        html += '<p class="pw-skip">' + _html(lookup_error) + '</p>'
+    for row in templates or []:
+        html += '<p><strong>Template id ' + _html(row.get('template_id')) + '</strong>'
+        if row.get('title'):
+            html += ' — ' + _html(row.get('title'))
+        html += '</p>'
+        if row.get('deleted'):
+            html += '<p class="pw-skip">This template is deleted.</p>'
+        if row.get('roles'):
+            html += '<p class="pw-meta">Signer role: ' + _html(row.get('roles')) + '</p>'
+    html += '</form>'
+    return html
+
+
+def _lookup_form(org_id, minor_id, adult_id, external_id):
+    html = '<form method="get" action="' + _html(_script_url()) + '" class="pw-card">'
+    html += _hidden('externalId', external_id)
     html += '<label class="pw-field">Involvement number'
     html += '<input name="orgId" value="' + (_html(org_id) if org_id else '') + '" inputmode="numeric" />'
     html += '</label>'
@@ -977,15 +1169,16 @@ def _lookup_form(org_id, minor_id, adult_id):
     return html
 
 
-def _page(plan, error, sent, org_id, minor_id, adult_id):
+def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templates=None, lookup_error=''):
     html = _styles()
     html += '<div class="pw-root">'
+    html += _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id)
     html += '<h1>Send waivers to current registrants</h1>'
     html += '<p>Enter an involvement number and load its current members. '
     html += 'Age 17 and under uses the minor template and the Parent/Guardian answers. '
     html += 'Age 18 and older uses the adult template and the profile email. '
     html += 'This page does not email anyone until you confirm Send.</p>'
-    html += _lookup_form(org_id, minor_id, adult_id)
+    html += _lookup_form(org_id, minor_id, adult_id, external_id)
     if error:
         html += '<div class="pw-note bad">' + _html(error) + '</div>'
     if plan is None:
@@ -1021,16 +1214,27 @@ def _page(plan, error, sent, org_id, minor_id, adult_id):
     if plan['adult_error']:
         html += '<p class="pw-skip">' + _html(plan['adult_error']) + '</p>'
     html += '</div>'
+    html += '<p><label class="pw-field">Show<select id="pw-filter" onchange="pwFilter()">'
+    html += '<option value="">All</option>'
+    html += '<option value="onfile">Signature on file</option>'
+    html += '<option value="already">Waiting for signature</option>'
+    html += '<option value="ready">Ready to send</option>'
+    html += '<option value="skip">Skipped</option>'
+    html += '</select></label> '
+    if counts['onfile']:
+        html += '<button type="button" class="pw-btn" onclick="pwDownloadVisible()">Download signed waivers</button>'
+    html += ' <span id="pw-download-note" class="pw-meta"></span></p>'
     html += _table(items)
+    html += _download_script()
     if counts['ready'] and not plan['setting_error'] and not sent:
         html += '<p style="margin-top:14px"><a class="pw-btn pw-btn-go" style="display:inline-block;text-decoration:none" href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send')
+        html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send', external_id)
         html += '" onclick="return confirm(\'Send Dropbox Sign waivers to '
         html += str(counts['ready']) + ' people? This emails the signers.\');">Send '
         html += str(counts['ready']) + '</a></p>'
     if sent:
         html += '<p style="margin-top:14px"><a href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id']) + '">Back to preview</a></p>'
+        html += _page_url(oid, plan['minor_id'], plan['adult_id'], None, external_id) + '">Back to preview</a></p>'
     html += '</div>'
     return html
 
@@ -1071,19 +1275,25 @@ model.Header = 'Send participation waivers'
 
 try:
     org_id, minor_id, adult_id = _runtime_ids()
+    external_id = ''
+    templates = []
+    lookup_error = ''
     if not _is_admin():
         _show(_page(None, 'Admin role is required.', False, org_id, minor_id, adult_id))
-    elif org_id <= 0:
-        _show(_page(None, '', False, 0, minor_id, adult_id))
     else:
-        plan, error = _build_plan(org_id, minor_id, adult_id)
-        sent = False
-        if plan and not error and _s(_get('action')) == 'send':
-            if plan['setting_error'] or plan['minor_error']:
-                error = plan['setting_error'] or plan['minor_error']
-            else:
-                _apply_sends(plan)
-                sent = True
-        _show(_page(plan, error, sent, org_id, minor_id, adult_id))
+        if _s(_get('externalId')):
+            external_id, templates, lookup_error = _find_templates(_get('externalId'))
+        if org_id <= 0:
+            _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
+        else:
+            plan, error = _build_plan(org_id, minor_id, adult_id)
+            sent = False
+            if plan and not error and _s(_get('action')) == 'send':
+                if plan['setting_error']:
+                    error = plan['setting_error']
+                else:
+                    _apply_sends(plan)
+                    sent = True
+            _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error))
 except Exception, ex:
     _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))

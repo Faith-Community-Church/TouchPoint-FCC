@@ -2,7 +2,9 @@
 
 Temporary workaround while the in-form Dropbox Sign question cannot attach a waiver to a brand-new profile. Registration finishes first. This script then asks TouchPoint to email the waiver through Dropbox Sign.
 
-Age **17 and under** uses the minor template. The parent or guardian name and email come from registration questions. Age **18 and older** uses the adult template. The registrant signs with the email on their profile.
+Age **17 and under** uses the minor template. The parent or guardian name and email come from registration questions. Age **18 and older** uses the adult template. The adult signer is the registrant: profile name, then profile email, alternate email, and the email captured on the enrollment. Parent/Guardian questions are not read for an adult.
+
+An adult-only registration can leave `MINOR_TEMPLATE_ID` at `0`. That copy sends the adult template to the registrant and does not need Parent/Guardian Name or Parent/Guardian Email on the form.
 
 The request is stored on that person’s new profile (`PeopleId`), which is what the in-form question cannot do before the profile exists.
 
@@ -13,8 +15,8 @@ This script does not update tables itself. It calls TouchPoint’s signature API
 ## Before you install a copy
 
 1. Remove the Dropbox Sign question from that involvement’s registration form. Leaving it on the form still blocks new people.
-2. Keep questions for the parent or guardian name and email, shown when the registrant is under 18. Put those labels in the config.
-3. Collect a birth year on the person (standard birthday on the form). The script reads `People.Age`. If that is empty, set `AGE_LABEL` to a question that stores a number.
+2. For a minor template, keep questions for the parent or guardian name and email. An adult template uses the registrant’s own name and email instead.
+3. Collect a birth year when one copy uses both templates. The script reads `People.Age`. If that is empty, set `AGE_LABEL` to a question that stores a number. An adult-only copy (`MINOR_TEMPLATE_ID` = `0`) sends to the registrant even when age is blank.
 4. Confirm Dropbox Sign is already on: **Use Dropbox Sign** and **Dropbox Sign Send Requests** must both be true, and the webhook must already be configured.
 5. Look up template ids:
 
@@ -34,15 +36,15 @@ Edit the constants at the top of `participationWaiverOnEnroll.py` for **one invo
 | Constant | What to set |
 |---|---|
 | `ORG_ID` | Involvement id this copy belongs to |
-| `ADULT_TEMPLATE_ID` | Template for age 18 and older |
-| `MINOR_TEMPLATE_ID` | Template for age 17 and under |
+| `ADULT_TEMPLATE_ID` | Template for an adult signer. The registrant’s name and email. `0` when this copy is minors only |
+| `MINOR_TEMPLATE_ID` | Template for age 17 and under. `0` when this copy has no parent questions |
 | `ADULT_MIN_AGE` | Default `18` |
 | `ADULT_ROLE_NAME` / `MINOR_ROLE_NAME` | Optional. Blank accepts the template’s only role |
 | `PARENT_NAME_LABELS` / `PARENT_EMAIL_LABELS` | Question labels, comma-separated, first match wins |
 | `PARENT_FIRST_LABELS` / `PARENT_LAST_LABELS` | Optional split name |
-| `ADULT_EMAIL_LABELS` | Optional, if the adult profile has no email |
+| `ADULT_EMAIL_LABELS` | Optional. Used only when the registrant has no profile email and no enrollment email |
 | `AGE_LABEL` | Optional numeric age question |
-| `NOTIFY_PEOPLE_ID` | Staff person emailed on failure. `0` uses Online Notify |
+| `NOTIFY_PEOPLE_ID` | PeopleId who receives the failure email. Currently `834` |
 | `QUEUED_BY` | PeopleId with an email address. `0` uses the notify person |
 | `EMAIL_FROM_ADDRESS` | From address. Blank uses the Online Notify email |
 

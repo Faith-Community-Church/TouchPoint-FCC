@@ -4,7 +4,7 @@
 #   gets the minor template (parent/guardian signs). Age 18 and older gets
 #   the adult template (the registrant signs).
 # Author: Jake Pierson
-# Date: 2026-10-21
+# Date: 2026-11-18
 #
 # Install: Special Content > Python Scripts. Set the involvement's Registration
 #   "OnEnroll Script Name" to this script's Name. Duplicate the script content
@@ -13,7 +13,11 @@
 #
 # Remove the Dropbox Sign question from that registration form. New profiles
 # cannot sign inside the form session, and leaving the question on the form
-# still blocks them. Keep the parent/guardian name and email questions.
+# still blocks them.
+#
+# An adult signer uses the registrant's name and email. Parent/Guardian
+# questions are used only for the minor template. Leave MINOR_TEMPLATE_ID
+# at 0 when this registration has no parent questions.
 #
 # Runtime: TouchPoint IronPython 2.7 (no f-strings, no except/as)
 
@@ -29,6 +33,7 @@ ORG_ID = 0
 # FROM dbo.SignatureTemplates
 # WHERE IsDeleted = 0
 # ORDER BY Title
+# Set a template to 0 when this involvement does not use that signer.
 ADULT_TEMPLATE_ID = 0
 MINOR_TEMPLATE_ID = 0
 
@@ -40,7 +45,7 @@ ADULT_MIN_AGE = 18
 ADULT_ROLE_NAME = ''
 MINOR_ROLE_NAME = ''
 
-# Registration question labels. First non-blank match wins.
+# Minor signer only. First non-blank match wins.
 # Comma-separated. Matched to the question Label, ignoring case.
 PARENT_NAME_LABELS = 'Parent/Guardian Name, Parent Name'
 PARENT_EMAIL_LABELS = 'Parent/Guardian Email, Parent Email'
@@ -48,16 +53,17 @@ PARENT_EMAIL_LABELS = 'Parent/Guardian Email, Parent Email'
 PARENT_FIRST_LABELS = ''
 PARENT_LAST_LABELS = ''
 
-# Used when the adult profile has no email address.
+# Adult signer uses the registrant name and email on the profile.
+# This label is used only when EmailAddress, EmailAddress2, and the
+# enrollment RegisterEmail are all blank.
 ADULT_EMAIL_LABELS = ''
 
 # Used when People.Age is empty (no birth year on the profile).
 AGE_LABEL = ''
 
-# Staff alert when a waiver cannot be sent.
-# 0 uses the involvement Online Notify person already passed into Data.
-NOTIFY_PEOPLE_ID = 0
-QUEUED_BY = 0
+# Staff person who receives the email when a waiver cannot be sent.
+NOTIFY_PEOPLE_ID = 834
+QUEUED_BY = 834
 EMAIL_FROM_ADDRESS = ''
 EMAIL_FROM_NAME = 'Registration Waiver'
 
@@ -288,6 +294,13 @@ def _notify(people_id, org_id, reason):
         if not _valid_email(from_address):
             from_address = _s(Data.OnlineNotifyEmail)
         if not _valid_email(from_address):
+            try:
+                staff = model.GetPerson(notify_id)
+                if staff is not None:
+                    from_address = _s(staff.EmailAddress) or _s(staff.EmailAddress2)
+            except:
+                pass
+        if not _valid_email(from_address):
             _log('no from address; {0}'.format(reason))
             return
 
@@ -341,6 +354,31 @@ def _notify(people_id, org_id, reason):
 def _fail(people_id, org_id, reason):
     _log(reason)
     _notify(people_id, org_id, reason)
+
+
+def _registrant_name(person):
+    """Adult signer name: profile name, then the name passed into OnEnroll."""
+    name = _s(person.Name)
+    if name:
+        return name
+    first = _s(person.FirstName) or _data_value('FirstName')
+    last = _s(person.LastName) or _data_value('LastName')
+    return _s((first + ' ' + last).strip())
+
+
+def _registrant_email(person, answers):
+    """Adult signer email: profile, then the email captured at enrollment."""
+    candidates = [
+        _s(person.EmailAddress),
+        _s(person.EmailAddress2),
+        _s(person.RegisterEmail),
+        _first_answer(answers, ADULT_EMAIL_LABELS),
+    ]
+    for email in candidates:
+        cleaned = email.replace(' ', '')
+        if _valid_email(cleaned):
+            return cleaned
+    return ''
 
 
 def _load_template(template_id):
@@ -438,23 +476,27 @@ def _run():
         people_id = int(Data.PeopleId)
         org_id = int(Data.OrganizationId)
     except:
-        _log('skip — Data.PeopleId or Data.OrganizationId is missing')
+        _notify(0, 0, 'Script ran, but PeopleId or OrganizationId was missing.')
         return
 
     if people_id <= 0:
-        _log('skip — missing PeopleId')
+        _notify(people_id, org_id, 'Script ran, but PeopleId was missing.')
         return
 
-    if ORG_ID <= 0 or ADULT_TEMPLATE_ID <= 0 or MINOR_TEMPLATE_ID <= 0:
+    if ORG_ID <= 0 or (ADULT_TEMPLATE_ID <= 0 and MINOR_TEMPLATE_ID <= 0):
         _fail(
             people_id,
             org_id,
-            'Script config is incomplete. Set ORG_ID, ADULT_TEMPLATE_ID, and MINOR_TEMPLATE_ID.',
+            'Script config is incomplete. Set ORG_ID and at least one template id.',
         )
         return
 
     if org_id != ORG_ID:
-        _log('skip — OrganizationId {0} != {1}'.format(org_id, ORG_ID))
+        _fail(
+            people_id,
+            org_id,
+            'OrganizationId {0} does not match ORG_ID {1}, so the waiver was not sent.'.format(org_id, ORG_ID),
+        )
         return
 
     if not _is_true(model.Setting('UseDropboxSign', '')):
@@ -479,7 +521,7 @@ def _run():
         age = _age_from_birth(person)
     if age is None and _s(AGE_LABEL):
         age = _int_or_none(_first_answer(answers, AGE_LABEL))
-    if age is None:
+    if age is None and ADULT_TEMPLATE_ID > 0 and MINOR_TEMPLATE_ID > 0:
         _fail(
             people_id,
             org_id,
@@ -487,7 +529,14 @@ def _run():
         )
         return
 
-    is_minor = age < ADULT_MIN_AGE
+    # One template means that signer. Both templates split on age.
+    if ADULT_TEMPLATE_ID > 0 and MINOR_TEMPLATE_ID <= 0:
+        is_minor = False
+    elif MINOR_TEMPLATE_ID > 0 and ADULT_TEMPLATE_ID <= 0:
+        is_minor = True
+    else:
+        is_minor = age < ADULT_MIN_AGE
+
     if is_minor:
         template_id = MINOR_TEMPLATE_ID
         role_name = MINOR_ROLE_NAME
@@ -501,14 +550,8 @@ def _run():
     else:
         template_id = ADULT_TEMPLATE_ID
         role_name = ADULT_ROLE_NAME
-        signer_name = _s(person.Name)
-        if not signer_name:
-            signer_name = _s((_s(person.FirstName) + ' ' + _s(person.LastName)).strip())
-        signer_email = _s(person.EmailAddress) or _s(person.EmailAddress2)
-        if not _valid_email(signer_email):
-            signer_email = _first_answer(answers, ADULT_EMAIL_LABELS)
-        if not _valid_email(signer_email):
-            signer_email = _s(person.RegisterEmail)
+        signer_name = _registrant_name(person)
+        signer_email = _registrant_email(person, answers)
         who = 'registrant'
 
     if not signer_name:

@@ -47,6 +47,6 @@ Morning Batch runs on its own once that file exists. The batch user is the `Morn
 2. Read the printed count and names. This pass does not change anyone.
 3. To apply the change before the next scheduled morning, set `FORCE_RUN = True`, run the script once, then set `FORCE_RUN = False` and save.
 
-On the scheduled morning the batch log prints how many people changed. If anyone is still Just Added afterward, the script raises an error so the batch shows a failure. A missing Just Added or Not Member status raises every morning until the lookup names are fixed.
+On the scheduled morning the batch log prints how many people changed. Confirm with Search Builder, Church Member Status = Just Added. A recount inside the same script run can still list the old status after a successful save, so the script does not fail on that recount. It raises when the status update itself returns an error, and when Just Added or Not Member is missing from the lookup.
 
 Other mornings print the waiting count and do not list every name.
