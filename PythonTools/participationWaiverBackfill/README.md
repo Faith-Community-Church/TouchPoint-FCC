@@ -2,7 +2,7 @@
 
 One-time companion to the participation-waiver OnEnroll script. It lists current members of one involvement and can send the Dropbox Sign request that OnEnroll would have sent when they registered.
 
-Opening the page only previews. Dropbox Sign emails go out when an admin clicks **Send**.
+Opening the page only previews. Dropbox Sign emails go out when a staff member clicks **Send**. The script role is Staff.
 
 ## Write risk
 
@@ -10,11 +10,13 @@ Preview reads data. **Send** calls TouchPoint's signature API, which creates a s
 
 ## Config
 
-Open the page and enter an involvement number. Leave the template ids blank to use the Dropbox Sign question saved on that involvement. Type a TouchPoint template id when that question has been removed. The adult id can stay blank when everyone on the roster is under 18.
+Open the page and type an involvement name. Matches list as you type, with the involvement id on each row. Click a match to load it. A number of at least two digits also matches that involvement id. Leave the template ids blank to use the Dropbox Sign question saved on that involvement. Type a TouchPoint template id when that question has been removed. The adult id can stay blank when everyone on the roster is under 18.
 
-The document id box at the top accepts a Dropbox template id and returns the TouchPoint template id (`SignatureTemplates.TemplateId`). That read does not send email. **All templates** opens the Special Content SQL script `DropboxTemplates` in a new tab (`/RunScript/DropboxTemplates`).
+**Look up a Dropbox document** starts collapsed. Open the caret to search a Dropbox document id or open **All templates**. A search leaves the section open so the TouchPoint template id is visible. That read does not send email. **All templates** opens the Special Content SQL script `DropboxTemplates` in a new tab (`/RunScript/DropboxTemplates`).
 
-**Download** on a signed row opens that waiver. **Download signed waivers** opens every signed waiver still visible after the Show filter. Both use the same Dropbox file link as the registration form. The browser may ask before it allows more than one download.
+**Find person** narrows the loaded list by name or people id. It also matches the signer name and email. **Show** still applies, and **Download signed waivers** opens only the signed rows still visible.
+
+**Download** on a signed row opens that waiver. **Download signed waivers** opens every signed waiver still visible after the search and the Show filter. Both use the same Dropbox file link as the registration form. The browser may ask before it allows more than one download.
 
 `PARENT_NAME_LABELS` and `PARENT_EMAIL_LABELS` at the top of the script should match the registration question labels. The default is `Parent/Guardian Name` and `Parent/Guardian Email`.
 
@@ -24,7 +26,7 @@ The document id box at the top accepts a Dropbox template id and returns the Tou
 
 1. Special Content → Python Scripts → paste the script. Name it `participationWaiverBackfill`.
 2. Open `/PyScriptForm/participationWaiverBackfill`.
-3. Enter the involvement number and click **Load**.
+3. Type the involvement name, click the match, then read the preview.
 4. Read the preview. **Send** emails only the rows marked ready.
 
 An enrolled adult with no registration is sent from the name and email on the profile. Enter the adult template id first. A minor with no registration is listed with “Add registration form and involvement.” and is not emailed. Someone with no birth year, or no Parent/Guardian email on a minor registration, is listed and skipped. Fix the profile or registration, reload the preview, then send.

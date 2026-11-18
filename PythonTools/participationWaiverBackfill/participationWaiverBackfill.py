@@ -1,4 +1,4 @@
-#Roles=Admin
+#Roles=Staff
 # Script: participationWaiverBackfill.py
 # Purpose: One-time send of Dropbox Sign waivers to people already enrolled
 #   in an involvement. Uses the same parent-question and template rules as
@@ -10,10 +10,11 @@
 # Install: Special Content -> Python Scripts -> name participationWaiverBackfill
 # Run: /PyScriptForm/participationWaiverBackfill
 #
-# Enter an involvement number on the page. Leave the template ids blank
-# to use the Dropbox Sign question saved on that involvement. Type them
-# when that question has been removed. The document-id box looks up
+# Search an involvement by name. Leave the template ids blank to use the
+# Dropbox Sign question saved on that involvement. Type them when that
+# question has been removed. The document-id box looks up
 # SignatureTemplates.TemplateId from a Dropbox ExternalId.
+# That lookup starts collapsed. Staff and Admin can open it.
 # People who already have an open or completed request for that template
 # are skipped. TouchPoint treats expiration 0 as still valid, so a second
 # run does not email them again.
@@ -130,10 +131,17 @@ def _labels(csv):
 
 
 def _get(name, default=None):
+    v = None
     try:
-        v = Data.GetValue(name)
+        if hasattr(model, 'Data') and hasattr(model.Data, name):
+            v = getattr(model.Data, name)
     except:
         v = None
+    if v is None or _s(v) == '':
+        try:
+            v = Data.GetValue(name)
+        except:
+            v = None
     if v is None or _s(v) == '':
         return default
     return v
@@ -146,11 +154,201 @@ def _script_url():
     return '/PyScriptForm/' + name
 
 
-def _is_admin():
+def _in_role(name):
     try:
-        return bool(model.UserIsInRole('Admin'))
+        return bool(model.UserIsInRole(name))
     except:
         return False
+
+
+def _i(val, default=0):
+    n = _int_or_none(val)
+    if n is None:
+        return default
+    return n
+
+
+def _json_quote(text):
+    s = _s(text)
+    parts = ['"']
+    for ch in s:
+        o = ord(ch)
+        if ch == '"':
+            parts.append('\\"')
+        elif ch == '\\':
+            parts.append('\\\\')
+        elif ch == '\n':
+            parts.append('\\n')
+        elif ch == '\r':
+            parts.append('\\r')
+        elif ch == '\t':
+            parts.append('\\t')
+        elif o < 32 or o > 126:
+            parts.append('\\u%04x' % o)
+        else:
+            parts.append(ch)
+    parts.append('"')
+    return ''.join(parts)
+
+
+def _json_dump(obj):
+    if obj is None:
+        return 'null'
+    if obj is True:
+        return 'true'
+    if obj is False:
+        return 'false'
+    if isinstance(obj, (int, long)) and not isinstance(obj, bool):
+        return str(int(obj))
+    if isinstance(obj, float):
+        return str(obj)
+    if isinstance(obj, dict):
+        parts = []
+        for key in obj:
+            parts.append(_json_quote(key) + ':' + _json_dump(obj[key]))
+        return '{' + ','.join(parts) + '}'
+    if isinstance(obj, (list, tuple)):
+        return '[' + ','.join([_json_dump(item) for item in obj]) + ']'
+    return _json_quote(obj)
+
+
+def _json_out(obj):
+    print _json_dump(obj)
+    try:
+        sys.stdout.flush()
+    except:
+        pass
+
+
+# Same visibility as the involvement dashboard: active orgs, LimitToRole, OrgLeadersOnly.
+_ORG_ACCESS_SQL = """
+  AND (
+        o.LimitToRole IS NULL
+        OR EXISTS (
+            SELECT NULL
+            FROM dbo.Roles r
+            INNER JOIN dbo.UserRole ur ON ur.RoleId = r.RoleId
+            WHERE ur.UserId = @userId
+              AND r.RoleName = o.LimitToRole
+        )
+      )
+  AND (
+        @olo = 0
+        OR EXISTS (
+            SELECT NULL
+            FROM (
+                SELECT om.OrganizationId AS OrgId
+                FROM dbo.OrganizationMembers om
+                WHERE om.PeopleId = @pid
+                UNION
+                SELECT o2.OrganizationId
+                FROM dbo.Organizations o2
+                WHERE o2.ParentOrgId IN (
+                    SELECT om.OrganizationId
+                    FROM dbo.OrganizationMembers om
+                    WHERE om.PeopleId = @pid
+                )
+                UNION
+                SELECT o3.OrganizationId
+                FROM dbo.Organizations o3
+                WHERE o3.ParentOrgId IN (
+                    SELECT o2.OrganizationId
+                    FROM dbo.Organizations o2
+                    WHERE o2.ParentOrgId IN (
+                        SELECT om.OrganizationId
+                        FROM dbo.OrganizationMembers om
+                        WHERE om.PeopleId = @pid
+                    )
+                )
+            ) allowed
+            WHERE allowed.OrgId = o.OrganizationId
+        )
+      )
+"""
+
+
+def _auth_context():
+    pid = 0
+    try:
+        if model.UserPeopleId:
+            pid = int(model.UserPeopleId)
+    except:
+        pid = 0
+    olo = False
+    try:
+        olo = bool(model.UserIsInRole('OrgLeadersOnly'))
+    except:
+        olo = False
+    uid = 0
+    if pid > 0:
+        try:
+            p = model.DynamicData()
+            p.pid = pid
+            rows = list(q.QuerySql(
+                "SELECT TOP 1 UserId FROM dbo.Users WHERE PeopleId = @pid ORDER BY UserId",
+                p))
+            if rows:
+                uid = _i(_row_val(rows[0], 'UserId'), 0)
+        except:
+            uid = 0
+    return {'people_id': pid, 'user_id': uid, 'olo': 1 if olo else 0}
+
+
+def _search_involvements(term):
+    """Active involvements whose name contains the term, or an exact id."""
+    text = _s(term)
+    if len(text) < 2:
+        return []
+    sql = """
+SELECT TOP 30
+    o.OrganizationId,
+    o.OrganizationName,
+    ISNULL(d.Name, '') AS DivisionName,
+    ISNULL(p.Name, '') AS ProgramName
+FROM Organizations o
+LEFT JOIN Division d ON o.DivisionId = d.Id
+LEFT JOIN Program p ON d.ProgId = p.Id
+WHERE o.OrganizationStatusId = 30
+  AND (
+        o.OrganizationName LIKE '%' + @term + '%'
+        OR (@orgIdTerm > 0 AND o.OrganizationId = @orgIdTerm)
+      )
+""" + _ORG_ACCESS_SQL + """
+ORDER BY
+    CASE WHEN o.OrganizationName LIKE @term + '%' THEN 0 ELSE 1 END,
+    o.OrganizationName
+"""
+    auth = _auth_context()
+    params = model.DynamicData()
+    params.term = text
+    params.orgIdTerm = _i(text, 0)
+    params.userId = auth['user_id']
+    params.pid = auth['people_id']
+    params.olo = auth['olo']
+    rows = list(q.QuerySql(sql, params))
+    found = []
+    for row in rows:
+        found.append({
+            'id': _i(_row_val(row, 'OrganizationId'), 0),
+            'name': _s(_row_val(row, 'OrganizationName')),
+            'division': _s(_row_val(row, 'DivisionName')),
+            'program': _s(_row_val(row, 'ProgramName')),
+        })
+    return found
+
+
+def _handle_ajax():
+    if not _in_role('Staff'):
+        _json_out({'error': 'Staff role is required.'})
+        return
+    action = _s(_get('action'))
+    if action != 'search_involvements':
+        _json_out({'error': 'Unknown action'})
+        return
+    try:
+        _json_out(_search_involvements(_get('term')))
+    except Exception, ex:
+        _json_out({'error': _s(ex)})
 
 
 def _row_val(row, name, default=None):
@@ -990,35 +1188,168 @@ def _counts(items):
 def _styles():
     return """
 <style>
-.pw-root { font-family: Arial, Helvetica, sans-serif; color: #001429; max-width: 1100px; }
-.pw-root h1 { color: #012B58; font-size: 22px; margin: 0 0 8px 0; }
-.pw-root p { margin: 0 0 10px 0; line-height: 1.45; }
-.pw-card { background: #F5F4E8; border: 1px solid #CCEBFF; padding: 14px 16px; margin: 0 0 14px 0; }
-.pw-note { padding: 10px 12px; margin: 0 0 14px 0; background: #CCEBFF; color: #012B58; }
-.pw-note.bad { background: #F5F4E8; color: #801D13; border: 1px solid #E52300; }
-.pw-meta { color: #012B58; }
-.pw-table { width: 100%; border-collapse: collapse; background: #fff; }
-.pw-table th { text-align: left; background: #012B58; color: #F5F4E8; padding: 8px; font-weight: normal; }
-.pw-table td { padding: 8px; border-bottom: 1px solid #CCEBFF; vertical-align: top; }
-.pw-ready { color: #005C3B; }
-.pw-onfile { color: #005C3B; }
-.pw-already { color: #012B58; }
+.dashboard-container {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #001429;
+}
+.selector-card, .section {
+    background: white;
+    padding: 25px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    margin-bottom: 20px;
+}
+.selector-card h2, .section-title {
+    margin: 0 0 20px 0;
+    color: #1e293b;
+    font-size: 24px;
+    font-weight: 600;
+}
+.pw-doc-card { position: relative; }
+.pw-doc-check {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+    margin: 0;
+    pointer-events: none;
+}
+.pw-doc-label {
+    display: block;
+    margin: 0;
+    cursor: pointer;
+    color: #1e293b;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.pw-doc-label .fa {
+    display: inline-block;
+    width: 1.1em;
+    color: #012b58;
+    text-align: center;
+}
+.pw-doc-label .pw-caret-open { display: none; }
+.pw-doc-check:checked + .pw-doc-label .pw-caret-closed { display: none; }
+.pw-doc-check:checked + .pw-doc-label .pw-caret-open { display: inline-block; }
+.pw-doc-body { display: none; margin-top: 20px; }
+.pw-doc-check:checked ~ .pw-doc-body { display: block; }
+.pw-doc-lead { margin: 0 0 12px 0; color: #1e293b; font-size: 15px; line-height: 1.45; }
+.section-title { font-size: 20px; }
+.selector-card input[type="text"],
+.section input[type="text"],
+.template-row input[type="text"] {
+    width: 100%;
+    padding: 12px 14px;
+    font-size: 16px;
+    border: 2px solid #e2e8f0;
+    border-radius: 8px;
+    box-sizing: border-box;
+    color: #001429;
+}
+.selector-card input[type="text"]:focus,
+.section input[type="text"]:focus,
+.template-row input[type="text"]:focus {
+    outline: none;
+    border-color: #019cff;
+}
+.search-wrap { position: relative; }
+.search-row { display: flex; gap: 10px; align-items: stretch; }
+.search-row input[type="text"] { flex: 1; min-width: 0; margin: 0; }
+.btn-search, .btn-send, .btn-quiet {
+    flex-shrink: 0;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 22px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+    display: inline-block;
+    line-height: 1.2;
+}
+.btn-search { background: #012b58; color: #fff; }
+.btn-search:hover { opacity: 0.92; color: #fff; }
+.btn-search:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-send { background: #E52300; color: #fff; }
+.btn-send:hover { opacity: 0.92; color: #fff; }
+.btn-quiet { background: #fff; color: #012b58; border: 2px solid #e2e8f0; }
+.btn-quiet:hover { border-color: #019cff; color: #012b58; }
+.search-results {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    z-index: 20;
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    max-height: 320px;
+    overflow-y: auto;
+    margin-top: 4px;
+}
+.search-results.visible { display: block; }
+.search-result-item { padding: 12px 14px; cursor: pointer; border-bottom: 1px solid #f1f5f9; }
+.search-result-item:last-child { border-bottom: none; }
+.search-result-item:hover, .search-result-item.active { background: #f8fafc; }
+.search-result-name { font-weight: 600; color: #1e293b; }
+.search-result-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
+.search-hint, .finance-drill-hint { font-size: 13px; color: #64748b; margin-top: 8px; }
+.search-empty { padding: 14px; color: #64748b; font-size: 14px; }
+.template-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-top: 18px; }
+.template-row label { display: flex; flex-direction: column; gap: 6px; color: #475569; font-size: 13px; font-weight: 600; min-width: 180px; }
+.template-row input[type="text"] { width: 180px; }
+.dashboard-header {
+    background: linear-gradient(135deg, #012b58 0%, #012b58 25%, #019cff 100%);
+    color: white;
+    padding: 24px 30px 30px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 15px rgba(1, 43, 88, 0.35);
+}
+.dashboard-header h1 { margin: 0 0 10px 0; font-size: 32px; color: white; }
+.dashboard-header h1 a { color: inherit; text-decoration: none; }
+.dashboard-header h1 a:hover { text-decoration: underline; }
+.dashboard-header p { margin: 0; opacity: 0.9; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 20px; }
+.stat-card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); text-align: center; }
+.stat-card-clickable { cursor: pointer; border: 2px solid transparent; transition: box-shadow 0.15s ease, transform 0.15s ease, border-color 0.15s ease; }
+.stat-card-clickable:hover { box-shadow: 0 4px 14px rgba(1, 43, 88, 0.15); transform: translateY(-1px); border-color: #019cff; }
+.stat-card-clickable.active { border-color: #012b58; background: #eef6ff; }
+.stat-value { font-size: 36px; font-weight: bold; color: #012b58; margin: 10px 0; }
+.stat-label { color: #64748b; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; }
+.stat-drill-hint { font-size: 11px; color: #64748b; margin-top: 4px; }
+.roster-tools { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px; }
+.roster-tools .search-wrap { flex: 1; min-width: 240px; }
+.roster-tools select { padding: 12px 14px; font-size: 16px; border: 2px solid #e2e8f0; border-radius: 8px; color: #001429; background: #fff; }
+.roster-tools label { display: flex; flex-direction: column; gap: 6px; color: #475569; font-size: 13px; font-weight: 600; }
+.people-table { width: 100%; border-collapse: collapse; }
+.people-table th, .people-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.people-table th { color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; font-weight: 600; }
+.people-table a { color: #019cff; font-weight: 600; text-decoration: none; }
+.people-table a:hover { text-decoration: underline; }
+.pw-ready, .pw-onfile, .pw-sent { color: #005C3B; }
+.pw-already { color: #012b58; }
 .pw-skip, .pw-failed { color: #801D13; }
-.pw-sent { color: #005C3B; font-weight: bold; }
-.pw-btn { background: #012B58; color: #F5F4E8; border: 0; padding: 8px 14px; cursor: pointer; }
-.pw-btn-go { background: #E52300; }
-.pw-field { display: inline-block; margin: 0 16px 8px 0; color: #012B58; vertical-align: bottom; }
-.pw-field input { display: block; width: 150px; margin-top: 4px; padding: 6px 8px; border: 1px solid #012B58; color: #001429; }
-.pw-field-wide input { width: 440px; }
-.pw-field select { display: block; margin-top: 4px; padding: 6px 8px; border: 1px solid #012B58; color: #001429; background: #fff; }
-a { color: #019CFF; }
+.pw-sent { font-weight: bold; }
+.pw-note { padding: 14px 16px; margin: 0 0 20px 0; background: #CCEBFF; color: #012b58; border-radius: 8px; }
+.pw-note.bad { background: #F5F4E8; color: #801D13; border: 1px solid #E52300; }
+.pw-inline-note { color: #64748b; font-size: 13px; }
+.doc-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 </style>
 """
 
 
-def _download_script():
+def _page_script():
     return """
 <script>
+var pwScriptUrl = '""" + _html(_script_url()) + """';
 function pwParseDoc(text) {
   var data = null;
   try { data = JSON.parse(text); } catch (e) { data = null; }
@@ -1042,14 +1373,54 @@ function pwGetFile(requestId, done, fail) {
 function pwDownloadOne(requestId) {
   pwGetFile(requestId, function(url) { window.open(url, '_blank'); }, function(msg) { alert(msg); });
 }
-function pwFilter() {
+function pwQuery() {
+  var box = document.getElementById('pw-search');
+  if (!box) return '';
+  return (box.value || '').replace(/^\\s+|\\s+$/g, '');
+}
+function pwRowVisible(row) {
   var pick = document.getElementById('pw-filter');
   var value = pick ? pick.value : '';
+  if (value && row.getAttribute('data-state') !== value) return false;
+  var q = pwQuery().toLowerCase();
+  if (!q) return true;
+  var hay = (row.getAttribute('data-find') || '').toLowerCase();
+  return hay.indexOf(q) >= 0;
+}
+function pwSetFilter(value) {
+  var pick = document.getElementById('pw-filter');
+  if (pick) pick.value = value || '';
+  pwFilter();
+}
+function pwFilter() {
   var rows = document.querySelectorAll('#pw-roster tr[data-state]');
+  var shown = 0;
   for (var i = 0; i < rows.length; i++) {
-    var show = !value || rows[i].getAttribute('data-state') === value;
+    var show = pwRowVisible(rows[i]);
     rows[i].style.display = show ? '' : 'none';
+    if (show) shown += 1;
   }
+  var pick = document.getElementById('pw-filter');
+  var value = pick ? pick.value : '';
+  var cards = document.querySelectorAll('.stat-card-clickable');
+  for (var c = 0; c < cards.length; c++) {
+    var on = value && cards[c].getAttribute('data-filter') === value;
+    if (cards[c].classList) cards[c].classList.toggle('active', !!on);
+  }
+  var q = pwQuery();
+  var note = document.getElementById('pw-search-note');
+  if (note) {
+    if (q && rows.length && !shown) note.innerHTML = 'No people match that search.';
+    else if (q) note.innerHTML = shown + ' shown';
+    else note.innerHTML = '';
+  }
+  var clearBtn = document.getElementById('pw-search-clear');
+  if (clearBtn) clearBtn.style.display = q ? 'inline-block' : 'none';
+}
+function pwClearSearch() {
+  var box = document.getElementById('pw-search');
+  if (box) box.value = '';
+  pwFilter();
 }
 function pwDownloadVisible() {
   var rows = document.querySelectorAll('#pw-roster tr[data-state="onfile"]');
@@ -1078,12 +1449,149 @@ function pwDownloadVisible() {
   }
   next();
 }
+function pwEsc(text) {
+  return String(text == null ? '' : text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function pwHideOrgResults() {
+  var box = document.getElementById('pw-org-results');
+  if (!box) return;
+  box.className = 'search-results';
+  box.innerHTML = '';
+}
+function pwRenderOrgs(items) {
+  var box = document.getElementById('pw-org-results');
+  if (!box) return;
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="search-empty">No matching involvements found.</div>';
+    box.className = 'search-results visible';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < items.length; i++) {
+    var org = items[i];
+    var meta = [];
+    if (org.program) meta.push(org.program);
+    if (org.division) meta.push(org.division);
+    meta.push('ID ' + org.id);
+    html += '<div class="search-result-item" onclick="pwChooseOrg(' + Number(org.id) + ')">';
+    html += '<div class="search-result-name">' + pwEsc(org.name) + '</div>';
+    html += '<div class="search-result-meta">' + pwEsc(meta.join(' · ')) + '</div>';
+    html += '</div>';
+  }
+  box.innerHTML = html;
+  box.className = 'search-results visible';
+}
+function pwChooseOrg(id) {
+  var hidden = document.getElementById('pw-org-id');
+  var form = document.getElementById('pw-load-form');
+  if (!hidden || !form || !id) return;
+  hidden.value = String(id);
+  form.submit();
+}
+var pwOrgTimer = null;
+var pwOrgReq = 0;
+function pwSearchOrgs(immediate) {
+  var input = document.getElementById('pw-org-search');
+  var term = input ? (input.value || '').replace(/^\\s+|\\s+$/g, '') : '';
+  clearTimeout(pwOrgTimer);
+  if (term.length < 2) {
+    pwHideOrgResults();
+    if (immediate) {
+      var box = document.getElementById('pw-org-results');
+      if (box) {
+        box.innerHTML = '<div class="search-empty">Enter at least 2 characters to search.</div>';
+        box.className = 'search-results visible';
+      }
+    }
+    return;
+  }
+  var run = function() {
+    var reqId = ++pwOrgReq;
+    var btn = document.getElementById('pw-org-search-btn');
+    if (btn) btn.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', pwScriptUrl, true);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+    xhr.onload = function() {
+      if (reqId !== pwOrgReq) return;
+      var data = null;
+      try { data = JSON.parse(xhr.responseText || ''); } catch (e) { data = null; }
+      if (!data) {
+        var bad = document.getElementById('pw-org-results');
+        if (bad) {
+          bad.innerHTML = '<div class="search-empty">Search returned an unreadable response.</div>';
+          bad.className = 'search-results visible';
+        }
+        return;
+      }
+      if (data.error) {
+        var box = document.getElementById('pw-org-results');
+        if (box) {
+          box.innerHTML = '<div class="search-empty">' + pwEsc(data.error) + '</div>';
+          box.className = 'search-results visible';
+        }
+        return;
+      }
+      pwRenderOrgs(data);
+    };
+    xhr.onerror = function() {
+      var box = document.getElementById('pw-org-results');
+      if (box) {
+        box.innerHTML = '<div class="search-empty">Could not search involvements.</div>';
+        box.className = 'search-results visible';
+      }
+    };
+    xhr.onloadend = function() {
+      if (btn) btn.disabled = false;
+    };
+    xhr.send('ajax=true&action=search_involvements&term=' + encodeURIComponent(term));
+  };
+  if (immediate) run();
+  else pwOrgTimer = setTimeout(run, 250);
+}
+var pwOrgBound = false;
+function pwBindOrgSearch() {
+  if (pwOrgBound) return;
+  var input = document.getElementById('pw-org-search');
+  var btn = document.getElementById('pw-org-search-btn');
+  if (!input) return;
+  pwOrgBound = true;
+  if (input) {
+    input.oninput = function() { pwSearchOrgs(false); };
+    input.onkeydown = function(e) {
+      e = e || window.event;
+      var key = e.keyCode || e.which;
+      if (key === 27) pwHideOrgResults();
+      if (key === 13) {
+        if (e.preventDefault) e.preventDefault();
+        pwSearchOrgs(true);
+        return false;
+      }
+    };
+  }
+  if (btn) btn.onclick = function() { pwSearchOrgs(true); };
+  if (document.addEventListener) {
+    document.addEventListener('click', function(e) {
+      var target = e.target || e.srcElement;
+      var wrap = document.getElementById('pw-org-wrap');
+      if (wrap && target && !wrap.contains(target)) pwHideOrgResults();
+    });
+  }
+}
+pwBindOrgSearch();
+if (document.addEventListener) {
+  document.addEventListener('DOMContentLoaded', pwBindOrgSearch);
+}
 </script>
 """
 
 
 def _table(items):
-    html = '<table class="pw-table" id="pw-roster"><thead><tr>'
+    html = '<table class="people-table" id="pw-roster"><thead><tr>'
     html += '<th>Person</th><th>Age</th><th>Waiver</th><th>Signer</th><th>Email</th><th>Result</th><th>File</th>'
     html += '</tr></thead><tbody>'
     if not items:
@@ -1095,7 +1603,13 @@ def _table(items):
         if item['template_title']:
             kind = (kind + ' — ' + item['template_title']).strip(' —')
         request_id = _int_or_none(item.get('request_id')) or 0
-        html += '<tr data-state="' + _html(state) + '"'
+        find = ' '.join([
+            _s(item['name']),
+            str(item['people_id'] or ''),
+            _s(item.get('signer_name')),
+            _s(item.get('signer_email')),
+        ]).lower()
+        html += '<tr data-state="' + _html(state) + '" data-find="' + _html(find) + '"'
         if request_id:
             html += ' data-request="' + str(request_id) + '"'
         html += '>'
@@ -1108,7 +1622,7 @@ def _table(items):
         html += '<td class="pw-' + _html(state) + '">' + _html(item['reason']) + '</td>'
         html += '<td>'
         if state == 'onfile' and request_id:
-            html += '<button type="button" class="pw-btn" onclick="pwDownloadOne(' + str(request_id) + ')">Download</button>'
+            html += '<button type="button" class="btn-quiet" onclick="pwDownloadOne(' + str(request_id) + ')">Download</button>'
         html += '</td>'
         html += '</tr>'
     html += '</tbody></table>'
@@ -1122,19 +1636,45 @@ def _hidden(name, value):
     return '<input type="hidden" name="' + name + '" value="' + _html(text) + '" />'
 
 
+def _org_name(org_id):
+    if not org_id:
+        return ''
+    try:
+        rows = list(_query_org(
+            'SELECT TOP 1 OrganizationName FROM dbo.Organizations WHERE OrganizationId = @OrgId',
+            org_id))
+    except:
+        return ''
+    if not rows:
+        return ''
+    return _s(_row_val(rows[0], 'OrganizationName'))
+
+
 def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id):
-    html = '<form method="get" action="' + _html(_script_url()) + '" class="pw-card">'
+    opened = bool(_s(external_id) or templates or lookup_error)
+    html = '<form method="get" action="' + _html(_script_url()) + '" class="selector-card pw-doc-card">'
     html += _hidden('orgId', org_id)
     html += _hidden('minorId', minor_id)
     html += _hidden('adultId', adult_id)
-    html += '<label class="pw-field pw-field-wide">Document id'
-    html += '<input name="externalId" value="' + _html(external_id) + '" />'
-    html += '</label>'
-    html += '<button class="pw-btn" type="submit">Find template</button>'
-    html += '<a class="pw-btn" style="display:inline-block;text-decoration:none;margin-left:8px" href="/RunScript/'
-    html += _html(TEMPLATE_LIST_SCRIPT) + '" target="_blank" rel="noopener">All templates</a>'
-    html += '<p>Paste the Dropbox document id. This returns the TouchPoint template id to use below. '
-    html += 'All templates opens the DropboxTemplates SQL script.</p>'
+    html += '<input type="checkbox" id="pw-doc-open" class="pw-doc-check"'
+    if opened:
+        html += ' checked="checked"'
+    html += ' />'
+    html += '<label class="pw-doc-label" for="pw-doc-open">'
+    html += '<i class="fa fa-caret-right pw-caret-closed"></i>'
+    html += '<i class="fa fa-caret-down pw-caret-open"></i>'
+    html += '<i class="fa fa-file-text-o pw-doc-icon"></i>'
+    html += ' Look up a Dropbox document</label>'
+    html += '<div id="pw-doc-body" class="pw-doc-body">'
+    html += '<p class="pw-doc-lead">Find Template ID by searching the Dropbox ID or selecting all templates '
+    html += 'to view the list of current synced templates.</p>'
+    html += '<input type="text" name="externalId" value="' + _html(external_id) + '" '
+    html += 'placeholder="Dropbox document id" autocomplete="off" />'
+    html += '<div class="doc-actions">'
+    html += '<button class="btn-search" type="submit">Find template</button>'
+    html += '<a class="btn-quiet" href="/RunScript/' + _html(TEMPLATE_LIST_SCRIPT)
+    html += '" target="_blank" rel="noopener">All templates</a>'
+    html += '</div>'
     if lookup_error:
         html += '<p class="pw-skip">' + _html(lookup_error) + '</p>'
     for row in templates or []:
@@ -1145,43 +1685,67 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
         if row.get('deleted'):
             html += '<p class="pw-skip">This template is deleted.</p>'
         if row.get('roles'):
-            html += '<p class="pw-meta">Signer role: ' + _html(row.get('roles')) + '</p>'
+            html += '<p class="search-hint">Signer role: ' + _html(row.get('roles')) + '</p>'
+    html += '</div></form>'
+    return html
+
+
+def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
+    html = '<form id="pw-load-form" method="get" action="' + _html(_script_url()) + '" class="selector-card">'
+    html += _hidden('externalId', external_id)
+    html += '<h2><i class="fa fa-search"></i> Find Involvement</h2>'
+    html += '<div class="search-wrap" id="pw-org-wrap">'
+    html += '<div class="search-row">'
+    html += '<input type="text" id="pw-org-search" placeholder="Type an involvement name..." autocomplete="off" '
+    html += 'value="' + _html(org_name) + '" />'
+    html += '<button type="button" class="btn-search" id="pw-org-search-btn">'
+    html += '<i class="fa fa-search"></i> Search</button>'
+    html += '</div>'
+    html += '<div class="search-results" id="pw-org-results"></div>'
+    html += '</div>'
+    html += '<div class="search-hint">Enter at least 2 characters. Matches appear as you type. '
+    html += 'Click a result to load that involvement. Each result shows its id.</div>'
+    html += '<input type="hidden" name="orgId" id="pw-org-id" value="'
+    html += (_html(org_id) if org_id else '') + '" />'
+    html += '<div class="template-row">'
+    html += '<label>Minor template id'
+    html += '<input type="text" name="minorId" value="' + (_html(minor_id) if minor_id else '') + '" inputmode="numeric" />'
+    html += '</label>'
+    html += '<label>Adult template id'
+    html += '<input type="text" name="adultId" value="' + (_html(adult_id) if adult_id else '') + '" inputmode="numeric" />'
+    html += '</label>'
+    html += '<button class="btn-search" type="submit">Load</button>'
+    html += '</div>'
+    html += '<div class="search-hint">Leave the template ids blank to use the Dropbox Sign question on that involvement. '
+    html += 'Template ids are the TouchPoint template numbers, not the Dropbox id.</div>'
     html += '</form>'
     return html
 
 
-def _lookup_form(org_id, minor_id, adult_id, external_id):
-    html = '<form method="get" action="' + _html(_script_url()) + '" class="pw-card">'
-    html += _hidden('externalId', external_id)
-    html += '<label class="pw-field">Involvement number'
-    html += '<input name="orgId" value="' + (_html(org_id) if org_id else '') + '" inputmode="numeric" />'
-    html += '</label>'
-    html += '<label class="pw-field">Minor template id'
-    html += '<input name="minorId" value="' + (_html(minor_id) if minor_id else '') + '" inputmode="numeric" />'
-    html += '</label>'
-    html += '<label class="pw-field">Adult template id'
-    html += '<input name="adultId" value="' + (_html(adult_id) if adult_id else '') + '" inputmode="numeric" />'
-    html += '</label>'
-    html += '<button class="pw-btn" type="submit">Load</button>'
-    html += '<p>Leave the template ids blank to use the Dropbox Sign question on that involvement. '
-    html += 'Template ids are the TouchPoint template numbers, not the Dropbox id.</p>'
-    html += '</form>'
+def _stat_card(label, count, filt):
+    html = '<div class="stat-card stat-card-clickable" data-filter="' + _html(filt) + '" '
+    html += 'onclick="pwSetFilter(\'' + _html(filt) + '\')">'
+    html += '<div class="stat-label">' + _html(label) + '</div>'
+    html += '<div class="stat-value">' + str(count) + '</div>'
+    html += '<div class="stat-drill-hint">Click to show these people</div>'
+    html += '</div>'
     return html
 
 
 def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templates=None, lookup_error=''):
+    org_name = ''
+    if plan is not None:
+        org_name = _s(_row_val(plan['org'], 'OrganizationName'))
+    elif org_id:
+        org_name = _org_name(org_id)
     html = _styles()
-    html += '<div class="pw-root">'
+    html += '<div class="dashboard-container">'
     html += _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id)
-    html += '<h1>Send waivers to current registrants</h1>'
-    html += '<p>Enter an involvement number and load its current members. '
-    html += 'Age 17 and under uses the minor template and the Parent/Guardian answers. '
-    html += 'Age 18 and older uses the adult template and the profile email. '
-    html += 'This page does not email anyone until you confirm Send.</p>'
-    html += _lookup_form(org_id, minor_id, adult_id, external_id)
+    html += _lookup_form(org_id, minor_id, adult_id, external_id, org_name)
     if error:
         html += '<div class="pw-note bad">' + _html(error) + '</div>'
     if plan is None:
+        html += _page_script()
         html += '</div>'
         return html
 
@@ -1189,52 +1753,69 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
     items = plan['items']
     counts = _counts(items)
     oid = plan['org_id']
-    html += '<div class="pw-card">'
-    html += '<p class="pw-meta"><a href="/Org/' + str(oid) + '" target="_blank" rel="noopener">'
-    html += _html(_row_val(org, 'OrganizationName')) + '</a> (#' + str(oid) + ')</p>'
-    html += '<p>Signature on file: <strong>' + str(counts['onfile']) + '</strong>'
-    html += ' &nbsp; Waiting for signature: <strong>' + str(counts['already']) + '</strong>'
-    html += ' &nbsp; Ready to send: <strong>' + str(counts['ready']) + '</strong>'
-    html += ' &nbsp; Skipped: <strong>' + str(counts['skip']) + '</strong>'
-    if sent:
-        html += ' &nbsp; Sent: <strong>' + str(counts['sent']) + '</strong>'
-        html += ' &nbsp; Failed: <strong>' + str(counts['failed']) + '</strong>'
-    html += '</p>'
+    html += '<div class="dashboard-header">'
+    html += '<h1><a href="/Org/' + str(oid) + '" target="_blank" rel="noopener">'
+    html += _html(_row_val(org, 'OrganizationName')) + '</a></h1>'
+    html += '<p>ID ' + str(oid)
     if plan['template_source']:
-        html += '<p class="pw-meta">Minor template ' + str(plan['minor_id'])
-        html += ' from the question "' + _html(plan['template_source']) + '".</p>'
+        html += ' · Minor template ' + str(plan['minor_id'])
+        html += ' from "' + _html(plan['template_source']) + '"'
     elif plan['minor_id']:
-        html += '<p class="pw-meta">Minor template ' + str(plan['minor_id']) + '.</p>'
+        html += ' · Minor template ' + str(plan['minor_id'])
     if plan['adult_id']:
-        html += '<p class="pw-meta">Adult template ' + str(plan['adult_id']) + '.</p>'
+        html += ' · Adult template ' + str(plan['adult_id'])
+    html += '</p></div>'
     if plan['setting_error']:
-        html += '<p class="pw-skip">' + _html(plan['setting_error']) + '</p>'
+        html += '<div class="pw-note bad">' + _html(plan['setting_error']) + '</div>'
     if plan['minor_error']:
-        html += '<p class="pw-skip">' + _html(plan['minor_error']) + '</p>'
+        html += '<div class="pw-note bad">' + _html(plan['minor_error']) + '</div>'
     if plan['adult_error']:
-        html += '<p class="pw-skip">' + _html(plan['adult_error']) + '</p>'
+        html += '<div class="pw-note bad">' + _html(plan['adult_error']) + '</div>'
+    html += '<div class="stats-grid">'
+    html += _stat_card('Signature on file', counts['onfile'], 'onfile')
+    html += _stat_card('Waiting for signature', counts['already'], 'already')
+    html += _stat_card('Ready to send', counts['ready'], 'ready')
+    html += _stat_card('Skipped', counts['skip'], 'skip')
+    if sent:
+        html += _stat_card('Sent', counts['sent'], 'sent')
+        html += _stat_card('Failed', counts['failed'], 'failed')
     html += '</div>'
-    html += '<p><label class="pw-field">Show<select id="pw-filter" onchange="pwFilter()">'
+    html += '<div class="section">'
+    html += '<h2 class="section-title"><i class="fa fa-list"></i> Current members</h2>'
+    html += '<p class="finance-drill-hint">Age 17 and under uses the minor template and the Parent/Guardian answers. '
+    html += 'Age 18 and older uses the adult template and the profile email. '
+    html += 'Nothing is emailed until you confirm Send.</p>'
+    html += '<div class="roster-tools">'
+    html += '<div class="search-wrap"><label>Find person'
+    html += '<input id="pw-search" type="text" placeholder="Search by name or People ID..." autocomplete="off" onkeyup="pwFilter()" />'
+    html += '</label></div>'
+    html += '<label>Show<select id="pw-filter" onchange="pwFilter()">'
     html += '<option value="">All</option>'
     html += '<option value="onfile">Signature on file</option>'
     html += '<option value="already">Waiting for signature</option>'
     html += '<option value="ready">Ready to send</option>'
     html += '<option value="skip">Skipped</option>'
-    html += '</select></label> '
+    if sent:
+        html += '<option value="sent">Sent</option>'
+        html += '<option value="failed">Failed</option>'
+    html += '</select></label>'
+    html += '<button type="button" id="pw-search-clear" class="btn-quiet" onclick="pwClearSearch()" style="display:none">Clear</button>'
     if counts['onfile']:
-        html += '<button type="button" class="pw-btn" onclick="pwDownloadVisible()">Download signed waivers</button>'
-    html += ' <span id="pw-download-note" class="pw-meta"></span></p>'
+        html += '<button type="button" class="btn-search" onclick="pwDownloadVisible()">Download signed waivers</button>'
+    html += '</div>'
+    html += '<p class="pw-inline-note"><span id="pw-search-note"></span> <span id="pw-download-note"></span></p>'
     html += _table(items)
-    html += _download_script()
     if counts['ready'] and not plan['setting_error'] and not sent:
-        html += '<p style="margin-top:14px"><a class="pw-btn pw-btn-go" style="display:inline-block;text-decoration:none" href="'
+        html += '<p style="margin-top:18px"><a class="btn-send" href="'
         html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send', external_id)
         html += '" onclick="return confirm(\'Send Dropbox Sign waivers to '
         html += str(counts['ready']) + ' people? This emails the signers.\');">Send '
         html += str(counts['ready']) + '</a></p>'
     if sent:
-        html += '<p style="margin-top:14px"><a href="'
+        html += '<p style="margin-top:18px"><a class="btn-quiet" href="'
         html += _page_url(oid, plan['minor_id'], plan['adult_id'], None, external_id) + '">Back to preview</a></p>'
+    html += '</div>'
+    html += _page_script()
     html += '</div>'
     return html
 
@@ -1271,29 +1852,32 @@ def _apply_sends(plan):
             item['reason'] = detail
 
 
-model.Header = 'Send participation waivers'
+model.Header = 'eSignature Document Management'
 
-try:
-    org_id, minor_id, adult_id = _runtime_ids()
-    external_id = ''
-    templates = []
-    lookup_error = ''
-    if not _is_admin():
-        _show(_page(None, 'Admin role is required.', False, org_id, minor_id, adult_id))
-    else:
-        if _s(_get('externalId')):
-            external_id, templates, lookup_error = _find_templates(_get('externalId'))
-        if org_id <= 0:
-            _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
+if _s(_get('ajax')).lower() == 'true':
+    _handle_ajax()
+else:
+    try:
+        org_id, minor_id, adult_id = _runtime_ids()
+        external_id = ''
+        templates = []
+        lookup_error = ''
+        if not _in_role('Staff'):
+            _show(_page(None, 'Staff role is required.', False, org_id, minor_id, adult_id))
         else:
-            plan, error = _build_plan(org_id, minor_id, adult_id)
-            sent = False
-            if plan and not error and _s(_get('action')) == 'send':
-                if plan['setting_error']:
-                    error = plan['setting_error']
-                else:
-                    _apply_sends(plan)
-                    sent = True
-            _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error))
-except Exception, ex:
-    _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))
+            if _s(_get('externalId')):
+                external_id, templates, lookup_error = _find_templates(_get('externalId'))
+            if org_id <= 0:
+                _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
+            else:
+                plan, error = _build_plan(org_id, minor_id, adult_id)
+                sent = False
+                if plan and not error and _s(_get('action')) == 'send':
+                    if plan['setting_error']:
+                        error = plan['setting_error']
+                    else:
+                        _apply_sends(plan)
+                        sent = True
+                _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error))
+    except Exception, ex:
+        _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))
