@@ -13,8 +13,12 @@
 # Search an involvement by name. Leave the template ids blank to use the
 # Dropbox Sign question saved on that involvement. Type them when that
 # question has been removed. The document-id box looks up
-# SignatureTemplates.TemplateId from a Dropbox ExternalId.
+# SignatureTemplates.TemplateId from a Dropbox ExternalId. The waiver-name
+# box searches synced template titles and shows that same template id.
 # That lookup starts collapsed. Staff and Admin can open it.
+# A template typed in by hand must match the Dropbox question or a waiver
+# already sent for this involvement. Otherwise the roster stays hidden
+# until that template is confirmed by name.
 # People who already have an open or completed request for that template
 # are skipped. TouchPoint treats expiration 0 as still valid, so a second
 # run does not email them again.
@@ -337,16 +341,58 @@ ORDER BY
     return found
 
 
+def _like_term(text):
+    """Keep % and _ as literal characters inside a LIKE pattern."""
+    return _s(text).replace('[', '[[]').replace('%', '[%]').replace('_', '[_]')
+
+
+def _search_templates(term):
+    """Synced SignatureTemplates whose title contains the term, or an exact template id."""
+    text = _s(term)
+    if len(text) < 2:
+        return []
+    sql = """
+SELECT TOP 30
+    TemplateId,
+    Title,
+    ExternalId,
+    SignerRoles,
+    IsDeleted
+FROM dbo.SignatureTemplates
+WHERE Title LIKE '%' + @term + '%'
+   OR (@templateId > 0 AND TemplateId = @templateId)
+ORDER BY
+    CASE WHEN ISNULL(IsDeleted, 0) = 0 THEN 0 ELSE 1 END,
+    CASE WHEN Title LIKE @term + '%' THEN 0 ELSE 1 END,
+    Title
+"""
+    params = model.DynamicData()
+    params.term = _like_term(text)
+    params.templateId = _i(text, 0)
+    found = []
+    for row in q.QuerySql(sql, params):
+        found.append({
+            'id': _i(_row_val(row, 'TemplateId'), 0),
+            'name': _s(_row_val(row, 'Title')),
+            'external_id': _s(_row_val(row, 'ExternalId')),
+            'roles': _role_names(_row_val(row, 'SignerRoles')),
+            'deleted': _is_true(_row_val(row, 'IsDeleted')),
+        })
+    return found
+
+
 def _handle_ajax():
     if not _in_role('Staff'):
         _json_out({'error': 'Staff role is required.'})
         return
     action = _s(_get('action'))
-    if action != 'search_involvements':
-        _json_out({'error': 'Unknown action'})
-        return
     try:
-        _json_out(_search_involvements(_get('term')))
+        if action == 'search_involvements':
+            _json_out(_search_involvements(_get('term')))
+        elif action == 'search_templates':
+            _json_out(_search_templates(_get('term')))
+        else:
+            _json_out({'error': 'Unknown action'})
     except Exception, ex:
         _json_out({'error': _s(ex)})
 
@@ -512,7 +558,70 @@ ORDER BY ISNULL(IsDisabled, 0), [Order]
     return found
 
 
-def _page_url(org_id, minor_id, adult_id, action=None, external_id=''):
+def _templates_used(org_id):
+    """Template ids already stored on signature requests for this involvement."""
+    sql = """
+SELECT r.TemplateId, MAX(t.Title) AS Title
+FROM dbo.PeopleSignatureRequests r
+LEFT JOIN dbo.SignatureTemplates t ON t.TemplateId = r.TemplateId
+WHERE r.OrganizationId = @OrgId
+  AND ISNULL(r.IsDeleted, 0) = 0
+  AND r.TemplateId > 0
+GROUP BY r.TemplateId
+"""
+    used = {}
+    for row in _query_org(sql, org_id):
+        tid = _i(_row_val(row, 'TemplateId'), 0)
+        if tid > 0:
+            used[tid] = _s(_row_val(row, 'Title'))
+    return used
+
+
+def _template_label(template_id):
+    row = _load_template(template_id)
+    if row is None:
+        return 'not found'
+    title = _s(_row_val(row, 'Title')) or 'Untitled'
+    if _is_true(_row_val(row, 'IsDeleted')):
+        title = title + ' (deleted)'
+    return title
+
+
+def _review_templates(org_id, minor_id, adult_id):
+    """Notes for a known template. Blocks when a typed id is not tied to this involvement."""
+    question_ids = {}
+    for item in _templates_on_involvement(org_id):
+        question_ids[item['template_id']] = item['label']
+    used = _templates_used(org_id)
+    notes = []
+    blocks = []
+    prior = []
+    for tid in used:
+        prior.append('{0} ({1})'.format(tid, used[tid] or 'Untitled'))
+    prior_text = '; '.join(prior)
+    for kind, tid in (('Minor', minor_id), ('Adult', adult_id)):
+        if not tid or tid <= 0:
+            continue
+        if tid in question_ids:
+            continue
+        title = _template_label(tid)
+        if tid in used:
+            notes.append(
+                '{0} template {1} ({2}) matches waivers already sent for this involvement.'.format(
+                    kind, tid, title))
+            continue
+        if used:
+            blocks.append(
+                '{0} template {1} ({2}) has not been sent for this involvement. Waivers already sent here used {3}.'.format(
+                    kind, tid, title, prior_text))
+        else:
+            blocks.append(
+                '{0} template {1} ({2}) is not on a Dropbox Sign question, and this involvement has no waivers sent from TouchPoint.'.format(
+                    kind, tid, title))
+    return notes, blocks
+
+
+def _page_url(org_id, minor_id, adult_id, action=None, external_id='', confirm=False):
     parts = []
     if org_id:
         parts.append('orgId=' + str(int(org_id)))
@@ -522,6 +631,8 @@ def _page_url(org_id, minor_id, adult_id, action=None, external_id=''):
         parts.append('externalId=' + external_id)
     if action:
         parts.append('action=' + action)
+    if confirm:
+        parts.append('confirmTemplates=1')
     if not parts:
         return _script_url()
     return _script_url() + '?' + '&'.join(parts)
@@ -1238,6 +1349,8 @@ def _styles():
 .pw-doc-body { display: none; margin-top: 20px; }
 .pw-doc-check:checked ~ .pw-doc-body { display: block; }
 .pw-doc-lead { margin: 0 0 12px 0; color: #1e293b; font-size: 15px; line-height: 1.45; }
+.pw-confirm-check { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; color: #001429; margin: 16px 0; }
+.pw-confirm-check input { margin-top: 4px; }
 .section-title { font-size: 20px; }
 .selector-card input[type="text"],
 .section input[type="text"],
@@ -1485,6 +1598,48 @@ function pwRenderOrgs(items) {
   box.innerHTML = html;
   box.className = 'search-results visible';
 }
+function pwHideTemplateResults() {
+  var box = document.getElementById('pw-template-results');
+  if (!box) return;
+  box.className = 'search-results';
+  box.innerHTML = '';
+}
+function pwChooseTemplate(item) {
+  var chosen = document.getElementById('pw-template-chosen');
+  var input = document.getElementById('pw-template-search');
+  pwHideTemplateResults();
+  if (!item) return;
+  if (input) input.value = item.name || '';
+  if (!chosen) return;
+  var html = '<p><strong>Template id ' + Number(item.id) + '</strong>';
+  if (item.name) html += ' — ' + pwEsc(item.name);
+  html += '</p>';
+  if (item.deleted) html += '<p class="pw-skip">This template is deleted.</p>';
+  if (item.roles) html += '<p class="search-hint">Signer role: ' + pwEsc(item.roles) + '</p>';
+  chosen.innerHTML = html;
+}
+function pwRenderTemplates(items) {
+  var box = document.getElementById('pw-template-results');
+  if (!box) return;
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="search-empty">No matching waivers found.</div>';
+    box.className = 'search-results visible';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
+    var meta = ['Template id ' + item.id];
+    if (item.deleted) meta.push('Deleted');
+    html += '<div class="search-result-item" data-index="' + i + '">';
+    html += '<div class="search-result-name">' + pwEsc(item.name) + '</div>';
+    html += '<div class="search-result-meta">' + pwEsc(meta.join(' · ')) + '</div>';
+    html += '</div>';
+  }
+  box.innerHTML = html;
+  box.className = 'search-results visible';
+  box._pwItems = items;
+}
 function pwChooseOrg(id) {
   var hidden = document.getElementById('pw-org-id');
   var form = document.getElementById('pw-load-form');
@@ -1553,6 +1708,101 @@ function pwSearchOrgs(immediate) {
   if (immediate) run();
   else pwOrgTimer = setTimeout(run, 250);
 }
+var pwTemplateTimer = null;
+var pwTemplateReq = 0;
+function pwSearchTemplates(immediate) {
+  var input = document.getElementById('pw-template-search');
+  var term = input ? (input.value || '').replace(/^\\s+|\\s+$/g, '') : '';
+  clearTimeout(pwTemplateTimer);
+  if (term.length < 2) {
+    pwHideTemplateResults();
+    if (immediate) {
+      var box = document.getElementById('pw-template-results');
+      if (box) {
+        box.innerHTML = '<div class="search-empty">Enter at least 2 characters to search.</div>';
+        box.className = 'search-results visible';
+      }
+    }
+    return;
+  }
+  var run = function() {
+    var reqId = ++pwTemplateReq;
+    var btn = document.getElementById('pw-template-search-btn');
+    if (btn) btn.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', pwScriptUrl, true);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+    xhr.onload = function() {
+      if (reqId !== pwTemplateReq) return;
+      var data = null;
+      try { data = JSON.parse(xhr.responseText || ''); } catch (e) { data = null; }
+      var box = document.getElementById('pw-template-results');
+      if (!data) {
+        if (box) {
+          box.innerHTML = '<div class="search-empty">Search returned an unreadable response.</div>';
+          box.className = 'search-results visible';
+        }
+        return;
+      }
+      if (data.error) {
+        if (box) {
+          box.innerHTML = '<div class="search-empty">' + pwEsc(data.error) + '</div>';
+          box.className = 'search-results visible';
+        }
+        return;
+      }
+      pwRenderTemplates(data);
+    };
+    xhr.onerror = function() {
+      var box = document.getElementById('pw-template-results');
+      if (box) {
+        box.innerHTML = '<div class="search-empty">Could not search waivers.</div>';
+        box.className = 'search-results visible';
+      }
+    };
+    xhr.onloadend = function() {
+      if (btn) btn.disabled = false;
+    };
+    xhr.send('ajax=true&action=search_templates&term=' + encodeURIComponent(term));
+  };
+  if (immediate) run();
+  else pwTemplateTimer = setTimeout(run, 250);
+}
+var pwTemplateBound = false;
+function pwBindTemplateSearch() {
+  if (pwTemplateBound) return;
+  var input = document.getElementById('pw-template-search');
+  var btn = document.getElementById('pw-template-search-btn');
+  var box = document.getElementById('pw-template-results');
+  if (!input) return;
+  pwTemplateBound = true;
+  input.oninput = function() { pwSearchTemplates(false); };
+  input.onkeydown = function(e) {
+    e = e || window.event;
+    var key = e.keyCode || e.which;
+    if (key === 27) pwHideTemplateResults();
+    if (key === 13) {
+      if (e.preventDefault) e.preventDefault();
+      pwSearchTemplates(true);
+      return false;
+    }
+  };
+  if (btn) btn.onclick = function() { pwSearchTemplates(true); };
+  if (box) {
+    box.onclick = function(e) {
+      e = e || window.event;
+      var target = e.target || e.srcElement;
+      while (target && target !== box) {
+        if (target.getAttribute && target.getAttribute('data-index') !== null && target.getAttribute('data-index') !== '') break;
+        target = target.parentNode;
+      }
+      if (!target || target === box) return;
+      var index = Number(target.getAttribute('data-index'));
+      var items = box._pwItems || [];
+      if (items[index]) pwChooseTemplate(items[index]);
+    };
+  }
+}
 var pwOrgBound = false;
 function pwBindOrgSearch() {
   if (pwOrgBound) return;
@@ -1579,12 +1829,18 @@ function pwBindOrgSearch() {
       var target = e.target || e.srcElement;
       var wrap = document.getElementById('pw-org-wrap');
       if (wrap && target && !wrap.contains(target)) pwHideOrgResults();
+      var templateWrap = document.getElementById('pw-template-wrap');
+      if (templateWrap && target && !templateWrap.contains(target)) pwHideTemplateResults();
     });
   }
 }
 pwBindOrgSearch();
+pwBindTemplateSearch();
 if (document.addEventListener) {
-  document.addEventListener('DOMContentLoaded', pwBindOrgSearch);
+  document.addEventListener('DOMContentLoaded', function() {
+    pwBindOrgSearch();
+    pwBindTemplateSearch();
+  });
 }
 </script>
 """
@@ -1666,8 +1922,18 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
     html += '<i class="fa fa-file-text-o pw-doc-icon"></i>'
     html += ' Look up a Template ID</label>'
     html += '<div id="pw-doc-body" class="pw-doc-body">'
-    html += '<p class="pw-doc-lead">Find Template ID by searching the Dropbox ID or selecting all templates '
-    html += 'to view the list of current synced templates.</p>'
+    html += '<p class="pw-doc-lead">Find Template ID by searching the waiver name or the Dropbox ID, '
+    html += 'or select all templates to view the list of current synced templates.</p>'
+    html += '<div class="search-wrap" id="pw-template-wrap">'
+    html += '<div class="search-row">'
+    html += '<input type="text" id="pw-template-search" placeholder="Type a waiver name..." autocomplete="off" />'
+    html += '<button type="button" class="btn-search" id="pw-template-search-btn">'
+    html += '<i class="fa fa-search"></i> Search</button>'
+    html += '</div>'
+    html += '<div class="search-results" id="pw-template-results"></div>'
+    html += '</div>'
+    html += '<div id="pw-template-chosen"></div>'
+    html += '<div class="search-hint">Matches are synced TouchPoint templates. Click one to show its template id.</div>'
     html += '<input type="text" name="externalId" value="' + _html(external_id) + '" '
     html += 'placeholder="Dropbox document id" autocomplete="off" />'
     html += '<div class="doc-actions">'
@@ -1722,6 +1988,42 @@ def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
     return html
 
 
+def _js_text(val):
+    return _s(val).replace('\\', '\\\\').replace("'", "\\'").replace('\r', ' ').replace('\n', ' ')
+
+
+def _confirm_card(org_id, org_name, minor_id, adult_id, external_id, blocks):
+    html = '<div class="section">'
+    html += '<h2 class="section-title">Confirm the template</h2>'
+    html += '<p>The roster for <strong>' + _html(org_name or ('involvement ' + str(org_id)))
+    html += '</strong> stays hidden until you confirm the template.</p>'
+    for line in blocks:
+        html += '<p class="pw-skip">' + _html(line) + '</p>'
+    html += '<form method="get" action="' + _html(_script_url()) + '">'
+    html += _hidden('orgId', org_id)
+    html += _hidden('minorId', minor_id)
+    html += _hidden('adultId', adult_id)
+    html += _hidden('externalId', external_id)
+    html += '<label class="pw-confirm-check">'
+    html += '<input type="checkbox" name="confirmTemplates" value="1" required="required" />'
+    html += '<span>I confirm these templates belong to ' + _html(org_name or 'this involvement') + '.</span>'
+    html += '</label>'
+    html += '<button class="btn-search" type="submit">Load roster</button>'
+    html += '</form></div>'
+    return html
+
+
+def _send_confirm_text(org_name, minor_id, adult_id, count):
+    parts = []
+    if minor_id:
+        parts.append('minor template {0} ({1})'.format(minor_id, _template_label(minor_id)))
+    if adult_id:
+        parts.append('adult template {0} ({1})'.format(adult_id, _template_label(adult_id)))
+    which = ' and '.join(parts) or 'the selected template'
+    return 'Send {0} to {1} people on {2}? This emails the signers.'.format(
+        which, count, org_name or 'this involvement')
+
+
 def _stat_card(label, count, filt):
     html = '<div class="stat-card stat-card-clickable" data-filter="' + _html(filt) + '" '
     html += 'onclick="pwSetFilter(\'' + _html(filt) + '\')">'
@@ -1732,7 +2034,7 @@ def _stat_card(label, count, filt):
     return html
 
 
-def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templates=None, lookup_error=''):
+def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templates=None, lookup_error='', review_blocks=None, review_notes=None, confirmed=False):
     org_name = ''
     if plan is not None:
         org_name = _s(_row_val(plan['org'], 'OrganizationName'))
@@ -1744,6 +2046,8 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
     html += _lookup_form(org_id, minor_id, adult_id, external_id, org_name)
     if error:
         html += '<div class="pw-note bad">' + _html(error) + '</div>'
+    if review_blocks and plan is None:
+        html += _confirm_card(org_id, org_name, minor_id, adult_id, external_id, review_blocks)
     if plan is None:
         html += _page_script()
         html += '</div>'
@@ -1771,6 +2075,8 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
         html += '<div class="pw-note bad">' + _html(plan['minor_error']) + '</div>'
     if plan['adult_error']:
         html += '<div class="pw-note bad">' + _html(plan['adult_error']) + '</div>'
+    for note in review_notes or []:
+        html += '<div class="pw-note">' + _html(note) + '</div>'
     html += '<div class="stats-grid">'
     html += _stat_card('Signature on file', counts['onfile'], 'onfile')
     html += _stat_card('Waiting for signature', counts['already'], 'already')
@@ -1807,13 +2113,15 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
     html += _table(items)
     if counts['ready'] and not plan['setting_error'] and not sent:
         html += '<p style="margin-top:18px"><a class="btn-send" href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send', external_id)
-        html += '" onclick="return confirm(\'Send Dropbox Sign waivers to '
-        html += str(counts['ready']) + ' people? This emails the signers.\');">Send '
+        html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send', external_id, confirmed)
+        html += '" onclick="return confirm(\''
+        html += _js_text(_send_confirm_text(
+            _row_val(org, 'OrganizationName'), plan['minor_id'], plan['adult_id'], counts['ready']))
+        html += '\');">Send '
         html += str(counts['ready']) + '</a></p>'
     if sent:
         html += '<p style="margin-top:18px"><a class="btn-quiet" href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id'], None, external_id) + '">Back to preview</a></p>'
+        html += _page_url(oid, plan['minor_id'], plan['adult_id'], None, external_id, confirmed) + '">Back to preview</a></p>'
     html += '</div>'
     html += _page_script()
     html += '</div>'
@@ -1870,14 +2178,21 @@ else:
             if org_id <= 0:
                 _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
             else:
-                plan, error = _build_plan(org_id, minor_id, adult_id)
-                sent = False
-                if plan and not error and _s(_get('action')) == 'send':
-                    if plan['setting_error']:
-                        error = plan['setting_error']
-                    else:
-                        _apply_sends(plan)
-                        sent = True
-                _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error))
+                confirmed = _s(_get('confirmTemplates')) == '1'
+                notes, blocks = _review_templates(org_id, minor_id, adult_id)
+                if blocks and not confirmed:
+                    _show(_page(None, '', False, org_id, minor_id, adult_id, external_id, templates, lookup_error, blocks))
+                else:
+                    plan, error = _build_plan(org_id, minor_id, adult_id)
+                    sent = False
+                    if plan and not error and _s(_get('action')) == 'send':
+                        if blocks and not confirmed:
+                            error = 'Confirm the template before sending.'
+                        elif plan['setting_error']:
+                            error = plan['setting_error']
+                        else:
+                            _apply_sends(plan)
+                            sent = True
+                    _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error, None, notes, confirmed or not blocks))
     except Exception, ex:
         _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))

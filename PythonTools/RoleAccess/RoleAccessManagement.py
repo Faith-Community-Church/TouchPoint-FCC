@@ -5,8 +5,8 @@
 # Author: Jake Pierson
 # Date: 2026-11-13
 #
-# Install: Special Content -> Python Scripts -> name RoleAccess
-# Run: /PyScriptForm/RoleAccess
+# Install: Special Content -> Python Scripts -> name RoleAccessManagement
+# Run: /PyScriptForm/RoleAccessManagement
 #
 # Admin only. Does not create logins. Does not edit what a role is allowed
 # to do (that stays on Admin -> Roles).
@@ -33,7 +33,7 @@
 import traceback
 import urllib
 
-SCRIPT_PATH = '/PyScriptForm/RoleAccess'
+SCRIPT_PATH = '/PyScriptForm/RoleAccessManagement'
 BATCH_CAP = 500
 SEARCH_CAP = 40
 
@@ -220,6 +220,8 @@ def _blocked(role_name):
 
 
 def _query(sql, pairs=None):
+    # q is TouchPoint's query object. Do not assign to q anywhere in this
+    # script; a search string named q replaces it and QuerySql disappears.
     if not pairs:
         return list(q.QuerySql(sql))
     p = _dd()
@@ -228,11 +230,64 @@ def _query(sql, pairs=None):
     return list(q.QuerySql(sql, p))
 
 
+def _bind_script_path():
+    # Links must stay on this Special Content script. A hardcoded name sends
+    # role clicks to a different page, which comes back blank.
+    global SCRIPT_PATH
+    name = ''
+    try:
+        name = _s(model.ScriptName)
+    except:
+        name = ''
+    if not name:
+        name = 'RoleAccessManagement'
+    try:
+        safe = urllib.quote(name.encode('utf-8'))
+    except:
+        safe = urllib.quote(name)
+    SCRIPT_PATH = '/PyScriptForm/' + safe
+
+
+def _link_role(role_id):
+    return SCRIPT_PATH + '/role/' + str(int(role_id))
+
+
+def _link_person(user_id):
+    return SCRIPT_PATH + '/person/' + str(int(user_id))
+
+
+def _link_empty():
+    return SCRIPT_PATH + '/empty'
+
+
 def _view():
+    # /PyScriptForm/Name/role/12 sets p1=role and p2=12. Forms also post view=.
+    p1 = _form_val('p1')
+    if p1 in ('role', 'person', 'empty'):
+        return p1
     v = _form_val('view')
     if v in ('role', 'person', 'empty'):
         return v
     return 'home'
+
+
+def _requested_role_id():
+    if _form_val('p1') == 'role':
+        rid = _i(_form_val('p2'), 0)
+        if rid > 0:
+            return rid
+    return _i(_form_val('roleid'), 0)
+
+
+def _requested_user_id():
+    if _form_val('p1') == 'person':
+        uid = _i(_form_val('p2'), 0)
+        if uid > 0:
+            return uid
+    uid = _i(_form_val('user'), 0)
+    if uid <= 0 and _is_post():
+        uid = _i(_form_val('userid'), 0)
+    return uid
 
 
 def _action():
@@ -584,7 +639,15 @@ SELECT TOP """ + str(SEARCH_CAP) + """
   CASE WHEN EXISTS (
     SELECT 1 FROM dbo.UserRole ur
     WHERE ur.UserId = u.UserId AND ur.RoleId = CAST(@RoleId AS int)
-  ) THEN 1 ELSE 0 END AS HasRole
+  ) THEN 1 ELSE 0 END AS HasRole,
+  STUFF((
+    SELECT ', ' + r.RoleName
+    FROM dbo.UserRole ur
+    INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+    WHERE ur.UserId = u.UserId
+    ORDER BY r.RoleName
+    FOR XML PATH(''), TYPE
+  ).value('.', 'nvarchar(max)'), 1, 2, '') AS RoleList
 FROM dbo.Users u
 LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
 WHERE u.Username LIKE @Like
@@ -935,7 +998,7 @@ def _head():
     html += '<p class="ra-nav">'
     html += '<a href="' + SCRIPT_PATH + '">All roles</a>'
     html += '<a href="' + _href([('view', 'person')]) + '">Find a login</a>'
-    html += '<a href="' + _href([('view', 'empty')]) + '">No roles</a>'
+    html += '<a href="' + _link_empty() + '">No roles</a>'
     html += '<a href="/Users" target="_blank" rel="noopener">Manage Users</a>'
     html += '</p></div>'
     return html
@@ -957,12 +1020,14 @@ def _people_cell(row):
     return '<a href="/Person2/' + str(pid) + '" target="_blank" rel="noopener">' + str(pid) + '</a>'
 
 
-def _user_table(rows, box_class, protect_id=0):
+def _user_table(rows, box_class, protect_id=0, show_roles=False):
     table_id = (box_class + '-table') if box_class else 'ra-people'
     html = '<div class="ra-table-wrap"><table class="ra" id="' + table_id + '"><thead><tr>'
     if box_class:
         html += '<th><input type="checkbox" onclick="raAll(this, \'' + box_class + '\')" title="Select all" /></th>'
     html += '<th>Name</th><th>Username</th><th>People ID</th><th>Status</th>'
+    if show_roles:
+        html += '<th>Roles</th>'
     html += '</tr></thead><tbody>'
     for row in rows:
         uid = _i(_row(row, 'UserId'), 0)
@@ -976,7 +1041,7 @@ def _user_table(rows, box_class, protect_id=0):
             if protect_id > 0 and uid == protect_id:
                 disabled = ' disabled="disabled"'
             html += '<td><input class="' + box_class + '" type="checkbox" name="userids" value="' + str(uid) + '"' + disabled + ' /></td>'
-        html += '<td><a href="' + _href([('view', 'person'), ('user', uid)]) + '">' + _html(_row(row, 'DisplayName')) + '</a>'
+        html += '<td><a href="' + _link_person(uid) + '">' + _html(_row(row, 'DisplayName')) + '</a>'
         if protect_id > 0 and uid == protect_id:
             html += '<span class="ra-pill block">Your login</span>'
         if box_class == 'ra-has' and _flag(_row(row, 'HasRole')):
@@ -985,20 +1050,38 @@ def _user_table(rows, box_class, protect_id=0):
         html += '<td>' + _html(_row(row, 'Username')) + '</td>'
         html += '<td>' + _people_cell(row) + '</td>'
         html += '<td>' + (pills if pills else '<span class="ra-muted">—</span>') + '</td>'
+        if show_roles:
+            roles = _s(_row(row, 'RoleList'))
+            html += '<td>' + (_html(roles) if roles else '<span class="ra-muted">No roles</span>') + '</td>'
         html += '</tr>'
     html += '</tbody></table></div>'
     return html
 
 
-def _home(stats, roles):
-    html = '<div class="ra-tiles">'
+def _home(stats, roles, find, matches):
+    html = '<div class="ra-card">'
+    html += '<h2>Find a person</h2>'
+    html += '<p class="ra-meta">Search shows the roles on each login. Open a name to add or remove roles for that person.</p>'
+    html += '<form method="get" action="' + SCRIPT_PATH + '">'
+    html += '<div class="ra-row">'
+    html += '<label class="ra-field">Name, username, or id<input name="q" value="' + _html(find) + '" placeholder="Smith, jsmith, or 12345" /></label>'
+    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
+    html += '</div></form>'
+    if find:
+        if not matches:
+            html += '<p class="ra-meta">No logins matched.</p>'
+        else:
+            html += '<p class="ra-meta">' + str(len(matches)) + ' login' + ('' if len(matches) == 1 else 's') + '.</p>'
+            html += _user_table(matches, '', 0, True)
+    html += '</div>'
+    html += '<div class="ra-tiles">'
     html += '<div class="ra-tile"><b>' + str(stats['logins']) + '</b><span>Logins</span></div>'
     html += '<div class="ra-tile"><b>' + str(stats['roles']) + '</b><span>Roles</span></div>'
-    html += '<a class="ra-tile" href="' + _href([('view', 'empty')]) + '"><b>' + str(stats['empty']) + '</b><span>Logins with no roles</span></a>'
+    html += '<a class="ra-tile" href="' + _link_empty() + '"><b>' + str(stats['empty']) + '</b><span>Logins with no roles</span></a>'
     html += '</div>'
     html += '<div class="ra-card">'
     html += '<h2>Roles</h2>'
-    html += '<p class="ra-meta">Open a role to see who has it, remove it, or grant it to other logins.</p>'
+    html += '<p class="ra-meta">Open a role to see who has it. From that list you can remove it in bulk, or grant it to other people.</p>'
     html += '<div class="ra-filter"><input type="text" placeholder="Filter roles" onkeyup="raFilter(this, \'ra-roles\')" /></div>'
     html += '<div class="ra-table-wrap"><table class="ra" id="ra-roles"><thead><tr>'
     html += '<th>Role</th><th>Logins</th></tr></thead><tbody>'
@@ -1006,7 +1089,7 @@ def _home(stats, roles):
         rid = _i(_row(row, 'RoleId'), 0)
         name = _s(_row(row, 'RoleName'))
         html += '<tr data-name="' + _html(name) + '">'
-        html += '<td><a href="' + _href([('view', 'role'), ('roleid', rid)]) + '">' + _html(name) + '</a>'
+        html += '<td><a href="' + _link_role(rid) + '">' + _html(name) + '</a>'
         if _blocked(name):
             html += '<span class="ra-pill block">Grant on Manage Users</span>'
         html += '</td>'
@@ -1023,7 +1106,7 @@ def _role_page(role, members, member_total, matches, q, roles, self_id):
     is_admin_role = name.lower() == 'admin'
     protect_id = self_id if is_admin_role else 0
     html = '<div class="ra-card">'
-    html += '<h2>' + _html(name) + '</h2>'
+    html += '<h2>Who has ' + _html(name) + '</h2>'
     html += '<p class="ra-meta">' + str(_i(_row(role, 'LoginCount'), 0)) + ' login'
     html += '' if _i(_row(role, 'LoginCount'), 0) == 1 else 's'
     html += '. <a href="/Roles/' + str(rid) + '" target="_blank" rel="noopener">Role settings</a>'
@@ -1191,8 +1274,8 @@ def _person_results(rows, q):
     html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
     html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
     html += '</div></form>'
-    html += '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '. Open one to change roles.</p>'
-    html += _user_table(rows, '')
+    html += '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '. Open a name to add or remove roles.</p>'
+    html += _user_table(rows, '', 0, True)
     html += '</div>'
     return html
 
@@ -1265,18 +1348,19 @@ model.Header = 'Role access'
 model.Title = 'Role access'
 
 try:
+    _bind_script_path()
     if not _is_admin():
         _show(_styles() + '<div class="ra-root"><div class="ra-note bad">Admin role is required.</div></div>')
     else:
         view = _view()
         action = _action()
-        q = _form_val('q')[:80]
+        find = _form_val('q')[:80]
         notice = ''
         error = ''
-        search_err = _search_error(q)
+        search_err = _search_error(find)
         if search_err and action == '':
             error = search_err
-            q = ''
+            find = ''
         if action:
             self_id = _self_user_id()
             err, plans = _prepare(action, self_id)
@@ -1307,38 +1391,37 @@ try:
 
         self_id = _self_user_id()
         if view == 'role':
-            role = _role_by_id(_i(_form_val('roleid'), 0))
+            role = _role_by_id(_requested_role_id())
             if role is None:
                 body = '<div class="ra-card"><p class="ra-meta">That role does not exist.</p></div>'
             else:
                 members, member_total = _role_members(_i(_row(role, 'RoleId'), 0))
                 matches = []
-                if q and not _blocked(_s(_row(role, 'RoleName'))):
-                    matches = _search_logins(q, _i(_row(role, 'RoleId'), 0))
-                body = _role_page(role, members, member_total, matches, q, _all_roles(), self_id)
+                if find and not _blocked(_s(_row(role, 'RoleName'))):
+                    matches = _search_logins(find, _i(_row(role, 'RoleId'), 0))
+                body = _role_page(role, members, member_total, matches, find, _all_roles(), self_id)
         elif view == 'person':
-            user_id = _i(_form_val('user'), 0)
-            if user_id <= 0 and _is_post():
-                user_id = _i(_form_val('userid'), 0)
+            user_id = _requested_user_id()
             if user_id > 0:
                 user = _user_by_id(user_id)
                 if user is None:
                     if not error:
                         error = 'That login does not exist.'
-                    body = _person_page(None, [], [], q, self_id)
+                    body = _person_page(None, [], [], find, self_id)
                 else:
                     held = _held_roles(user_id)
-                    body = _person_page(user, held, _all_roles(), q, self_id)
-            elif q:
-                matches = _search_logins(q, 0)
-                body = _person_results(matches, q)
+                    body = _person_page(user, held, _all_roles(), find, self_id)
+            elif find:
+                matches = _search_logins(find, 0)
+                body = _person_results(matches, find)
             else:
                 body = _person_page(None, [], [], '', self_id)
         elif view == 'empty':
             rows, total = _empty_logins()
             body = _empty_page(rows, total, _all_roles())
         else:
-            body = _home(_stats(), _all_roles())
+            home_matches = _search_logins(find, 0) if find else []
+            body = _home(_stats(), _all_roles(), find, home_matches)
         _show(_page(view, notice, error, body))
 except Exception, ex:
     _show(_error_page(ex))

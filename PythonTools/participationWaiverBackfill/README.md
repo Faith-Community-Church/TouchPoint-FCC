@@ -12,7 +12,9 @@ Preview reads data. **Send** calls TouchPoint's signature API, which creates a s
 
 Open the page and type an involvement name. Matches list as you type, with the involvement id on each row. Click a match to load it. A number of at least two digits also matches that involvement id. Leave the template ids blank to use the Dropbox Sign question saved on that involvement. Type a TouchPoint template id when that question has been removed. The adult id can stay blank when everyone on the roster is under 18.
 
-**Look up a Dropbox document** starts collapsed. Open the caret to search a Dropbox document id or open **All templates**. A search leaves the section open so the TouchPoint template id is visible. That read does not send email. **All templates** opens the Special Content SQL script `DropboxTemplates` in a new tab (`/RunScript/DropboxTemplates`).
+A typed template that is already on the Dropbox question loads with the roster. A typed template that matches a waiver already sent for this involvement loads with a note. Any other typed template stays off the roster until you check **I confirm these templates belong to** that involvement. **Send** names the involvement and the template before it emails anyone. TouchPoint does not store a template on an involvement except through the Dropbox question, so this page cannot assign one.
+
+**Look up a Template ID** starts collapsed. Type a waiver name to search synced templates. Click a match to show its TouchPoint template id. A Dropbox document id search does the same for one document. **All templates** opens the full `DropboxTemplates` list in a new tab, including documents that have no name. These reads do not send email.
 
 **Find person** narrows the loaded list by name or people id. It also matches the signer name and email. **Show** still applies, and **Download signed waivers** opens only the signed rows still visible.
 
