@@ -1664,7 +1664,7 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
     html += '<i class="fa fa-caret-right pw-caret-closed"></i>'
     html += '<i class="fa fa-caret-down pw-caret-open"></i>'
     html += '<i class="fa fa-file-text-o pw-doc-icon"></i>'
-    html += ' Look up a Dropbox document</label>'
+    html += ' Look up a Template ID</label>'
     html += '<div id="pw-doc-body" class="pw-doc-body">'
     html += '<p class="pw-doc-lead">Find Template ID by searching the Dropbox ID or selecting all templates '
     html += 'to view the list of current synced templates.</p>'
