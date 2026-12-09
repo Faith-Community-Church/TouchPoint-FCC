@@ -36,7 +36,8 @@ Open the dashboard as Admin → **Config** and save once to seed the file. An em
 | **Week** | Defaults to Sunday (`week_start_dow` 6). Change it on Config if Kids meets another day. |
 | **Sunday in-person** | Same as Student Ministry: Org# **35** (head count, two Sunday meetings). |
 | **Events** | Next Generation program **1112**. Event **division is not 46**. Set the Kids event division on Config. Until that Id is set, the event list stays empty. |
-| **Leaders** | One leaders involvement. SubGroups **Teachers** and **Assistant Leaders**. |
+| **Leaders** | Two leader involvements: **Faith Littles**, and **Faith Kids** (Kindergarten through Crew 45 and Refuge 6). SubGroups **Greeters**, **Supervisors**, **Teachers**, and **Shepherds**. A person can be in more than one. Serves shows the class they are enrolled on, otherwise the leader pool. |
+| **Volunteer management** | A second view on the Volunteers tab, shaped like Awana. Application, background check, trainings, and handbook stay unmapped until those Kids sources are confirmed. |
 | **Keywords** | Each note is the ministry keyword **and** one outcome keyword. A decision note is not also required to be a story. Default ministry keyword: `Ministry: Kids` (confirm the real keyword name on Config). |
 | **Baptisms** | `People.BaptismDate` in the current July–June ministry year, and the child is **currently enrolled** on a class roster (the Org#, or the previous Org# when the Org# is still 0). |
 | **Census** | Kindergarten into 1st through Crew 45: 5th Grade into Refuge 6. Last May uses the younger class previous Org# when that is set. |
@@ -61,6 +62,6 @@ Ministry year is July 1 – June 30.
 
 1. Paste the Python script.
 2. Open the dashboard as Admin → Config.
-3. Enter the Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s, and the leaders Org#. Leave each previous Org# at 0 until the new registration form exists.
+3. Enter the Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s, plus the Faith Littles leaders Org# and the Faith Kids leaders Org#. Leave each previous Org# at 0 until the new registration form exists. Create Greeters, Supervisors, Teachers, and Shepherds on both leader involvements.
 4. Confirm the ministry keyword name. Set the Kids event division Id, the Student Ministry division Id, and the Awana division Id.
 5. Save. Turn on **Grades**, **FQ averages**, and **Comparisons** on Home to check attendance and new registrations.
