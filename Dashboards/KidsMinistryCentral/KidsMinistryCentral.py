@@ -6498,9 +6498,12 @@ def _page(view, cfg, msg, can_write, can_admin, can_access):
         else:
             body = _view_body(view, cfg, can_write)
     except Exception, ex:
+        detail = _html(_ex_msg(ex))
+        if can_admin:
+            detail += '\n' + _html(traceback.format_exc())
         body = (
             '<div class="info-banner danger"><strong>View error (' + _html(view) + ')</strong>'
-            '<pre style="white-space:pre-wrap">' + _html(_ex_msg(ex)) + '\n' + _html(traceback.format_exc()) + '</pre></div>'
+            '<pre style="white-space:pre-wrap">' + detail + '</pre></div>'
         )
     alert = ''
     if msg:
@@ -6595,11 +6598,15 @@ def main():
             message = 'Grades are involvements. SubGroup assign is not used on this dashboard.'
             view = 'grades'
         elif action == 'add_to_tag':
-            result = _add_people_to_tag(_form_val('people_ids'), _form_val('tag_name'), _form_val('clear_first'))
-            if result.get('error'):
-                message = result['error']
+            if not can_write:
+                message = 'You do not have permission to tag people.'
             else:
-                message = str(result.get('count', 0)) + ' people tagged.'
+                result = _add_people_to_tag(
+                    _form_val('people_ids'), _form_val('tag_name'), _form_val('clear_first'))
+                if result.get('error'):
+                    message = result['error']
+                else:
+                    message = str(result.get('count', 0)) + ' people tagged.'
         _redirect(message, view)
         return
 
@@ -6609,10 +6616,13 @@ def main():
 try:
     main()
 except Exception, ex:
+    detail = _html(_ex_msg(ex))
+    if _is_admin():
+        detail += '\n' + _html(traceback.format_exc())
     err = (
         '<div style="background:#FFFFFF;border:2px solid #E52300;color:#E52300;padding:16px;margin:12px;'
         'border-radius:8px;font-family:sans-serif"><strong>Kids Ministry Central error</strong>'
-        '<pre style="white-space:pre-wrap">' + _html(_ex_msg(ex)) + '\n' + _html(traceback.format_exc()) + '</pre></div>'
+        '<pre style="white-space:pre-wrap">' + detail + '</pre></div>'
     )
     try:
         _show(err)
