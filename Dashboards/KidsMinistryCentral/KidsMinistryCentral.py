@@ -75,10 +75,25 @@ GRADE_SPECS = [
     ('1', 'grade_1_orgid', 'grade_1_prior_orgid', '1st Grade', 1),
     ('2', 'grade_2_orgid', 'grade_2_prior_orgid', '2nd Grade', 2),
     ('3', 'grade_3_orgid', 'grade_3_prior_orgid', '3rd Grade', 3),
-    ('4', 'grade_4_orgid', 'grade_4_prior_orgid', '4th Grade', 4),
-    ('5', 'grade_5_orgid', 'grade_5_prior_orgid', '5th Grade', 5),
+    ('4', 'grade_4_orgid', 'grade_4_prior_orgid', 'Crew 45: 4th Grade', 4),
+    ('5', 'grade_5_orgid', 'grade_5_prior_orgid', 'Crew 45: 5th Grade', 5),
     ('6', 'grade_6_orgid', 'grade_6_prior_orgid', 'Refuge 6', 6),
 ]
+
+# MeetingDate hour. Same 9:00 / 11:00 split as the worship attendance widget.
+ATT_SCHEDULES = (
+    ('am9', 9, '9:00 AM'),
+    ('am11', 11, '11:00 AM'),
+)
+
+# key, config field, default SubGroup name, card id.
+# A person may be in more than one of these on the leaders involvement.
+ROLE_SPECS = (
+    ('greeters', 'greeters_group_name', 'Greeters', 'sm-vol-greeters'),
+    ('supervisors', 'supervisors_group_name', 'Supervisors', 'sm-vol-supervisors'),
+    ('teachers', 'teachers_group_name', 'Teachers', 'sm-vol-teachers'),
+    ('shepherds', 'shepherds_group_name', 'Shepherds', 'sm-vol-shepherds'),
+)
 
 NAV_TABS_TOP = [
     ('home', 'Home'),
@@ -485,48 +500,94 @@ def _academic_fq_specs(today=None):
     ]
 
 
+def _meeting_hour(val):
+    """Hour from a SQL datetime, a Python datetime, or a YYYY-MM-DD HH string."""
+    if _is_null(val):
+        return -1
+    try:
+        if hasattr(val, 'Hour'):
+            return _i(val.Hour)
+    except:
+        pass
+    try:
+        if hasattr(val, 'hour'):
+            return _i(val.hour)
+    except:
+        pass
+    s = _s(val).replace('T', ' ')
+    if len(s) >= 13:
+        try:
+            return int(s[11:13])
+        except:
+            return -1
+    return -1
+
+
+def _schedule_for_hour(hour):
+    hour = _i(hour)
+    for sid, h, _label in ATT_SCHEDULES:
+        if hour == h:
+            return sid
+    return ''
+
+
+def _days_for_schedule(days, sched):
+    """Day counts for one service. Drops the schedule tag so averages stay by date."""
+    out = []
+    sched = _s(sched)
+    for row in days or []:
+        if _s(row.get('sched')) == sched:
+            out.append({'day': row.get('day'), 'count': row.get('count')})
+    return out
+
+
 def _merge_meeting_days(*lists):
-    by_day = {}
+    """Sum classes on the same day and the same service. 9:00 and 11:00 stay apart."""
+    by_key = {}
     for days in lists:
         for row in days or []:
             d = row.get('day')
-            if not d:
+            sched = _s(row.get('sched'))
+            if not d or not sched:
                 continue
-            by_day[d] = by_day.get(d, 0) + _i(row.get('count'))
+            key = (d, sched)
+            by_key[key] = by_key.get(key, 0) + _i(row.get('count'))
     out = []
-    keys = list(by_day.keys())
+    keys = list(by_key.keys())
     try:
         keys.sort()
     except:
         pass
-    for d in keys:
-        n = by_day[d]
+    for key in keys:
+        n = by_key[key]
         if n > 0:
-            out.append({'day': d, 'count': n})
+            out.append({'day': key[0], 'sched': key[1], 'count': n})
     return out
 
 
 def _prefer_meeting_days(primary, fallback):
-    """One count per day. The roster org wins when both pools met that day."""
-    by_day = {}
+    """One count per day and service. The roster org wins when both pools met then."""
+    by_key = {}
     for row in fallback or []:
         d = row.get('day')
+        sched = _s(row.get('sched'))
         n = _i(row.get('count'))
-        if d and n > 0:
-            by_day[d] = n
+        if d and sched and n > 0:
+            by_key[(d, sched)] = n
     for row in primary or []:
         d = row.get('day')
+        sched = _s(row.get('sched'))
         n = _i(row.get('count'))
-        if d and n > 0:
-            by_day[d] = n
+        if d and sched and n > 0:
+            by_key[(d, sched)] = n
     out = []
-    keys = list(by_day.keys())
+    keys = list(by_key.keys())
     try:
         keys.sort()
     except:
         pass
-    for d in keys:
-        out.append({'day': d, 'count': by_day[d]})
+    for key in keys:
+        out.append({'day': key[0], 'sched': key[1], 'count': by_key[key]})
     return out
 
 
@@ -554,8 +615,11 @@ def _default_config():
         'event_division_ids': '',
         'event_date_extra': 'Date',
         'leaders_orgid': 0,
+        'littles_leaders_orgid': 0,
+        'greeters_group_name': 'Greeters',
+        'supervisors_group_name': 'Supervisors',
         'teachers_group_name': 'Teachers',
-        'assistants_group_name': 'Assistant Leaders',
+        'shepherds_group_name': 'Shepherds',
         'onboarding_url': '/PyScriptForm/VolunteerOnboardingDashboard',
         'involvement_dash_url': '/PyScriptForm/InvolvementDashboard',
         'kw_decision': 'Decision to Follow Jesus',
@@ -677,10 +741,14 @@ def _load_config():
             cfg['volunteer_list_orgid'] = VOLUNTEER_LIST_ORGID
         if not _s(cfg.get('kw_ministry')).strip():
             cfg['kw_ministry'] = 'Ministry: Kids'
+        if not _s(cfg.get('greeters_group_name')).strip():
+            cfg['greeters_group_name'] = 'Greeters'
+        if not _s(cfg.get('supervisors_group_name')).strip():
+            cfg['supervisors_group_name'] = 'Supervisors'
         if not _s(cfg.get('teachers_group_name')).strip():
             cfg['teachers_group_name'] = 'Teachers'
-        if not _s(cfg.get('assistants_group_name')).strip():
-            cfg['assistants_group_name'] = 'Assistant Leaders'
+        if not _s(cfg.get('shepherds_group_name')).strip():
+            cfg['shepherds_group_name'] = 'Shepherds'
         _CONFIG_LOAD_INFO = status + ' · ' + str(len(raw)) + ' chars'
     else:
         _CONFIG_LOAD_INFO = status + ' · defaults only'
@@ -800,11 +868,14 @@ def _all_class_orgs(cfg):
 
 
 def _leader_orgs(cfg):
-    """One Kids leaders involvement. Teachers and Assistant Leaders are SubGroups."""
+    """Faith Littles leaders, and Faith Kids / Crew 45 leaders."""
     out = []
-    n = _cfg_i(cfg, 'leaders_orgid')
-    if n > 0:
-        out.append(n)
+    seen = {}
+    for key in ('littles_leaders_orgid', 'leaders_orgid'):
+        n = _cfg_i(cfg, key)
+        if n > 0 and n not in seen:
+            seen[n] = True
+            out.append(n)
     return out
 
 
@@ -1605,8 +1676,11 @@ ORDER BY MeetDay
     return out
 
 
-def _attend_unique_count(org_ids, start, end, max_age=None):
-    """Distinct present people in [start, end). max_age: keep Age < max_age."""
+def _attend_unique_count(org_ids, start, end, max_age=None, hour=None):
+    """Distinct present people in [start, end). max_age: keep Age < max_age.
+
+    hour limits the count to that MeetingDate hour (9 or 11).
+    """
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
     if not org_ids or start is None or end is None:
         return 0
@@ -1617,6 +1691,11 @@ def _attend_unique_count(org_ids, start, end, max_age=None):
 AND pe.Age IS NOT NULL
 AND pe.Age < @maxAge
 """
+    hour_sql = ''
+    if hour is not None:
+        hour_sql = """
+AND DATEPART(hour, a.MeetingDate) = @meetHour
+"""
     sql = """
 SELECT COUNT(DISTINCT a.PeopleId) AS Cnt
 FROM dbo.Attend a
@@ -1626,13 +1705,15 @@ AND a.AttendanceFlag = 1
 AND a.MeetingDate >= @d1
 AND a.MeetingDate < @d2
 AND ISNULL(pe.IsDeceased, 0) = 0
-""" + age_sql
+""" + age_sql + hour_sql
     p = _dd()
     _bind_ids(p, names)
     p.AddValue('d1', _ymd(start))
     p.AddValue('d2', _ymd(end))
     if max_age is not None:
         p.AddValue('maxAge', _i(max_age))
+    if hour is not None:
+        p.AddValue('meetHour', _i(hour))
     try:
         rows = list(q.QuerySql(sql, p))
         if rows:
@@ -1781,33 +1862,43 @@ def _meeting_present(r):
 
 
 def _meeting_rows_to_days(rows):
-    by_day = {}
+    """Sum head count per day and service. Returns (rows, meetings not at 9:00 or 11:00)."""
+    by_key = {}
+    other_n = 0
     for r in rows or []:
         d = _parse_date(r.MeetDay) if hasattr(r, 'MeetDay') else _parse_date(r.MeetingDate)
         if not d:
             continue
         n = _meeting_present(r)
-        if n > 0:
-            by_day[d] = by_day.get(d, 0) + n
+        if n <= 0:
+            continue
+        hour = _i(r.MeetHour) if hasattr(r, 'MeetHour') else _meeting_hour(getattr(r, 'MeetingDate', None))
+        sched = _schedule_for_hour(hour)
+        if not sched:
+            other_n += 1
+            continue
+        key = (d, sched)
+        by_key[key] = by_key.get(key, 0) + n
     out = []
-    keys = list(by_day.keys())
+    keys = list(by_key.keys())
     try:
         keys.sort()
     except:
         pass
-    for d in keys:
-        out.append({'day': d, 'count': by_day[d]})
-    return out
+    for key in keys:
+        out.append({'day': key[0], 'sched': key[1], 'count': by_key[key]})
+    return out, other_n
 
 
 def _meeting_days_for_orgs(org_ids, start, end):
     """Meeting attendance on Config involvements (this year / month-over-month)."""
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
     if not org_ids or start is None or end is None:
-        return []
+        return [], 0
     frag, names = _sql_in_int(org_ids, 'oid')
     sql = """
 SELECT CAST(m.MeetingDate AS date) AS MeetDay,
+    DATEPART(hour, m.MeetingDate) AS MeetHour,
     ISNULL(m.MaxCount, 0) AS MaxCnt,
     ISNULL(m.HeadCount, 0) AS HeadCnt,
     ISNULL(m.NumPresent, 0) AS PresentCnt
@@ -1825,7 +1916,7 @@ AND m.MeetingDate < @d2
         rows = list(q.QuerySql(sql, p))
     except Exception, ex:
         _warn('org meetings: ' + _ex_msg(ex))
-        return []
+        return [], 0
     return _meeting_rows_to_days(rows)
 
 
@@ -1865,6 +1956,8 @@ ORDER BY m.MeetingDate, o.OrganizationName
             'org_name': _s(r.OrganizationName),
             'when': r.MeetingDate,
             'day': _parse_date(r.MeetingDate),
+            'hour': _meeting_hour(r.MeetingDate),
+            'sched': _schedule_for_hour(_meeting_hour(r.MeetingDate)),
             'head': _i(r.HeadCnt),
             'recorded': _i(r.PresentCnt),
             'used': _meeting_present(r),
@@ -2194,10 +2287,10 @@ def _att_from_days(days, ctx):
 
 
 def _attendance_bundle(cfg):
-    """Combined and per-class attendance.
+    """Per-class attendance, split into the 9:00 AM and 11:00 AM meetings.
 
     Three years of comparison shift the date. When a class has a previous Org#,
-    a day uses the roster org if that org met, otherwise the previous org.
+    a day and service use the roster org if that org met then, otherwise the previous org.
     """
     today = _today()
     dow = _week_dow(cfg)
@@ -2251,6 +2344,7 @@ def _attendance_bundle(cfg):
     }
     lists = []
     grade_out = []
+    other_n = 0
     this_first_b, this_next_b = _month_bounds(today.year, today.month)
     week_end = _add_days(this_ws, 7)
     for row in _grade_rows(cfg):
@@ -2264,45 +2358,64 @@ def _attendance_bundle(cfg):
         days_primary = []
         days_fallback = []
         if primary_id > 0:
-            days_primary = _meeting_days_for_orgs([primary_id], fetch_start, this_end)
+            days_primary, n_other = _meeting_days_for_orgs([primary_id], fetch_start, this_end)
+            other_n += n_other
         if fallback_id > 0:
-            days_fallback = _meeting_days_for_orgs([fallback_id], fetch_start, this_end)
+            days_fallback, n_other = _meeting_days_for_orgs([fallback_id], fetch_start, this_end)
+            other_n += n_other
         days = _prefer_meeting_days(days_primary, days_fallback)
         if days:
             lists.append(days)
-        stats = _att_from_days(days, ctx)
         orgs = _class_org_ids(row)
-        stats['key'] = row['key']
-        stats['label'] = row['label']
-        stats['n'] = row['n']
-        stats['org_id'] = live_id
-        stats['prior_org_id'] = prior_id
-        if orgs:
-            stats['week_unique'] = _attend_unique_count(orgs, this_ws, week_end)
-            stats['unique'] = _attend_unique_count(orgs, this_first_b, this_next_b)
-            stats['last_unique'] = _attend_unique_count(orgs, last_first, last_next)
-        else:
-            stats['week_unique'] = 0
-            stats['unique'] = 0
-            stats['last_unique'] = 0
-        grade_out.append(stats)
+        scheds = []
+        for sid, hour, slabel in ATT_SCHEDULES:
+            stats = _att_from_days(_days_for_schedule(days, sid), ctx)
+            stats['id'] = sid
+            stats['label'] = slabel
+            stats['hour'] = hour
+            if orgs:
+                stats['week_unique'] = _attend_unique_count(orgs, this_ws, week_end, None, hour)
+                stats['unique'] = _attend_unique_count(orgs, this_first_b, this_next_b, None, hour)
+                stats['last_unique'] = _attend_unique_count(orgs, last_first, last_next, None, hour)
+            else:
+                stats['week_unique'] = 0
+                stats['unique'] = 0
+                stats['last_unique'] = 0
+            scheds.append(stats)
+        grade_out.append({
+            'key': row['key'],
+            'label': row['label'],
+            'n': row['n'],
+            'org_id': live_id,
+            'prior_org_id': prior_id,
+            'schedules': scheds,
+        })
     if lists:
         org_days = _merge_meeting_days(*lists)
     else:
         org_days = []
-    combined = _att_from_days(org_days, ctx)
     orgs = _all_class_orgs(cfg)
-    combined['week_start'] = this_ws
-    combined['week_end'] = _add_days(this_ws, 6)
-    if orgs:
-        combined['month_unique'] = _attend_unique_count(orgs, this_first_b, this_next_b)
-        combined['last_month_unique'] = _attend_unique_count(orgs, last_first, last_next)
-    else:
-        combined['month_unique'] = 0
-        combined['last_month_unique'] = 0
-    combined['ay_start'] = ay_start
-    combined['grades'] = grade_out
-    return combined
+    sched_out = []
+    for sid, hour, slabel in ATT_SCHEDULES:
+        stats = _att_from_days(_days_for_schedule(org_days, sid), ctx)
+        stats['id'] = sid
+        stats['label'] = slabel
+        stats['hour'] = hour
+        if orgs:
+            stats['month_unique'] = _attend_unique_count(orgs, this_first_b, this_next_b, None, hour)
+            stats['last_month_unique'] = _attend_unique_count(orgs, last_first, last_next, None, hour)
+        else:
+            stats['month_unique'] = 0
+            stats['last_month_unique'] = 0
+        sched_out.append(stats)
+    return {
+        'week_start': this_ws,
+        'week_end': _add_days(this_ws, 6),
+        'ay_start': ay_start,
+        'grades': grade_out,
+        'schedules': sched_out,
+        'other_meetings': other_n,
+    }
 
 
 def _registration_quarters(cfg, today=None):
@@ -3256,8 +3369,9 @@ def _save_config_from_form(cfg):
         return False, 'Admin only.'
     keys = [
         'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
-        'event_division_ids', 'event_date_extra', 'leaders_orgid',
-        'teachers_group_name', 'assistants_group_name',
+        'event_division_ids', 'event_date_extra', 'leaders_orgid', 'littles_leaders_orgid',
+        'greeters_group_name', 'supervisors_group_name',
+        'teachers_group_name', 'shepherds_group_name',
         'onboarding_url', 'involvement_dash_url',
         'kw_decision', 'kw_stories', 'kw_wins', 'kw_ministry', 'wins_orgid',
         'next_gen_program_id', 'student_division_id', 'awana_division_id',
@@ -3269,7 +3383,7 @@ def _save_config_from_form(cfg):
         keys.append(prior_key)
     int_keys = {
         'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
-        'leaders_orgid', 'wins_orgid',
+        'leaders_orgid', 'littles_leaders_orgid', 'wins_orgid',
         'next_gen_program_id', 'student_division_id', 'awana_division_id',
         'volunteer_program_id', 'volunteer_list_orgid',
     }
@@ -3559,7 +3673,7 @@ def _att_drill_href(key):
 
 
 def _att_drill_spec(cfg, key):
-    """title, org_ids, start, end, is_avg, prefer_pairs for an attendance tile drill."""
+    """title, org_ids, start, end, is_avg, prefer_pairs, hour for an attendance tile drill."""
     key = _s(key).lower()
     today = _today()
     this_end = _add_days(today, 1)
@@ -3575,36 +3689,41 @@ def _att_drill_spec(cfg, key):
     month_name = today.strftime('%B')
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
     this_ws = _week_start(today, _week_dow(cfg))
-    specs = {
-        'week': ('This week present', all_orgs, this_ws, _add_days(this_ws, 7), False, pairs),
-        'last_month': (last_month_name + ' avg attendance', all_orgs, last_first, last_next, True, pairs),
-        'month': (month_name + ' avg attendance', all_orgs, this_first, this_end, True, pairs),
-    }
-    for row in _grade_rows(cfg):
-        label = row['label']
-        oids = _class_org_ids(row)
-        row_pairs = []
-        new_id = _i(row.get('org_id'))
-        prior_id = _i(row.get('prior_org_id'))
-        if new_id > 0 and prior_id > 0 and new_id != prior_id:
-            row_pairs = [(new_id, prior_id)]
-        k = 'g' + _s(row.get('key'))
-        specs[k + '_week'] = (
-            label + ' · this week', oids, this_ws, _add_days(this_ws, 7), False, row_pairs)
-        specs[k + '_last'] = (
-            label + ' · ' + last_month_name, oids, last_first, last_next, True, row_pairs)
-        specs[k + '_month'] = (
-            label + ' · ' + month_name, oids, this_first, this_end, True, row_pairs)
-    for fid, label, sub, start, end in _academic_fq_specs(today):
-        use_end = end
-        if use_end > this_end:
-            use_end = this_end
-        specs[fid] = (label + ' · ' + sub + ' avg attendance', all_orgs, start, use_end, True, pairs)
+    specs = {}
+    for sid, hour, slabel in ATT_SCHEDULES:
+        specs[sid + '_week'] = (
+            slabel + ' · this week present', all_orgs, this_ws, _add_days(this_ws, 7), False, pairs, hour)
+        specs[sid + '_last'] = (
+            slabel + ' · ' + last_month_name + ' avg attendance', all_orgs, last_first, last_next, True, pairs, hour)
+        specs[sid + '_month'] = (
+            slabel + ' · ' + month_name + ' avg attendance', all_orgs, this_first, this_end, True, pairs, hour)
+        for row in _grade_rows(cfg):
+            label = row['label']
+            oids = _class_org_ids(row)
+            row_pairs = []
+            new_id = _i(row.get('org_id'))
+            prior_id = _i(row.get('prior_org_id'))
+            if new_id > 0 and prior_id > 0 and new_id != prior_id:
+                row_pairs = [(new_id, prior_id)]
+            k = 'g' + _s(row.get('key')) + '_' + sid
+            specs[k + '_week'] = (
+                label + ' · ' + slabel + ' · this week', oids, this_ws, _add_days(this_ws, 7), False, row_pairs, hour)
+            specs[k + '_last'] = (
+                label + ' · ' + slabel + ' · ' + last_month_name, oids, last_first, last_next, True, row_pairs, hour)
+            specs[k + '_month'] = (
+                label + ' · ' + slabel + ' · ' + month_name, oids, this_first, this_end, True, row_pairs, hour)
+        for fid, label, sub, start, end in _academic_fq_specs(today):
+            use_end = end
+            if use_end > this_end:
+                use_end = this_end
+            specs[sid + '_' + fid] = (
+                slabel + ' · ' + label + ' · ' + sub + ' avg attendance',
+                all_orgs, start, use_end, True, pairs, hour)
     return specs.get(key)
 
 
 def _prefer_class_meetings(meetings, pairs):
-    """Drop the previous org's meetings on a day the roster org also met."""
+    """Drop the previous org's meeting when the roster org met that day and service."""
     primary_of = {}
     prim_ids = {}
     for prim, fall in pairs or []:
@@ -3615,17 +3734,19 @@ def _prefer_class_meetings(meetings, pairs):
             prim_ids[prim] = True
     if not primary_of:
         return meetings or []
-    prim_days = {}
+    prim_slots = {}
     for m in meetings or []:
         oid = _i(m.get('org_id'))
         d = m.get('day')
-        if oid in prim_ids and d:
-            prim_days[(oid, d)] = True
+        sched = _s(m.get('sched'))
+        if oid in prim_ids and d and sched:
+            prim_slots[(oid, d, sched)] = True
     out = []
     for m in meetings or []:
         oid = _i(m.get('org_id'))
         prim = primary_of.get(oid)
-        if prim and prim_days.get((prim, m.get('day'))):
+        sched = _s(m.get('sched'))
+        if prim and sched and prim_slots.get((prim, m.get('day'), sched)):
             continue
         out.append(m)
     return out
@@ -3635,8 +3756,14 @@ def _meetings_drill_html(cfg, key):
     spec = _att_drill_spec(cfg, key)
     if not spec:
         return '<div class="empty-state">Unknown attendance drill.</div>'
-    title, orgs, start, end, is_avg, pairs = spec
+    title, orgs, start, end, is_avg, pairs, hour = spec
     meetings = _prefer_class_meetings(_meetings_for_orgs(orgs, start, end), pairs)
+    if hour is not None:
+        kept = []
+        for m in meetings:
+            if _i(m.get('hour')) == _i(hour):
+                kept.append(m)
+        meetings = kept
     days = _days_from_meetings(meetings)
     last_day = _add_days(end, -1) if end else end
     html = '<p class="meta-line">' + _html(_date_display(start)) + ' – ' + _html(_date_display(last_day))
@@ -4100,6 +4227,72 @@ def _nav(view, is_admin):
 # Views
 # ---------------------------------------------------------------------------
 
+def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=False):
+    """This week, this month, and last month for one schedule."""
+    grid = 'home-row-level-months' if grade else 'home-row-sched'
+    if grade:
+        uniq_key = 'unique'
+        last_key = 'last_unique'
+    else:
+        uniq_key = 'month_unique'
+        last_key = 'last_month_unique'
+    html = '<div class="stats-grid ' + grid + '">'
+    html += '<div class="home-month-col">' + _month_col_head('Present Week')
+    if grade:
+        html += _week_present_card(
+            stats.get('this_week'), stats.get('week_unique'), stats.get('wow'),
+            _att_drill_href(drill_prefix + '_week'), 'This week present',
+            stats.get('yoy_week'), stats.get('yoy2_week'))
+    else:
+        html += '<a class="stat-card" href="' + _att_drill_href(drill_prefix + '_week') + '">'
+        html += '<div class="stat-value">' + str(_i(stats.get('this_week'))) + '</div>'
+        html += '<div class="stat-label">This week present</div>'
+        html += '<div class="stat-sub cmp-delta">WoW ' + _delta_html(stats.get('wow'))
+        html += ' · vs LY ' + _delta_or_dash(stats.get('yoy_week'))
+        html += ' · vs 2yr ' + _delta_or_dash(stats.get('yoy2_week')) + '</div></a>'
+    html += '</div>'
+    html += '<div class="home-month-col">' + _month_col_head(month_name, 'This Month')
+    html += _month_avg_card(
+        stats.get('month_avg'), stats.get('month_weeks'),
+        'Month avg attendance', stats.get(uniq_key),
+        stats.get('month_delta'), _att_drill_href(drill_prefix + '_month'),
+        stats.get('month_yoy'), stats.get('month_yoy2'))
+    html += '</div>'
+    html += '<div class="home-month-col">' + _month_col_head(last_month_name, 'Last Month')
+    html += _month_avg_card(
+        stats.get('last_month_avg'), stats.get('last_month_weeks'),
+        'Last month avg attendance', stats.get(last_key),
+        stats.get('last_month_delta'), _att_drill_href(drill_prefix + '_last'),
+        stats.get('last_month_yoy'), stats.get('last_month_yoy2'))
+    html += '</div></div>'
+    return html
+
+
+def _home_fq_cards(sched):
+    sid = _s(sched.get('id'))
+    html = '<div class="stats-grid home-row-fq">'
+    for fq in (sched.get('fq') or []):
+        n = _i(fq.get('weeks'))
+        avg = fq.get('avg')
+        if avg is None or n <= 0:
+            val = '—'
+        else:
+            val = _avg_label(avg, n)
+        fid = _s(fq.get('id') or fq.get('key')).lower()
+        html += '<a class="stat-card" href="' + _att_drill_href(sid + '_' + fid) + '">'
+        html += '<div class="stat-label">' + _html(fq.get('key')) + '</div>'
+        html += '<div class="stat-value">' + val + '</div>'
+        html += '<div class="stat-sub">Academic year · ' + _html(fq.get('sub')) + '</div>'
+        html += '<div class="stat-sub cmp-delta">QoQ ' + _delta_or_dash(fq.get('qoq'), 'float')
+        html += ' · vs LY ' + _delta_or_dash(fq.get('yoy'), 'float')
+        html += ' · vs 2yr ' + _delta_or_dash(fq.get('yoy2'), 'float') + '</div>'
+        if fid == 'fq1':
+            html += '<div class="stat-sub stat-sub-note cmp-delta">vs FQ4 Apr - May LY</div>'
+        html += '</a>'
+    html += '</div>'
+    return html
+
+
 def _view_home(cfg, can_write):
     fy_s, fy_e = _fy_bounds()
     att = _attendance_bundle(cfg)
@@ -4128,7 +4321,7 @@ def _view_home(cfg, can_write):
         sunday_pct_label = '—'
     roster_counts = _event_roster_counts([ev['id'] for ev in events])
     serving = _serving_outside(cfg)
-    teachers, assistants, _other_leaders, _tname, _aname = _leaders_by_subgroup(cfg)
+    leaders = _leaders_bundle(cfg)
     body_n = _student_body_count(cfg)
     today = _today()
     month_name = today.strftime('%B')
@@ -4138,7 +4331,6 @@ def _view_home(cfg, can_write):
         prev_m = 12
         prev_y -= 1
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
-    missed, _wed_days = _students_missing_wednesdays(cfg, 2)
     low_att = _students_low_attends(cfg, 2)
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
@@ -4155,47 +4347,24 @@ def _view_home(cfg, can_write):
     html += '<button type="button" class="btn-col-toggle" id="sm-level-toggle" aria-pressed="false">Grades</button>'
     html += '<button type="button" class="btn-col-toggle" id="sm-fq-toggle" aria-pressed="false">FQ averages</button>'
     html += '</div></div>'
-    html += '<div class="stats-grid home-row-att">'
-    html += '<div class="home-month-col">'
-    html += _month_col_head('Present Week')
-    html += '<a class="stat-card" href="' + _att_drill_href('week') + '">'
-    html += '<div class="stat-value">' + str(att['this_week']) + '</div>'
-    html += '<div class="stat-label">This week present</div>'
-    html += '<div class="stat-sub cmp-delta">WoW ' + _delta_html(att['wow'])
-    html += ' · vs LY ' + _delta_or_dash(att.get('yoy_week'))
-    html += ' · vs 2yr ' + _delta_or_dash(att.get('yoy2_week')) + '</div></a>'
+    html += '<div class="home-sched-list">'
+    for sched in (att.get('schedules') or []):
+        html += '<div class="home-sched">'
+        html += '<h4 class="home-sched-title">' + _html(sched.get('label')) + '</h4>'
+        html += _home_three_metrics(sched, _s(sched.get('id')), month_name, last_month_name, False)
+        html += '</div>'
     html += '</div>'
-    html += '<div class="home-month-col">'
-    html += _month_col_head(month_name, 'This Month')
-    html += '<a class="stat-card" href="' + _att_drill_href('month') + '">'
-    html += '<div class="stat-value">' + _avg_label(att['month_avg']) + '</div>'
-    html += '<div class="stat-label">Month avg attendance</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('month_unique'))) + '</span> unique'
-    html += '<span class="cmp-delta"> · vs last mo ' + _delta_or_dash(att['month_delta'], 'float')
-    html += ' · vs LY ' + _delta_or_dash(att.get('month_yoy'), 'float')
-    html += ' · vs 2yr ' + _delta_or_dash(att.get('month_yoy2'), 'float') + '</span></div></a>'
-    html += '</div>'
-    html += '<div class="home-month-col">'
-    html += _month_col_head(last_month_name, 'Last Month')
-    html += '<a class="stat-card" href="' + _att_drill_href('last_month') + '">'
-    html += '<div class="stat-value">' + _avg_label(att['last_month_avg']) + '</div>'
-    html += '<div class="stat-label">Last month avg attendance</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(att.get('last_month_unique'))) + '</span> unique'
-    html += '<span class="cmp-delta"> · vs last mo ' + _delta_or_dash(att.get('last_month_delta'), 'float')
-    html += ' · vs LY ' + _delta_or_dash(att.get('last_month_yoy'), 'float')
-    html += ' · vs 2yr ' + _delta_or_dash(att.get('last_month_yoy2'), 'float') + '</span></div></a>'
-    html += '</div>'
-    html += '<div class="home-month-col">'
-    html += _month_col_head('Percent of Sunday Attendance')
+    if _i(att.get('other_meetings')) > 0:
+        html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
+    html += '<div class="home-sunday">'
     html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=fy_unique#sm-drill-list">'
     html += '<div class="stat-value">' + sunday_pct_label + '</div>'
     html += '<div class="stat-label">FY unique vs Sunday avg</div>'
     html += '<div class="stat-sub"><span class="unique-count">' + str(fy_unique_attends) + '</span> unique / '
     html += ('%.0f' % float(sun_avg)) + ' avg In-Person Sunday (FY) · ' + str(sun_n) + ' Sundays</div></a>'
     html += '</div>'
-    html += '</div>'
     html += '<div id="sm-home-level">'
-    html += '<p class="meta-line">Faith Littles, Kindergarten through 5th, and Refuge 6 are each their own involvement. When a class has a previous Org#, a date uses the roster Org# if that org met, otherwise the previous Org#. vs LY and vs 2yr shift the date one and two years. Comparisons stay hidden until you turn them on.</p>'
+    html += '<p class="meta-line">Faith Littles, Kindergarten through 5th, and Refuge 6 are each their own involvement, and each one is split into 9:00 AM and 11:00 AM. When a class has a previous Org#, a date and service use the roster Org# if that org met then, otherwise the previous Org#. vs LY and vs 2yr shift the date one and two years. Comparisons stay hidden until you turn them on.</p>'
     html += '<div class="stats-grid home-row-grades">'
     grade_shown = 0
     for g in (att.get('grades') or []):
@@ -4205,52 +4374,18 @@ def _view_home(cfg, can_write):
         gk = 'g' + _s(g.get('key'))
         html += '<div class="home-level-col">'
         html += '<h4 class="home-level-title">' + _html(g.get('label')) + '</h4>'
-        html += '<div class="stats-grid home-row-level-months">'
-        html += '<div class="home-month-col">' + _month_col_head('Present Week')
-        html += _week_present_card(
-            g.get('this_week'), g.get('week_unique'), g.get('wow'),
-            _att_drill_href(gk + '_week'), 'This week present',
-            g.get('yoy_week'), g.get('yoy2_week'))
+        for sched in (g.get('schedules') or []):
+            html += '<h5 class="home-sched-title">' + _html(sched.get('label')) + '</h5>'
+            html += _home_three_metrics(
+                sched, gk + '_' + _s(sched.get('id')), month_name, last_month_name, True)
         html += '</div>'
-        html += '<div class="home-month-col">' + _month_col_head(month_name, 'This Month')
-        html += _month_avg_card(g.get('month_avg'), g.get('month_weeks'),
-            'Month avg attendance', g.get('unique'),
-            g.get('month_delta'), _att_drill_href(gk + '_month'),
-            g.get('month_yoy'), g.get('month_yoy2'))
-        html += '</div>'
-        html += '<div class="home-month-col">' + _month_col_head(last_month_name, 'Last Month')
-        html += _month_avg_card(g.get('last_month_avg'), g.get('last_month_weeks'),
-            'Last month avg attendance', g.get('last_unique'),
-            g.get('last_month_delta'), _att_drill_href(gk + '_last'),
-            g.get('last_month_yoy'), g.get('last_month_yoy2'))
-        html += '</div></div></div>'
     if grade_shown <= 0:
         html += '<div class="empty-state">Set Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s on the Config tab.</div>'
     html += '</div></div>'
     html += '<div id="sm-home-fq">'
-    html += '<div class="stats-grid home-row-fq">'
-    for fq in (att.get('fq') or []):
-        n = _i(fq.get('weeks'))
-        avg = fq.get('avg')
-        if avg is None or n <= 0:
-            val = '—'
-        else:
-            val = _avg_label(avg, n)
-        qoq = fq.get('qoq')
-        yoy = fq.get('yoy')
-        yoy2 = fq.get('yoy2')
-        qoq_html = _delta_or_dash(qoq, 'float')
-        yoy_html = _delta_or_dash(yoy, 'float')
-        yoy2_html = _delta_or_dash(yoy2, 'float')
-        html += '<a class="stat-card" href="' + _att_drill_href(_s(fq.get('id') or fq.get('key')).lower()) + '">'
-        html += '<div class="stat-label">' + _html(fq.get('key')) + '</div>'
-        html += '<div class="stat-value">' + val + '</div>'
-        html += '<div class="stat-sub">Academic year · ' + _html(fq.get('sub')) + '</div>'
-        html += '<div class="stat-sub cmp-delta">QoQ ' + qoq_html + ' · vs LY ' + yoy_html + ' · vs 2yr ' + yoy2_html + '</div>'
-        if _s(fq.get('id') or '').lower() == 'fq1':
-            html += '<div class="stat-sub stat-sub-note cmp-delta">vs FQ4 Apr - May LY</div>'
-        html += '</a>'
-    html += '</div>'
+    for sched in (att.get('schedules') or []):
+        html += '<h4 class="home-sched-title">' + _html(sched.get('label')) + '</h4>'
+        html += _home_fq_cards(sched)
     html += '<h4 class="home-reg-title">New unique registrations</h4>'
     html += '<p class="meta-line">First join onto a class this academic year, across Faith Littles and every grade. Moving from the previous Org# to the roster Org# is not a new registration. One person counts once per quarter. A quarter that has not started shows —.</p>'
     html += '<div class="stats-grid home-row-fq">'
@@ -4275,9 +4410,6 @@ def _view_home(cfg, can_write):
     html += '<div class="home-opp">'
     html += '<div class="home-opp-label">Opportunities</div>'
     html += '<div class="home-opp-tiles">'
-    html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-missed">'
-    html += '<span class="vol-prospect-n">' + str(_people_n(missed)) + '</span>'
-    html += '<span class="vol-prospect-l">Missed 2</span></a>'
     html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-low">'
     html += '<span class="vol-prospect-n">' + str(_people_n(low_att)) + '</span>'
     html += '<span class="vol-prospect-l">2/Less</span></a>'
@@ -4306,13 +4438,12 @@ def _view_home(cfg, can_write):
     html += '<div class="home-row">'
     html += '<h3 class="home-row-title">Leaders</h3>'
     html += '<div class="stats-grid home-row-leaders">'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=teachers#sm-vol-teachers">'
-    html += '<div class="stat-value">' + str(len(teachers)) + '</div>'
-    html += '<div class="stat-label">Teachers</div></a>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=assistants#sm-vol-assistants">'
-    html += '<div class="stat-value">' + str(len(assistants)) + '</div>'
-    html += '<div class="stat-label">Assistant Leaders</div></a>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&list=serving#sm-serving-beyond">'
+    for _key, _gname, label, anchor, people in (leaders.get('roles') or []):
+        html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list='
+        html += _url_enc(_key) + '#' + anchor + '">'
+        html += '<div class="stat-value">' + str(_people_n(people)) + '</div>'
+        html += '<div class="stat-label">' + _html(label) + '</div></a>'
+    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list=serving#sm-serving-beyond">'
     html += '<div class="stat-value">' + str(len(serving)) + '</div>'
     html += '<div class="stat-label">Kids Serving Beyond Kids Ministry</div>'
     html += '<div class="stat-sub">' + _html(_body_pct_label(len(serving), body_n)) + '</div></a>'
@@ -4452,13 +4583,16 @@ def _view_home(cfg, can_write):
 
 
 def _vol_list_hash(which):
+    which = _s(which)
+    for key, _cfg_key, _fallback, anchor in ROLE_SPECS:
+        if which == key:
+            return '#' + anchor
     hashes = {
-        'teachers': '#sm-vol-teachers',
-        'assistants': '#sm-vol-assistants',
-        'other': '#sm-vol-other',
+        'assistants': '#sm-vol-shepherds',
+        'untagged': '#sm-vol-untagged',
         'serving': '#sm-serving-beyond',
     }
-    return hashes.get(_s(which), '')
+    return hashes.get(which, '')
 
 
 def _people_n(people):
@@ -4974,7 +5108,7 @@ def _view_ministry(cfg, can_write):
     for row in census_rows:
         census_n += _i(row.get('this_n'))
     html += _vol_card_open('sm-min-census', 'Grade-to-grade census', census_n, _s(_form_val('drill')) != 'census')
-    html += '<p class="meta-line">Last May is who was enrolled on the younger class during May of the prior ministry year. When that class has a previous Org#, last May uses it. Now is who is on the next class today. Faith Littles is not a promotion step. The last row is 5th grade into Refuge 6. Click a row to see who from last May is not on that class now.</p>'
+    html += '<p class="meta-line">Last May is who was enrolled on the younger class during May of the prior ministry year. When that class has a previous Org#, last May uses it. Now is who is on the next class today. Faith Littles is not a promotion step. The last row is Crew 45: 5th Grade into Refuge 6. Click a row to see who from last May is not on that class now.</p>'
     if not _standing_orgs(cfg):
         html += '<div class="empty-state">Set the class Org#s on the Config tab.</div>'
     html += '<div class="table-scroll"><table class="people-table"><thead><tr>'
@@ -5185,30 +5319,107 @@ def _subgroup_name(cfg, key, fallback):
     return name
 
 
-def _leaders_by_subgroup(cfg):
-    """Teachers and Assistant Leaders are SubGroups on the leaders involvement."""
-    people = _org_members(_leader_orgs(cfg))
-    teachers_g = _subgroup_name(cfg, 'teachers_group_name', 'Teachers')
-    assistants_g = _subgroup_name(cfg, 'assistants_group_name', 'Assistant Leaders')
-    teachers = []
-    assistants = []
-    other = []
-    for person in people or []:
-        in_t = _person_in_group(person, teachers_g)
-        in_a = _person_in_group(person, assistants_g)
-        if in_t:
-            teachers.append(person)
-        if in_a:
-            assistants.append(person)
-        if not in_t and not in_a:
-            other.append(person)
+def _merge_group_text(a, b):
+    seen = {}
+    out = []
+    blob = _s(a) + ', ' + _s(b)
+    for part in blob.split(','):
+        name = part.strip()
+        key = name.lower()
+        if name and key not in seen:
+            seen[key] = True
+            out.append(name)
+    return ', '.join(out)
+
+
+def _leader_pools(cfg):
+    """(Org#, pool label). Faith Littles is separate from Faith Kids and Crew 45."""
     return (
-        _sort_people(teachers),
-        _sort_people(assistants),
-        _sort_people(other),
-        teachers_g,
-        assistants_g,
+        (_cfg_i(cfg, 'littles_leaders_orgid'), 'Faith Littles'),
+        (_cfg_i(cfg, 'leaders_orgid'), 'Faith Kids'),
     )
+
+
+def _class_labels_by_person(cfg):
+    """Class label for people enrolled on a live class roster, including leaders."""
+    by_pid = {}
+    people = _org_members(_standing_orgs(cfg))
+    for p in people or []:
+        pid = _i(p.get('people_id'))
+        label = _org_grade_label(cfg, p.get('org_id'))
+        if pid <= 0 or not label:
+            continue
+        labs = by_pid.get(pid)
+        if labs is None:
+            labs = []
+            by_pid[pid] = labs
+        if label not in labs:
+            labs.append(label)
+    return by_pid
+
+
+def _serves_label(pid, leader_orgs, class_labels, pools):
+    """Prefer the class they are enrolled on. Otherwise the leader pool."""
+    labs = class_labels.get(_i(pid)) or []
+    if labs:
+        return ', '.join(labs)
+    names = []
+    on = {}
+    for oid in leader_orgs or []:
+        on[_i(oid)] = True
+    for oid, name in pools:
+        if oid > 0 and oid in on and name not in names:
+            names.append(name)
+    return ', '.join(names)
+
+
+def _leaders_bundle(cfg):
+    """Role lists from both leader involvements. One person can be in several roles."""
+    pools = _leader_pools(cfg)
+    org_ids = []
+    for oid, _name in pools:
+        if oid > 0 and oid not in org_ids:
+            org_ids.append(oid)
+    by_pid = {}
+    order = []
+    for p in _org_members(org_ids) or []:
+        pid = _i(p.get('people_id'))
+        if pid <= 0:
+            continue
+        if pid not in by_pid:
+            rec = {}
+            for k in p:
+                rec[k] = p[k]
+            rec['leader_orgs'] = []
+            by_pid[pid] = rec
+            order.append(pid)
+        rec = by_pid[pid]
+        oid = _i(p.get('org_id'))
+        if oid > 0 and oid not in rec['leader_orgs']:
+            rec['leader_orgs'].append(oid)
+        rec['groups'] = _merge_group_text(rec.get('groups'), p.get('groups'))
+    class_labels = _class_labels_by_person(cfg)
+    role_names = []
+    for key, cfg_key, fallback, anchor in ROLE_SPECS:
+        role_names.append((key, _subgroup_name(cfg, cfg_key, fallback), fallback, anchor))
+    buckets = {}
+    for key, _gname, _fallback, _anchor in role_names:
+        buckets[key] = []
+    untagged = []
+    for pid in order:
+        rec = by_pid[pid]
+        rec['extra'] = _serves_label(pid, rec.get('leader_orgs'), class_labels, pools)
+        matched = False
+        for key, gname, _fallback, _anchor in role_names:
+            if _person_in_group(rec, gname):
+                buckets[key].append(rec)
+                matched = True
+        if not matched:
+            untagged.append(rec)
+    roles = []
+    for key, gname, fallback, anchor in role_names:
+        roles.append((key, gname, fallback, anchor, _sort_people(buckets[key])))
+    return {'roles': roles, 'untagged': _sort_people(untagged), 'org_ids': org_ids}
 
 
 def _person_in_group(person, group_name):
@@ -5763,6 +5974,13 @@ def _css():
         '.home-row-att .home-month-head{min-height:3.4em}'
         '.home-row-att .stat-card{display:flex;flex-direction:column;justify-content:center;'
         'box-sizing:border-box;height:144px;min-height:144px;overflow:hidden}'
+        '.home-sched-list{display:flex;flex-direction:column;gap:16px;margin:0 0 8px}'
+        '.home-sched-title{margin:0 0 6px;color:' + ar + ';font-size:16px;font-weight:700}'
+        '.home-row-sched{grid-template-columns:1fr 1fr 1fr;align-items:end}'
+        '.home-row-sched .home-month-head{min-height:3.4em}'
+        '.home-row-sched .stat-card{display:flex;flex-direction:column;justify-content:center;'
+        'box-sizing:border-box;height:144px;min-height:144px;overflow:hidden}'
+        '.home-sunday{max-width:360px;margin:4px 0 12px}'
         '.home-row-fq{grid-template-columns:repeat(4,1fr);margin:12px 0 10px}'
         '.home-reg-title{margin:16px 0 4px;color:' + ar + ';font-size:16px;font-weight:700}'
         '.home-row-fq .stat-label{color:' + ar + ';margin-top:0;margin-bottom:6px}'
@@ -5987,10 +6205,11 @@ def _css():
         '.dash-nav-caret{left:50%;right:auto;transform:translateX(-50%);top:4px}'
         '.dash-nav-body,.dash-nav-segment,.dash-tabs{width:100%;text-align:center;justify-content:center}'
         '.dash-tab{margin:3px}'
-        '.home-row-hero,.home-row-att,.home-row-events,.home-row-leaders,'
+        '.home-row-hero,.home-row-att,.home-row-sched,.home-row-events,.home-row-leaders,'
         '.home-row-fq,.home-row-level,'
         '.stats-grid,.stats-grid.compact,.demo-grid{grid-template-columns:1fr}'
-        '.home-row-att .stat-card{height:auto;min-height:128px}'
+        '.home-row-att .stat-card,.home-row-sched .stat-card{height:auto;min-height:128px}'
+        '.home-sunday{max-width:none}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
         '.demo-row-caret{cursor:pointer}'

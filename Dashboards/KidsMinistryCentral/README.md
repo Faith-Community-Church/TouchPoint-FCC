@@ -29,9 +29,9 @@ Open the dashboard as Admin → **Config** and save once to seed the file. An em
 
 | Piece | Kids Ministry |
 |---|---|
-| **Classes** | Faith Littles, Kindergarten through 5th grade, and **Refuge 6** (its own program, not a class). Each one is an involvement. Faith Littles is the first group on the Grades page and under the Home **Grades** toggle. It is not a promotion step into kindergarten. |
+| **Classes** | Faith Littles, Kindergarten through 3rd grade, **Crew 45: 4th Grade**, **Crew 45: 5th Grade**, and **Refuge 6** (its own program, not a class). Each one is an involvement. Faith Littles is the first group on the Grades page and under the Home **Grades** toggle. It is not a promotion step into kindergarten. |
 | **Two Org#s** | **Org#** is the roster. **Previous Org#** stays 0 until the new registration-form involvements exist. Then put the new involvement in Org# and move today’s number to previous Org#. For about three years, attendance on a date uses the roster Org# when that org met, otherwise the previous Org#. Clear previous Org# after that, once comparisons no longer need the old pool. |
-| **Attendance** | Year-over-year (this year, last year, two years ago) shifts the dates. It does not need a different involvement per year. During the rebuild it can read both Org#s. |
+| **Attendance** | Year-over-year (this year, last year, two years ago) shifts the dates. It does not need a different involvement per year. During the rebuild it can read both Org#s. Home splits each average into **9:00 AM** and **11:00 AM** by the meeting hour, the same hours as worship attendance. |
 | **New registrations** | Under the fiscal-quarter averages. Total **new unique people** per quarter for Faith Littles and all seven grades together. A person counts when their first join onto that class falls in the quarter. Moving from the previous Org# to the roster Org# does not count. A quarter that has not started shows —. |
 | **Week** | Defaults to Sunday (`week_start_dow` 6). Change it on Config if Kids meets another day. |
 | **Sunday in-person** | Same as Student Ministry: Org# **35** (head count, two Sunday meetings). |
@@ -39,7 +39,7 @@ Open the dashboard as Admin → **Config** and save once to seed the file. An em
 | **Leaders** | One leaders involvement. SubGroups **Teachers** and **Assistant Leaders**. |
 | **Keywords** | Each note is the ministry keyword **and** one outcome keyword. A decision note is not also required to be a story. Default ministry keyword: `Ministry: Kids` (confirm the real keyword name on Config). |
 | **Baptisms** | `People.BaptismDate` in the current July–June ministry year, and the child is **currently enrolled** on a class roster (the Org#, or the previous Org# when the Org# is still 0). |
-| **Census** | Kindergarten into 1st through 5th into Refuge 6. Last May uses the younger class previous Org# when that is set. |
+| **Census** | Kindergarten into 1st through Crew 45: 5th Grade into Refuge 6. Last May uses the younger class previous Org# when that is set. |
 | **Comparisons** | Kids on a class roster who are also in the **Student Ministry** division, and kids who are also in the **Awana** division. |
 | **Volunteers** | Onboarding URL and prospect list Org# **85** match Student Ministry. Serving-outside uses Volunteer Program **1120**. |
 
