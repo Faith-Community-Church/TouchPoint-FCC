@@ -1,0 +1,66 @@
+# Kids Ministry Central
+
+TouchPoint **PyScriptForm** for Faith Kids. Same command-center shape as Student Ministry: weekly attendance, ministry-year events, demographics, and ministry outcomes. Faith Littles, the grades, and Refuge 6 replace small groups.
+
+| | |
+|---|---|
+| **App title** | Kids Ministry Central |
+| **Script** | [`KidsMinistryCentral.py`](KidsMinistryCentral.py) |
+| **Author** | Jake Pierson |
+| **Runtime** | IronPython 2.7 inside TouchPoint |
+| **Write risk** | Config JSON, Add to Tag, and ministry notes (decisions, stories, wins). Attendance and baptisms are read-only. Grade membership is not edited here. |
+
+---
+
+## Run
+
+Special Content → **Python Scripts** → paste the script as `KidsMinistryCentral`.
+
+```text
+/PyScriptForm/KidsMinistryCentral
+```
+
+**Config:** Special Content → **Text** → `KidsMinistryCentralConfig`  
+Open the dashboard as Admin → **Config** and save once to seed the file. An empty Org# hides that class instead of crashing.
+
+---
+
+## How this differs from Student Ministry
+
+| Piece | Kids Ministry |
+|---|---|
+| **Classes** | Faith Littles, Kindergarten through 5th grade, and **Refuge 6** (its own program, not a class). Each one is an involvement. Faith Littles is the first group on the Grades page and under the Home **Grades** toggle. It is not a promotion step into kindergarten. |
+| **Two Org#s** | **Org#** is the roster. **Previous Org#** stays 0 until the new registration-form involvements exist. Then put the new involvement in Org# and move today’s number to previous Org#. For about three years, attendance on a date uses the roster Org# when that org met, otherwise the previous Org#. Clear previous Org# after that, once comparisons no longer need the old pool. |
+| **Attendance** | Year-over-year (this year, last year, two years ago) shifts the dates. It does not need a different involvement per year. During the rebuild it can read both Org#s. |
+| **New registrations** | Under the fiscal-quarter averages. Total **new unique people** per quarter for Faith Littles and all seven grades together. A person counts when their first join onto that class falls in the quarter. Moving from the previous Org# to the roster Org# does not count. A quarter that has not started shows —. |
+| **Week** | Defaults to Sunday (`week_start_dow` 6). Change it on Config if Kids meets another day. |
+| **Sunday in-person** | Same as Student Ministry: Org# **35** (head count, two Sunday meetings). |
+| **Events** | Next Generation program **1112**. Event **division is not 46**. Set the Kids event division on Config. Until that Id is set, the event list stays empty. |
+| **Leaders** | One leaders involvement. SubGroups **Teachers** and **Assistant Leaders**. |
+| **Keywords** | Each note is the ministry keyword **and** one outcome keyword. A decision note is not also required to be a story. Default ministry keyword: `Ministry: Kids` (confirm the real keyword name on Config). |
+| **Baptisms** | `People.BaptismDate` in the current July–June ministry year, and the child is **currently enrolled** on a class roster (the Org#, or the previous Org# when the Org# is still 0). |
+| **Census** | Kindergarten into 1st through 5th into Refuge 6. Last May uses the younger class previous Org# when that is set. |
+| **Comparisons** | Kids on a class roster who are also in the **Student Ministry** division, and kids who are also in the **Awana** division. |
+| **Volunteers** | Onboarding URL and prospect list Org# **85** match Student Ministry. Serving-outside uses Volunteer Program **1120**. |
+
+Ministry year is July 1 – June 30.
+
+---
+
+## Roles
+
+| Role | Access |
+|------|--------|
+| **(Staff or Elders) and Next Gen** | All work tabs |
+| **View Only** (role name in Config) | Same tabs, no Tag / notes |
+| **Admin** | Config tab |
+
+---
+
+## First-time setup
+
+1. Paste the Python script.
+2. Open the dashboard as Admin → Config.
+3. Enter the Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s, and the leaders Org#. Leave each previous Org# at 0 until the new registration form exists.
+4. Confirm the ministry keyword name. Set the Kids event division Id, the Student Ministry division Id, and the Awana division Id.
+5. Save. Turn on **Grades**, **FQ averages**, and **Comparisons** on Home to check attendance and new registrations.

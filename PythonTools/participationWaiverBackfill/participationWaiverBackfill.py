@@ -5,7 +5,7 @@
 #   participationWaiverOnEnroll. Preview is the default. Nothing is emailed
 #   until an admin confirms Send.
 # Author: Jake Pierson
-# Date: 2026-11-18
+# Date: 2026-12-08
 #
 # Install: Special Content -> Python Scripts -> name participationWaiverBackfill
 # Run: /PyScriptForm/participationWaiverBackfill
@@ -18,7 +18,9 @@
 # That lookup starts collapsed. Staff and Admin can open it.
 # A template typed in by hand must match the Dropbox question or a waiver
 # already sent for this involvement. Otherwise the roster stays hidden
-# until that template is confirmed by name.
+# until that template is confirmed by name. A confirmed pair is saved in
+# Special Content text WaiverInvolvementTemplates and fills in on the
+# next load of that involvement.
 # People who already have an open or completed request for that template
 # are skipped. TouchPoint treats expiration 0 as still valid, so a second
 # run does not email them again.
@@ -42,6 +44,8 @@ SCRIPT = 'participation_waiver_backfill'
 
 # Special Content SQL script. The button opens /RunScript/<this name>.
 TEMPLATE_LIST_SCRIPT = 'DropboxTemplates'
+# One Special Content text record. Lines are involvementId,minorId,adultId.
+TEMPLATE_MAP_NAME = 'WaiverInvolvementTemplates'
 
 BRAND = {
     'black-pearl': '#001429',
@@ -619,6 +623,55 @@ def _review_templates(org_id, minor_id, adult_id):
                 '{0} template {1} ({2}) is not on a Dropbox Sign question, and this involvement has no waivers sent from TouchPoint.'.format(
                     kind, tid, title))
     return notes, blocks
+
+
+def _read_template_map():
+    """involvement id -> (minor template id, adult template id)."""
+    text = ''
+    try:
+        text = model.TextContent(TEMPLATE_MAP_NAME) or ''
+    except:
+        text = ''
+    found = {}
+    for line in _s(text).splitlines():
+        row = line.strip()
+        if not row or row.startswith('#'):
+            continue
+        parts = row.split(',')
+        if len(parts) < 3:
+            continue
+        oid = _int_or_none(parts[0])
+        if not oid:
+            continue
+        found[oid] = (_int_or_none(parts[1]) or 0, _int_or_none(parts[2]) or 0)
+    return found
+
+
+def _write_template_map(org_id, minor_id, adult_id):
+    """Replace this involvement's line in the shared template list."""
+    if not org_id or ((minor_id or 0) <= 0 and (adult_id or 0) <= 0):
+        return
+    current = _read_template_map()
+    current[int(org_id)] = (int(minor_id or 0), int(adult_id or 0))
+    org_ids = list(current.keys())
+    org_ids.sort()
+    lines = [
+        '# involvementId,minorTemplateId,adultTemplateId',
+        '# The waiver backfill updates this list. One line per involvement.',
+    ]
+    for oid in org_ids:
+        minor, adult = current[oid]
+        lines.append('{0},{1},{2}'.format(int(oid), int(minor), int(adult)))
+    model.WriteContent(TEMPLATE_MAP_NAME, '\n'.join(lines) + '\n')
+
+
+def _saved_templates(org_id):
+    pair = _read_template_map().get(int(org_id or 0))
+    if not pair:
+        return 0, 0
+    if pair[0] <= 0 and pair[1] <= 0:
+        return 0, 0
+    return pair
 
 
 def _page_url(org_id, minor_id, adult_id, action=None, external_id='', confirm=False):
@@ -1348,6 +1401,12 @@ def _styles():
 .pw-doc-check:checked + .pw-doc-label .pw-caret-open { display: inline-block; }
 .pw-doc-body { display: none; margin-top: 20px; }
 .pw-doc-check:checked ~ .pw-doc-body { display: block; }
+details.pw-org-details > summary { list-style: none; cursor: pointer; }
+details.pw-org-details > summary::-webkit-details-marker { display: none; }
+details.pw-org-details > summary .pw-caret-open { display: none; }
+details.pw-org-details[open] > summary .pw-caret-closed { display: none; }
+details.pw-org-details[open] > summary .pw-caret-open { display: inline-block; }
+details.pw-org-details:not([open]) > #pw-load-form { display: none !important; }
 .pw-doc-lead { margin: 0 0 12px 0; color: #1e293b; font-size: 15px; line-height: 1.45; }
 .pw-confirm-check { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; color: #001429; margin: 16px 0; }
 .pw-confirm-check input { margin-top: 4px; }
@@ -1645,6 +1704,11 @@ function pwChooseOrg(id) {
   var form = document.getElementById('pw-load-form');
   if (!hidden || !form || !id) return;
   hidden.value = String(id);
+  var fields = form.getElementsByTagName('input');
+  for (var i = 0; i < fields.length; i++) {
+    var name = fields[i].getAttribute('name');
+    if (name === 'minorId' || name === 'adultId') fields[i].value = '';
+  }
   form.submit();
 }
 var pwOrgTimer = null;
@@ -1834,13 +1898,22 @@ function pwBindOrgSearch() {
     });
   }
 }
+function pwCollapseLoadedOrg() {
+  var box = document.getElementById('pw-org-details');
+  var org = document.getElementById('pw-org-id');
+  if (!box || !org || !org.value) return;
+  box.removeAttribute('open');
+}
 pwBindOrgSearch();
 pwBindTemplateSearch();
+pwCollapseLoadedOrg();
 if (document.addEventListener) {
   document.addEventListener('DOMContentLoaded', function() {
     pwBindOrgSearch();
     pwBindTemplateSearch();
+    pwCollapseLoadedOrg();
   });
+  window.addEventListener('pageshow', pwCollapseLoadedOrg);
 }
 </script>
 """
@@ -1957,10 +2030,18 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
 
 
 def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
-    html = '<form id="pw-load-form" method="get" action="' + _html(_script_url()) + '" class="selector-card">'
+    html = '<details id="pw-org-details" class="selector-card pw-org-details"'
+    if not org_id:
+        html += ' open="open"'
+    html += '>'
+    html += '<summary class="pw-doc-label">'
+    html += '<i class="fa fa-caret-right pw-caret-closed"></i>'
+    html += '<i class="fa fa-caret-down pw-caret-open"></i>'
+    html += '<i class="fa fa-search"></i>'
+    html += ' Find Involvement</summary>'
+    html += '<form id="pw-load-form" method="get" action="' + _html(_script_url()) + '">'
     html += _hidden('externalId', external_id)
-    html += '<h2><i class="fa fa-search"></i> Find Involvement</h2>'
-    html += '<div class="search-wrap" id="pw-org-wrap">'
+    html += '<div class="search-wrap" id="pw-org-wrap" style="margin-top:20px">'
     html += '<div class="search-row">'
     html += '<input type="text" id="pw-org-search" placeholder="Type an involvement name..." autocomplete="off" '
     html += 'value="' + _html(org_name) + '" />'
@@ -1970,7 +2051,8 @@ def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
     html += '<div class="search-results" id="pw-org-results"></div>'
     html += '</div>'
     html += '<div class="search-hint">Enter at least 2 characters. Matches appear as you type. '
-    html += 'Click a result to load that involvement. Each result shows its id.</div>'
+    html += 'Click a result to load that involvement. Each result shows its id. '
+    html += 'A new search clears the template ids so the saved list or the Dropbox question can fill them.</div>'
     html += '<input type="hidden" name="orgId" id="pw-org-id" value="'
     html += (_html(org_id) if org_id else '') + '" />'
     html += '<div class="template-row">'
@@ -1984,7 +2066,7 @@ def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
     html += '</div>'
     html += '<div class="search-hint">Leave the template ids blank to use the Dropbox Sign question on that involvement. '
     html += 'Template ids are the TouchPoint template numbers, not the Dropbox id.</div>'
-    html += '</form>'
+    html += '</form></details>'
     return html
 
 
@@ -2179,20 +2261,38 @@ else:
                 _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
             else:
                 confirmed = _s(_get('confirmTemplates')) == '1'
+                from_saved = False
+                if minor_id <= 0 and adult_id <= 0:
+                    saved_minor, saved_adult = _saved_templates(org_id)
+                    if saved_minor or saved_adult:
+                        minor_id = saved_minor
+                        adult_id = saved_adult
+                        from_saved = True
                 notes, blocks = _review_templates(org_id, minor_id, adult_id)
-                if blocks and not confirmed:
+                if from_saved:
+                    notes.insert(0, 'Template ids were filled from the saved list for this involvement.')
+                trusted = confirmed or from_saved
+                if blocks and not trusted:
                     _show(_page(None, '', False, org_id, minor_id, adult_id, external_id, templates, lookup_error, blocks))
                 else:
+                    write_error = ''
+                    if confirmed:
+                        try:
+                            _write_template_map(org_id, minor_id, adult_id)
+                        except Exception, ex:
+                            write_error = 'The template list could not be saved: {0}'.format(ex)
                     plan, error = _build_plan(org_id, minor_id, adult_id)
                     sent = False
                     if plan and not error and _s(_get('action')) == 'send':
-                        if blocks and not confirmed:
+                        if blocks and not trusted:
                             error = 'Confirm the template before sending.'
                         elif plan['setting_error']:
                             error = plan['setting_error']
                         else:
                             _apply_sends(plan)
                             sent = True
-                    _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error, None, notes, confirmed or not blocks))
+                    if write_error:
+                        error = (error + ' ' if error else '') + write_error
+                    _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error, None, notes, trusted or not blocks))
     except Exception, ex:
         _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))

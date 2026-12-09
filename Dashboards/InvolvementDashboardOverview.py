@@ -1029,12 +1029,16 @@ def _get_option_people(org_id, question_id, option_value):
 
 
 def _get_roster_people(org_id):
-    """All current org members with enrollment date and gender."""
+    """All current org members with enrollment date, gender, and Member Status (Member only)."""
     sql = """
 SELECT
     pe.PeopleId,
     ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName,'') + ' ' + ISNULL(pe.LastName,'')))) AS PersonName,
     ISNULL(g.Description, '') AS GenderName,
+    CASE
+        WHEN LOWER(LTRIM(RTRIM(ISNULL(ms.Description, '')))) = 'member' THEN 'Member'
+        ELSE ''
+    END AS MemberStatusName,
     CASE
         WHEN om.EnrollmentDate IS NULL THEN ''
         ELSE CONVERT(varchar(10), om.EnrollmentDate, 101)
@@ -1043,6 +1047,7 @@ SELECT
 FROM OrganizationMembers om
 INNER JOIN People pe ON pe.PeopleId = om.PeopleId
 LEFT JOIN lookup.Gender g ON g.Id = pe.GenderId
+LEFT JOIN lookup.MemberStatus ms ON ms.Id = pe.MemberStatusId
 WHERE om.OrganizationId = @orgId
 ORDER BY PersonName
 """
@@ -1055,6 +1060,7 @@ ORDER BY PersonName
             'people_id': _i(r.PeopleId),
             'name': _s(r.PersonName),
             'gender': _s(r.GenderName),
+            'member_status': _s(r.MemberStatusName),
             'joined': _s(r.JoinedDate),
             'joined_sort': _s(r.JoinedSort),
         })
@@ -1432,6 +1438,34 @@ ORDER BY PersonName
     }
 
 
+def _get_fcc_member_people(org_id):
+    """People in an involvement with church Member Status = Member (FCC Member)."""
+    sql = """
+SELECT
+    pe.PeopleId,
+    ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName,'') + ' ' + ISNULL(pe.LastName,'')))) AS PersonName
+FROM OrganizationMembers om
+INNER JOIN People pe ON om.PeopleId = pe.PeopleId
+LEFT JOIN lookup.MemberStatus ms ON ms.Id = pe.MemberStatusId
+WHERE om.OrganizationId = @orgId
+  AND pe.IsDeceased = 0
+  AND LOWER(LTRIM(RTRIM(ISNULL(ms.Description, '')))) = 'member'
+ORDER BY PersonName
+"""
+    p = _dd()
+    p.AddValue('orgId', org_id)
+    rows = list(q.QuerySql(sql, p))
+    people = [{
+        'people_id': _i(r.PeopleId),
+        'name': _s(r.PersonName, '(Unknown)'),
+    } for r in rows]
+    return {
+        'label': 'FCC Member',
+        'people': people,
+        'count': len(people),
+    }
+
+
 def _get_marital_people(org_id, status):
     """People in an involvement with the given marital status label."""
     status = _s(status, 'Unknown')
@@ -1797,6 +1831,7 @@ ORDER BY
                                 ELSE NULL
                             END as Age,
                             ms.Description as MaritalStatus,
+                            ISNULL(mst.Description, '') as MemberStatusName,
                             om.EnrollmentDate,
                             DATEDIFF(day, om.EnrollmentDate, GETDATE()) as DaysSinceEnrollment,
                             COALESCE(
@@ -1808,6 +1843,7 @@ ORDER BY
                         FROM OrganizationMembers om
                         JOIN People pe ON om.PeopleId = pe.PeopleId
                         LEFT JOIN lookup.MaritalStatus ms ON pe.MaritalStatusId = ms.Id
+                        LEFT JOIN lookup.MemberStatus mst ON mst.Id = pe.MemberStatusId
                         LEFT JOIN lookup.GradeLevel gl_pe ON pe.GradeLevelId = gl_pe.Id
                         LEFT JOIN lookup.GradeLevel gl_om ON om.GradeLevelId = gl_om.Id
                         WHERE om.OrganizationId = @orgId
@@ -1820,6 +1856,13 @@ ORDER BY
                     total_members = len(members)
                     male_count = len([m for m in members if m.GenderId == 1])
                     female_count = len([m for m in members if m.GenderId == 2])
+                    # Church Member Status "Member" share of roster (FCC Member)
+                    member_type_member_count = 0
+                    for m in members:
+                        ms_name = _s(m.MemberStatusName) if hasattr(m, 'MemberStatusName') else ''
+                        if ms_name.lower() == 'member':
+                            member_type_member_count += 1
+                    member_type_member_pct = int(round((float(member_type_member_count) / float(total_members)) * 100.0)) if total_members > 0 else 0
 
                     age_groups = _empty_age_groups()
                     if profile.get('show_age'):
@@ -1941,6 +1984,8 @@ ORDER BY
                         'total_members': total_members,
                         'male_count': male_count,
                         'female_count': female_count,
+                        'member_type_member_count': member_type_member_count,
+                        'member_type_member_pct': member_type_member_pct,
                         'age_groups': age_groups if profile.get('show_age') else {},
                         'grades': grades,
                         'marital_status': marital_status if profile.get('show_marital') else {},
@@ -2072,6 +2117,17 @@ ORDER BY
             else:
                 gender = _s(_data('gender'))
                 _json_out(_get_gender_people(org_id, gender))
+        except Exception, e:
+            _err_out(e)
+
+    elif action == 'get_fcc_member_people':
+        try:
+            org_id = _i(_data('org_id'), 0)
+            denied = _require_org_access(org_id)
+            if denied:
+                _json_out(denied)
+            else:
+                _json_out(_get_fcc_member_people(org_id))
         except Exception, e:
             _err_out(e)
 
@@ -3586,6 +3642,7 @@ else:
             var gender = String($(this).attr('data-gender') || '');
             if (!currentOrgId || !gender) return;
             $('.stat-card-clickable[data-gender]').removeClass('active');
+            $('.stat-card-clickable[data-fcc-member]').removeClass('active');
             $(this).addClass('active');
             var label = gender === 'female' ? 'Female' : 'Male';
             showLoading('Loading ' + label.toLowerCase() + ' members...', false);
@@ -3631,6 +3688,51 @@ else:
         $(document).on('click', '#btn-close-gender-drill', function() {
             $('#gender-drilldown').hide().empty();
             $('.stat-card-clickable[data-gender]').removeClass('active');
+            $('.stat-card-clickable[data-fcc-member]').removeClass('active');
+        });
+
+        $(document).on('click', '.stat-card-clickable[data-fcc-member]', function() {
+            if (!currentOrgId) return;
+            $('.stat-card-clickable[data-gender]').removeClass('active');
+            $('.stat-card-clickable[data-fcc-member]').removeClass('active');
+            $(this).addClass('active');
+            showLoading('Loading FCC members...', false);
+            $('#gender-drilldown').show().html('<div class="empty-state">Loading people...</div>');
+            ajaxPost({
+                action: 'get_fcc_member_people',
+                org_id: currentOrgId
+            }, function(data) {
+                if (data.error) {
+                    $('#gender-drilldown').html('<div class="info-banner">' + esc(data.error) + '</div>');
+                    return;
+                }
+                var peopleIds = collectPeopleIds(data.people);
+                var html = '<div class="section" style="margin:0;">';
+                html += '<div class="finance-drill-title">';
+                html += '<span>' + esc(data.label || 'FCC Member') + ' — ' + (data.count || 0) + ' people</span>';
+                html += drillActionsHtml({
+                    peopleIds: peopleIds,
+                    closeBtnId: 'btn-close-gender-drill'
+                });
+                html += '</div>';
+                if (!data.people || !data.people.length) {
+                    html += '<div class="empty-state">No FCC members found in this involvement.</div>';
+                } else {
+                    html += '<table class="people-table"><thead><tr><th>Person</th></tr></thead><tbody>';
+                    data.people.forEach(function(p) {
+                        html += '<tr><td>';
+                        if (p.people_id) {
+                            html += personLink(p.people_id, p.name);
+                        } else {
+                            html += esc(p.name);
+                        }
+                        html += '</td></tr>';
+                    });
+                    html += '</tbody></table>';
+                }
+                html += '</div>';
+                $('#gender-drilldown').html(html).show();
+            }, { showLoading: true });
         });
 
         function filterGradePeople(people, genderFilter) {
@@ -3966,6 +4068,12 @@ else:
                 statsHtml += '<div class="stat-card stat-card-clickable" data-gender="female">';
                 statsHtml += '<div class="stat-label">Female</div><div class="stat-value">' + data.female_count + '</div>';
                 statsHtml += '<div class="stat-drill-hint">Click to view people</div></div>';
+                var mtPct = (typeof data.member_type_member_pct === 'number') ? data.member_type_member_pct : 0;
+                var mtCount = (typeof data.member_type_member_count === 'number') ? data.member_type_member_count : 0;
+                statsHtml += '<div class="stat-card stat-card-clickable" data-fcc-member="1">';
+                statsHtml += '<div class="stat-label">FCC Member</div>';
+                statsHtml += '<div class="stat-value">' + mtPct + '%</div>';
+                statsHtml += '<div class="stat-drill-hint">' + mtCount + ' of ' + data.total_members + ' — Click to view</div></div>';
                 $('#stats-grid').html(statsHtml);
                 $('#gender-drilldown').hide().empty();
                 gradeDrillState = { label: '', people: [], filter: 'all' };
@@ -4162,6 +4270,7 @@ else:
                 var cols = [
                     { key: 'name',   label: 'Person',      type: 'str' },
                     { key: 'gender', label: 'Gender',      type: 'str' },
+                    { key: 'member_status', label: 'Member Status', type: 'str' },
                     { key: 'joined_sort', label: 'Date Joined', type: 'str' },
                 ];
                 if (showQA) cols.push({ key: 'qa', label: 'Q&amp;A', type: 'none' });
@@ -4200,6 +4309,7 @@ else:
                         tb += '<tr>';
                         tb += '<td>' + personLink(p.people_id, p.name) + '</td>';
                         tb += '<td>' + esc(p.gender || '') + '</td>';
+                        tb += '<td>' + esc(p.member_status || '') + '</td>';
                         tb += '<td>' + esc(p.joined || '') + '</td>';
                         if (showQA) {
                             // data-pid only — name looked up from rosterNameMap to avoid attribute quoting issues

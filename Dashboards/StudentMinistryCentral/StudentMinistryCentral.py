@@ -44,6 +44,8 @@ VOLUNTEER_PROGRAM_ID = 1120
 VOLUNTEER_LIST_ORGID = 85
 # Weekly Sunday in-person service attendance (two meeting times, head count).
 SUNDAY_ATTEND_ORGID = 35
+# Combined Refuge registration involvement (2026-2027). Ministry Win notes go here.
+REFUGE_REG_ORGID = 1937
 HEADER_LOGO_URL = (
     'https://irp.cdn-website.com/395ab2a8/dms3rep/multi/opt/RefugeStudents-logos-40-1920w.png'
 )
@@ -526,6 +528,9 @@ def _default_config():
         'kw_decision': 'Decision to Follow Jesus',
         'kw_decision_scope': 'Refuge Student Ministry',
         'kw_stories': 'Stories of Transformation',
+        'kw_wins': 'Ministry Win',
+        'kw_refuge': 'Ministry: Refuge',
+        'wins_orgid': REFUGE_REG_ORGID,
         'baptism_scope': 'standing',
         'next_gen_program_id': NEXT_GEN_PROGRAM_ID,
         'kids_division_id': 0,
@@ -644,6 +649,8 @@ def _load_config():
             cfg['sunday_attendance_orgid'] = SUNDAY_ATTEND_ORGID
         if _i(cfg.get('volunteer_list_orgid'), 0) <= 0:
             cfg['volunteer_list_orgid'] = VOLUNTEER_LIST_ORGID
+        if _i(cfg.get('wins_orgid'), 0) <= 0:
+            cfg['wins_orgid'] = REFUGE_REG_ORGID
         _CONFIG_LOAD_INFO = status + ' · ' + str(len(raw)) + ' chars'
     else:
         _CONFIG_LOAD_INFO = status + ' · defaults only'
@@ -1143,11 +1150,10 @@ AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description,'')))) = 'PROSPECT'
     return 0
 
 
-def _org_names_ordered(org_ids):
-    """OrganizationName values in the same order as org_ids."""
+def _org_name_map(org_ids):
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
     if not org_ids:
-        return []
+        return {}
     frag, names = _sql_in_int(org_ids, 'oid')
     sql = """
 SELECT o.OrganizationId, ISNULL(o.OrganizationName, '') AS OrganizationName
@@ -1162,15 +1168,48 @@ WHERE o.OrganizationId IN (""" + frag + """)
             by_id[_i(r.OrganizationId)] = _s(r.OrganizationName)
     except Exception, ex:
         _warn('org names: ' + _ex_msg(ex))
+    return by_id
+
+
+def _org_names_ordered(org_ids):
+    """OrganizationName values in the same order as org_ids."""
+    by_id = _org_name_map(org_ids)
     out = []
     seen = {}
-    for oid in org_ids:
+    for oid in (org_ids or []):
+        oid = _i(oid)
+        if oid <= 0:
+            continue
         label = by_id.get(oid) or ('#' + str(oid))
         key = label.lower()
         if label and key not in seen:
             seen[key] = True
             out.append(label)
     return out
+
+
+def _wins_org_id(cfg):
+    """Single Refuge registration involvement for all Ministry Win notes."""
+    n = _cfg_i(cfg, 'wins_orgid')
+    if n <= 0:
+        return REFUGE_REG_ORGID
+    return n
+
+
+def _wins_orgs(cfg):
+    oid = _wins_org_id(cfg)
+    if oid <= 0:
+        return []
+    return [oid]
+
+
+def _wins_org_label(cfg):
+    oid = _wins_org_id(cfg)
+    if oid <= 0:
+        return ''
+    names = _org_name_map([oid])
+    name = names.get(oid) or ('Involvement #' + str(oid))
+    return name + ' (#' + str(oid) + ')'
 
 
 def _keyword_id(desc):
@@ -1198,6 +1237,38 @@ AND ISNULL(IsActive, 1) = 1
     return kid
 
 
+def _refuge_kw_name(cfg):
+    return _s(cfg.get('kw_refuge')) or 'Ministry: Refuge'
+
+
+def _stories_kw_names(cfg):
+    """Stories of Transformation notes also require Ministry: Refuge."""
+    return [_s(cfg.get('kw_stories')), _refuge_kw_name(cfg)]
+
+
+def _wins_kw_names(cfg):
+    """Ministry Win notes also require Ministry: Refuge."""
+    return [_s(cfg.get('kw_wins')), _refuge_kw_name(cfg)]
+
+
+def _keyword_join_sql(ids):
+    joins = ''
+    i = 0
+    while i < len(ids):
+        joins += ' INNER JOIN dbo.TaskNoteKeyword tnk' + str(i)
+        joins += ' ON tnk' + str(i) + '.TaskNoteId = tn.TaskNoteId'
+        joins += ' AND tnk' + str(i) + '.KeywordId = @k' + str(i)
+        i += 1
+    return joins
+
+
+def _bind_keyword_ids(p, ids):
+    i = 0
+    while i < len(ids):
+        p.AddValue('k' + str(i), ids[i])
+        i += 1
+
+
 def _people_with_keywords(kw_names, fy_only, cfg):
     """People who have one non-archived note containing ALL listed keywords."""
     ids = []
@@ -1208,13 +1279,7 @@ def _people_with_keywords(kw_names, fy_only, cfg):
         ids.append(kid)
     if not ids:
         return []
-    joins = ''
-    i = 0
-    while i < len(ids):
-        joins += ' INNER JOIN dbo.TaskNoteKeyword tnk' + str(i)
-        joins += ' ON tnk' + str(i) + '.TaskNoteId = tn.TaskNoteId'
-        joins += ' AND tnk' + str(i) + '.KeywordId = @k' + str(i)
-        i += 1
+    joins = _keyword_join_sql(ids)
     fy_sql = ''
     fy_s, fy_e = _fy_bounds()
     if fy_only:
@@ -1241,10 +1306,7 @@ GROUP BY tn.AboutPersonId, pe.Name2, pe.FirstName, pe.LastName, pe.Age,
 ORDER BY PersonName
 """
     p = _dd()
-    i = 0
-    while i < len(ids):
-        p.AddValue('k' + str(i), ids[i])
-        i += 1
+    _bind_keyword_ids(p, ids)
     if fy_only:
         p.AddValue('fyS', _ymd(fy_s))
         p.AddValue('fyE', _ymd(fy_e))
@@ -1259,6 +1321,61 @@ ORDER BY PersonName
         rec['extra'] = _date_display(r.Extra) if hasattr(r, 'Extra') else ''
         people.append(rec)
     return people
+
+
+def _org_notes_with_keywords(kw_names, fy_only, org_ids):
+    """Involvement notes (OrgId set, no About person) that have ALL listed keywords."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    if not org_ids:
+        return []
+    ids = []
+    for name in kw_names:
+        kid = _keyword_id(name)
+        if kid <= 0:
+            return []
+        ids.append(kid)
+    if not ids:
+        return []
+    frag, names = _sql_in_int(org_ids, 'oid')
+    fy_sql = ''
+    fy_s, fy_e = _fy_bounds()
+    if fy_only:
+        fy_sql = ' AND tn.CreatedDate >= @fyS AND tn.CreatedDate < @fyE '
+    sql = """
+SELECT tn.TaskNoteId, tn.OrgId, tn.CreatedDate, tn.Notes,
+    ISNULL(o.OrganizationName, '') AS OrganizationName
+FROM dbo.TaskNote tn
+""" + _keyword_join_sql(ids) + """
+INNER JOIN dbo.Organizations o ON o.OrganizationId = tn.OrgId
+WHERE ISNULL(tn.IsArchived, 0) = 0
+AND tn.AboutPersonId IS NULL
+AND tn.OrgId IN (""" + frag + """)
+""" + fy_sql + """
+ORDER BY tn.CreatedDate DESC, tn.TaskNoteId DESC
+"""
+    p = _dd()
+    _bind_keyword_ids(p, ids)
+    _bind_ids(p, names)
+    if fy_only:
+        p.AddValue('fyS', _ymd(fy_s))
+        p.AddValue('fyE', _ymd(fy_e))
+    try:
+        rows = list(q.QuerySql(sql, p))
+    except Exception, ex:
+        _warn('org notes: ' + _ex_msg(ex))
+        return []
+    notes = []
+    for r in rows:
+        oid = _i(r.OrgId)
+        notes.append({
+            'task_note_id': _i(r.TaskNoteId),
+            'org_id': oid,
+            'org_name': _s(r.OrganizationName) or ('Involvement #' + str(oid)),
+            'created': r.CreatedDate,
+            'date_label': _date_display(r.CreatedDate),
+            'notes': _s(r.Notes),
+        })
+    return notes
 
 
 def _baptism_people(cfg):
@@ -1385,7 +1502,7 @@ AND ISNULL(pe.IsDeceased, 0) = 0
     return 0
 
 
-def _attend_counts(org_ids, start=None, end=None):
+def _attend_counts(org_ids, start=None, end=None, unique_days=False):
     """AttendanceFlag=1 count per person on these involvements."""
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
     if not org_ids:
@@ -1394,8 +1511,12 @@ def _attend_counts(org_ids, start=None, end=None):
     date_sql = ''
     if start is not None and end is not None:
         date_sql = ' AND a.MeetingDate >= @d1 AND a.MeetingDate < @d2 '
+    if unique_days:
+        cnt_expr = 'COUNT(DISTINCT CAST(a.MeetingDate AS date))'
+    else:
+        cnt_expr = 'COUNT(*)'
     sql = """
-SELECT a.PeopleId, COUNT(*) AS Cnt
+SELECT a.PeopleId, """ + cnt_expr + """ AS Cnt
 FROM dbo.Attend a
 WHERE a.OrganizationId IN (""" + frag + """)
 AND a.AttendanceFlag = 1
@@ -1414,6 +1535,33 @@ GROUP BY a.PeopleId
     except Exception, ex:
         _warn('attend counts: ' + _ex_msg(ex))
     return out
+
+
+def _meeting_day_count(org_ids, start, end):
+    """Distinct meeting dates on these involvements (DidNotMeet = 0)."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    if not org_ids or start is None or end is None:
+        return 0
+    frag, names = _sql_in_int(org_ids, 'oid')
+    sql = """
+SELECT COUNT(DISTINCT CAST(m.MeetingDate AS date)) AS Cnt
+FROM dbo.Meetings m
+WHERE m.OrganizationId IN (""" + frag + """)
+AND ISNULL(m.DidNotMeet, 0) = 0
+AND m.MeetingDate >= @d1
+AND m.MeetingDate < @d2
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    try:
+        rows = list(q.QuerySql(sql, p))
+        if rows:
+            return _i(rows[0].Cnt)
+    except Exception, ex:
+        _warn('meeting day count: ' + _ex_msg(ex))
+    return 0
 
 
 def _sunday_headcount_average(org_id, start, end):
@@ -2547,6 +2695,131 @@ def _add_people_to_tag(people_ids_raw, tag_name, clear_first):
     }
 
 
+def _writable_db():
+    # model.ExecuteSql is debug-only. Writes use CMSDataContext.
+    from System import Array, Object, Type
+    from System.Reflection import BindingFlags
+    t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        try:
+            import clr
+            clr.AddReference('CmsData')
+        except:
+            pass
+        t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        raise Exception('Could not load CMSDataContext.')
+    host = _s(model.DatabaseName)
+    if not host:
+        raise Exception('Could not read the church database name.')
+    flags = BindingFlags.Public | BindingFlags.Static
+    chosen = None
+    for method in t.GetMethods(flags):
+        if method.Name != 'Create':
+            continue
+        ps = method.GetParameters()
+        if len(ps) == 2 and _s(ps[1].ParameterType.FullName) == 'System.Boolean':
+            chosen = method
+            break
+    if chosen is None:
+        raise Exception('Could not find CMSDataContext.Create.')
+    args = Array[Object]([host, False])
+    db = chosen.Invoke(None, args)
+    if db is None:
+        raise Exception('Could not open a writable database connection.')
+    return db
+
+
+def _attach_note_to_org(task_note_id, org_id):
+    """Move a TaskNote off a person and onto an involvement (OrgId, no AboutPersonId)."""
+    tnid = _i(task_note_id)
+    oid = _i(org_id)
+    if tnid <= 0 or oid <= 0:
+        return False
+    db = _writable_db()
+    try:
+        n = db.ExecuteCommand(
+            """
+UPDATE dbo.TaskNote
+SET AboutPersonId = NULL, OrgId = {0}
+WHERE TaskNoteId = {1}
+AND ISNULL(IsArchived, 0) = 0
+""",
+            int(oid),
+            int(tnid),
+        )
+        return _i(n) > 0
+    finally:
+        try:
+            db.Dispose()
+        except:
+            pass
+
+
+def _add_win_note(cfg, people_id, kind, note_text, org_id=0):
+    """Create a TaskNote. Stories/Decisions are about a person; Ministry Win is on the org."""
+    if not _can_write(cfg):
+        return {'error': 'View only.'}
+    note_text = _s(note_text)
+    if not note_text:
+        return {'error': 'Enter a note.'}
+    kind = _s(kind).lower()
+    names = []
+    if kind == 'story':
+        names = _stories_kw_names(cfg)
+        label = 'Stories of Transformation'
+    elif kind == 'decision':
+        names = [_s(cfg.get('kw_decision')), _s(cfg.get('kw_decision_scope'))]
+        label = 'Decision'
+    elif kind == 'win':
+        names = _wins_kw_names(cfg)
+        label = 'Ministry Win'
+    else:
+        return {'error': 'Choose Stories of Transformation, Decision, or Ministry Win.'}
+    kids = []
+    for name in names:
+        if not name:
+            return {'error': 'Set the ' + label + ' keyword on the Config tab.'}
+        kid = _keyword_id(name)
+        if kid <= 0:
+            return {'error': 'Keyword not found: ' + name + '. Check Config.'}
+        kids.append(kid)
+    owner = 0
+    try:
+        owner = int(model.UserPeopleId)
+    except:
+        owner = 0
+    if owner <= 0:
+        return {'error': 'You must be signed in to add a note.'}
+    about_id = owner
+    win_org_id = 0
+    if kind == 'win':
+        win_org_id = _wins_org_id(cfg)
+        if win_org_id <= 0:
+            return {'error': 'Set the Ministry Win involvement Org# on the Config tab.'}
+    else:
+        about_id = _i(people_id)
+        if about_id <= 0:
+            return {'error': 'Choose a student.'}
+    try:
+        tnid = model.CreateTaskNote(
+            owner, about_id, None, None, True, '', note_text, None, kids, False
+        )
+        tnid = _i(tnid)
+        if tnid <= 0:
+            return {'error': 'Note was not created.'}
+        if kind == 'win':
+            if not _attach_note_to_org(tnid, win_org_id):
+                try:
+                    model.SetTaskNoteStatus(tnid, 'archived')
+                except:
+                    pass
+                return {'error': 'Note could not be attached to the involvement.'}
+        return {'ok': True, 'task_note_id': tnid, 'kind': kind}
+    except Exception, ex:
+        return {'error': _ex_msg(ex)}
+
+
 def _user_tag_names():
     """Personal tags owned by the signed-in user (TypeId 1)."""
     owner_id = 0
@@ -2621,6 +2894,91 @@ def _tag_modal_html():
     return html
 
 
+def _note_add_button(kind, can_write):
+    if not can_write:
+        return ''
+    kind = _s(kind)
+    label = 'Add note'
+    if kind == 'story':
+        label = 'Add story'
+    elif kind == 'decision':
+        label = 'Add decision'
+    elif kind == 'win':
+        label = 'Add win'
+    return (
+        '<button type="button" class="btn-note-add" data-note-kind="' + _html(kind)
+        + '"><i class="fa fa-pencil"></i> ' + _html(label) + '</button>'
+    )
+
+
+def _win_section_head(title, kind, can_write):
+    html = '<div class="win-section-head">'
+    html += '<h3>' + _html(title) + '</h3>'
+    html += _note_add_button(kind, can_write)
+    html += '</div>'
+    return html
+
+
+def _note_modal_html(cfg):
+    people = _org_members(_standing_orgs(cfg), exclude_leaders=True)
+    win_oid = _wins_org_id(cfg)
+    win_label = _wins_org_label(cfg)
+    refuge_kw = _refuge_kw_name(cfg)
+    html = '<div class="tag-modal-overlay" id="note-modal-overlay"'
+    html += ' data-hint-story="' + _html(
+        'Stories of Transformation notes also get keyword ' + refuge_kw + '.') + '"'
+    html += ' data-hint-win="' + _html(
+        'Ministry Win is saved on the Refuge registration involvement, not on a student. Also gets keyword '
+        + refuge_kw + '.') + '">'
+    html += '<div class="tag-modal"><div class="tag-modal-header">Add note</div>'
+    html += '<div class="tag-modal-body">'
+    html += '<p class="tag-modal-meta" id="note-kind-hint">Stories of Transformation notes also get keyword '
+    html += _html(refuge_kw) + '.</p>'
+    html += '<label class="note-field-label">Type</label>'
+    html += '<div class="note-kind-row">'
+    html += '<label class="option-row"><input type="radio" name="note-kind" value="story" id="note-kind-story" checked />'
+    html += '<span>Stories of Transformation</span></label>'
+    html += '<label class="option-row"><input type="radio" name="note-kind" value="win" id="note-kind-win" />'
+    html += '<span>Ministry Win</span></label>'
+    html += '<label class="option-row"><input type="radio" name="note-kind" value="decision" id="note-kind-decision" />'
+    html += '<span>Decision</span></label>'
+    html += '</div>'
+    html += '<div id="note-org-fields" class="note-org-fields" style="display:none">'
+    html += '<input type="hidden" id="note-org-select" value="' + str(win_oid) + '" />'
+    if win_oid > 0:
+        html += '<p class="note-save-hint">Saved on ' + _html(win_label)
+        html += ', not on a person or an MS/HS involvement.</p>'
+    else:
+        html += '<p class="note-save-hint">Set the Ministry Win involvement Org# on the Config tab.</p>'
+    html += '</div>'
+    html += '<div id="note-person-fields" class="note-person-fields">'
+    html += '<label class="note-field-label" for="note-person-q">Student</label>'
+    html += '<input type="search" id="note-person-q" autocomplete="off" placeholder="Filter by name" />'
+    html += '<select id="note-person-select"><option value="">Choose a student</option>'
+    for p in people or []:
+        pid = _i(p.get('people_id'))
+        if pid <= 0:
+            continue
+        label = (_s(p.get('last')) + ', ' + _s(p.get('first'))).strip(', ')
+        if not label:
+            label = _s(p.get('name')) or ('#' + str(pid))
+        grade = _s(p.get('grade'))
+        if grade:
+            label += ' · ' + grade
+        html += '<option value="' + str(pid) + '">' + _html(label) + '</option>'
+    html += '</select>'
+    html += '<label class="note-field-label" for="note-people-id">Or People #</label>'
+    html += '<input type="text" id="note-people-id" inputmode="numeric" autocomplete="off" placeholder="People ID if not in the list" />'
+    html += '</div>'
+    html += '<label class="note-field-label" for="note-text">Note</label>'
+    html += '<textarea id="note-text" rows="5" maxlength="4000" placeholder="What happened"></textarea>'
+    html += '</div><div class="tag-modal-footer">'
+    html += '<button type="button" class="btn-secondary" id="btn-note-cancel">Cancel</button>'
+    html += '<button type="button" class="btn-tag-confirm" id="btn-note-confirm">Save note</button>'
+    html += '</div></div></div>'
+    return html
+
+
 def _save_config_from_form(cfg):
     if not _is_admin():
         return False, 'Admin only.'
@@ -2630,7 +2988,7 @@ def _save_config_from_form(cfg):
         'event_division_ids', 'event_date_extra', 'leaders_orgid', 'student_leaders_orgid',
         'reach_team_orgid',
         'coaches_group_name', 'onboarding_url', 'involvement_dash_url',
-        'kw_decision', 'kw_decision_scope', 'kw_stories', 'baptism_scope',
+        'kw_decision', 'kw_decision_scope', 'kw_stories', 'kw_wins', 'kw_refuge', 'wins_orgid', 'baptism_scope',
         'next_gen_program_id', 'kids_division_id', 'awana_division_id',
         'senior_year_orgid', 'awag_division_ids',
         'volunteer_program_id', 'volunteer_list_orgid', 'volunteer_extra_orgids', 'view_only_role',
@@ -2641,7 +2999,7 @@ def _save_config_from_form(cfg):
         'sunday_attendance_orgid', 'week_start_dow', 'event_program_id',
         'leaders_orgid', 'student_leaders_orgid', 'reach_team_orgid',
         'next_gen_program_id', 'kids_division_id', 'awana_division_id',
-        'senior_year_orgid', 'volunteer_program_id', 'volunteer_list_orgid',
+        'senior_year_orgid', 'volunteer_program_id', 'volunteer_list_orgid', 'wins_orgid',
     }
     for k in keys:
         val = _form_val(k, _s(cfg.get(k)))
@@ -3117,7 +3475,7 @@ def _unique_values(people, key):
     return out
 
 
-def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student Ministry', show_groups=False, show_extra=False, checkboxes=False, show_grade=True, show_school=True, sg_extras=False, show_member_type=False, show_attends=False):
+def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student Ministry', show_groups=False, show_extra=False, checkboxes=False, show_grade=True, show_school=True, sg_extras=False, show_member_type=False, show_attends=False, show_attend_pct=False):
     n = 0
     try:
         n = len(people)
@@ -3143,6 +3501,8 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
         html += '<th class="sm-sort" data-sort="text">Groups</th>'
     if show_attends:
         html += '<th class="sm-sort num" data-sort="num">Number of Attends</th>'
+    if show_attend_pct:
+        html += '<th class="sm-sort num" data-sort="num">Last year att %</th>'
     if show_extra:
         html += '<th class="sm-sort" data-sort="text">' + _html(extra_label or 'Detail') + '</th>'
     if sg_extras:
@@ -3152,7 +3512,7 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
     html += '</tr></thead><tbody>'
     cols = 3 + (1 if checkboxes else 0) + (1 if show_grade else 0) + (1 if show_school else 0)
     cols += (1 if show_groups else 0) + (1 if show_extra else 0) + (1 if show_member_type else 0)
-    cols += (1 if show_attends else 0)
+    cols += (1 if show_attends else 0) + (1 if show_attend_pct else 0)
     if sg_extras:
         cols += 3
     if not people:
@@ -3174,12 +3534,48 @@ def _roster_table(people, extra_label='', can_write=False, tag_suggest='Student 
             html += '<td>' + _html(p.get('groups')) + '</td>'
         if show_attends:
             html += '<td class="num">' + str(_i(p.get('attends'))) + '</td>'
+        if show_attend_pct:
+            html += '<td class="num">' + _html(p.get('attend_pct_label') or '—') + '</td>'
         if show_extra:
             html += '<td>' + _html(p.get('extra')) + '</td>'
         if sg_extras:
             html += '<td class="col-allergy">' + _html(_allergy_text(p)) + '</td>'
             html += '<td class="col-contact">' + _parents_html(p) + '</td>'
             html += '<td class="col-contact">' + _html(_emergency_text(p)) + '</td>'
+        html += '</tr>'
+    html += '</tbody></table></div>'
+    return html
+
+
+def _win_notes_table(notes):
+    """Ministry Win list: involvement notes, not people."""
+    n = 0
+    try:
+        n = len(notes)
+    except:
+        n = 0
+    html = '<div class="list-actions">'
+    html += '<p class="meta-line" style="margin:0"><strong>' + str(n) + '</strong> notes · click a header to sort</p>'
+    html += '</div>'
+    html += '<div class="table-scroll"><table class="people-table sm-sortable"><thead><tr>'
+    html += '<th class="sm-sort" data-sort="text">Date</th>'
+    html += '<th class="sm-sort" data-sort="text">Involvement</th>'
+    html += '<th class="sm-sort" data-sort="text">Note</th>'
+    html += '</tr></thead><tbody>'
+    if not notes:
+        html += '<tr><td colspan="3"><div class="empty-state">No involvement notes</div></td></tr>'
+    for rec in notes or []:
+        oid = _i(rec.get('org_id'))
+        html += '<tr>'
+        html += '<td>' + _html(rec.get('date_label')) + '</td>'
+        html += '<td>'
+        if oid > 0:
+            html += '<a href="/Org/' + str(oid) + '" target="_blank" rel="noopener">'
+            html += _html(rec.get('org_name')) + '</a>'
+        else:
+            html += _html(rec.get('org_name'))
+        html += '</td>'
+        html += '<td class="note-body">' + _html(rec.get('notes')) + '</td>'
         html += '</tr>'
     html += '</tbody></table></div>'
     return html
@@ -3403,7 +3799,9 @@ def _view_home(cfg, can_write):
     decisions = _people_with_keywords(
         [_s(cfg.get('kw_decision')), _s(cfg.get('kw_decision_scope'))], True, cfg)
     baptisms = _baptism_people(cfg)
-    stories = _people_with_keywords([_s(cfg.get('kw_stories'))], True, cfg)
+    stories = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
+    wins = _org_notes_with_keywords(
+        _wins_kw_names(cfg), True, _wins_orgs(cfg))
     events = _fy_events(cfg)
     uniq, raw, enroll_people = _event_enrollments(cfg, events)
     fy_unique_attends = _attend_unique_count(_standing_orgs(cfg), fy_s, fy_e)
@@ -3587,6 +3985,9 @@ def _view_home(cfg, can_write):
     html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=stories#sm-drill-list">'
     html += '<div class="stat-value">' + str(len(stories)) + '</div>'
     html += '<div class="stat-label">Stories of Transformation</div></a>'
+    html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=wins#sm-drill-list">'
+    html += '<div class="stat-value">' + str(len(wins)) + '</div>'
+    html += '<div class="stat-label">Ministry Win</div></a>'
     html += '</div></div></div>'
 
     html += '<div class="home-band home-band-a" id="sm-home-leaders">'
@@ -3672,7 +4073,8 @@ def _view_home(cfg, can_write):
 
     drill = _s(_form_val('drill'))
     if drill == 'decisions':
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Decisions</h3>'
+        html += '<div class="vbs-card" id="sm-drill-list">'
+        html += _win_section_head('Decisions', 'decision', can_write)
         html += _roster_table(decisions, 'Note date', can_write, 'SM Decisions', False, True)
         html += '</div>'
     elif drill == 'baptisms':
@@ -3680,8 +4082,17 @@ def _view_home(cfg, can_write):
         html += _roster_table(baptisms, 'Baptism date', can_write, 'SM Baptisms', False, True)
         html += '</div>'
     elif drill == 'stories':
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Stories of Transformation</h3>'
+        html += '<div class="vbs-card" id="sm-drill-list">'
+        html += _win_section_head('Stories of Transformation', 'story', can_write)
         html += _roster_table(stories, 'Note date', can_write, 'SM Stories', False, True)
+        html += '</div>'
+    elif drill == 'wins':
+        html += '<div class="vbs-card" id="sm-drill-list">'
+        html += _win_section_head('Ministry Win', 'win', can_write)
+        html += '<p class="meta-line">All Ministry Win notes on ' + _html(_wins_org_label(cfg))
+        html += ' that have both ' + _html(_s(cfg.get('kw_wins'))) + ' and ' + _html(_refuge_kw_name(cfg))
+        html += '. One involvement for the whole ministry, not MS/HS.</p>'
+        html += _win_notes_table(wins)
         html += '</div>'
     elif drill == 'attendance' or drill == 'meetings':
         att_key = _s(_form_val('att')) or 'week'
@@ -4137,6 +4548,32 @@ def _missing_from_current(prior_list, current_ids):
     return missing
 
 
+def _attach_ly_attend_pct(people, cfg):
+    """Last ministry year unique days present / unique meeting days on last year MS/HS."""
+    ly_orgs = _year_orgs(cfg, 1)
+    ly_s, ly_e = _prior_fy_bounds(1)
+    days_n = _meeting_day_count(ly_orgs, ly_s, ly_e)
+    counts = _attend_counts(ly_orgs, ly_s, ly_e, True)
+    for p in people or []:
+        n = counts.get(_i(p.get('people_id')), 0)
+        if days_n <= 0:
+            p['attend_pct'] = None
+            p['attend_pct_label'] = '—'
+            continue
+        pct = 100.0 * float(n) / float(days_n)
+        p['attend_pct'] = pct
+        p['attend_pct_label'] = str(_round_half_up(pct)) + '%'
+    try:
+        people.sort(key=lambda r: (
+            999 if r.get('attend_pct') is None else float(r.get('attend_pct')),
+            _s(r.get('last')).lower(),
+            _s(r.get('first')).lower(),
+        ))
+    except:
+        pass
+    return people
+
+
 def _census_grade_to_grade(cfg, people):
     """This year's grade G (today) vs last May members who are currently grade G.
 
@@ -4177,10 +4614,12 @@ def _census_drill_href(gfrom, gto):
 
 
 def _view_ministry(cfg, can_write):
-    stories = _people_with_keywords([_s(cfg.get('kw_stories'))], True, cfg)
+    stories = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
     baptisms = _baptism_people(cfg)
     decisions = _people_with_keywords(
         [_s(cfg.get('kw_decision')), _s(cfg.get('kw_decision_scope'))], True, cfg)
+    wins = _org_notes_with_keywords(
+        _wins_kw_names(cfg), True, _wins_orgs(cfg))
     standing = _org_members(_standing_orgs(cfg), exclude_leaders=True)
     census_rows = _census_grade_to_grade(cfg, standing)
     missed, wed_days = _students_missing_wednesdays(cfg, 2)
@@ -4249,13 +4688,14 @@ def _view_ministry(cfg, can_write):
         if not match:
             html += '<h3>Grade census</h3><div class="empty-state">Unknown grade pair.</div>'
         else:
-            missing = match.get('missing_people') or []
+            missing = _attach_ly_attend_pct(match.get('missing_people') or [], cfg)
             title = str(gto) + 'th this year · ' + str(len(missing)) + ' not registered this year'
             note = 'On last year\'s MS/HS involvements in May, currently ' + str(gto)
-            note += 'th, and not on standing MS/HS this year. Last year grade: ' + str(gfrom) + 'th.'
+            note += 'th, and not on standing MS/HS this year. Last year grade: ' + str(gfrom) + 'th. '
+            note += 'Last year att % is unique days present on last year\'s MS/HS meetings divided by last ministry year meeting days.'
             html += '<h3>' + _html(title) + '</h3>'
             html += '<p class="meta-line">' + _html(note) + '</p>'
-            html += _roster_table(missing, '', can_write, 'SM Census Missing', True, False)
+            html += _roster_table(missing, '', can_write, 'SM Census Missing', True, False, show_attend_pct=True)
         html += '</div>'
     html += _vol_card_close()
 
@@ -4272,12 +4712,19 @@ def _view_ministry(cfg, can_write):
     html += _vol_card_close()
 
     html += _vol_card_open('sm-min-wins', 'Wins',
-        _people_n(stories) + _people_n(baptisms) + _people_n(decisions), True)
-    html += '<h3>Stories of Transformation</h3>'
+        _people_n(wins) + _people_n(stories) + _people_n(baptisms) + _people_n(decisions), True)
+    html += _win_section_head('Ministry Win', 'win', can_write)
+    html += '<p class="meta-line">All Ministry Win notes on ' + _html(_wins_org_label(cfg))
+    html += ' that have both ' + _html(_s(cfg.get('kw_wins'))) + ' and ' + _html(_refuge_kw_name(cfg))
+    html += '. One involvement for the whole ministry, not MS/HS.</p>'
+    html += _win_notes_table(wins)
+    html += _win_section_head('Stories of Transformation', 'story', can_write)
+    html += '<p class="meta-line">Notes that have both ' + _html(_s(cfg.get('kw_stories'))) + ' and '
+    html += _html(_refuge_kw_name(cfg)) + '.</p>'
     html += _roster_table(stories, 'Note date', can_write, 'SM Stories', False, True)
     html += '<h3>Baptisms</h3>'
     html += _roster_table(baptisms, 'Baptism date', can_write, 'SM Baptisms', False, True)
-    html += '<h3>Decisions</h3>'
+    html += _win_section_head('Decisions', 'decision', can_write)
     html += _roster_table(decisions, 'Note date', can_write, 'SM Decisions', False, True)
     html += _vol_card_close()
     return html
@@ -4645,6 +5092,9 @@ def _view_config(cfg):
     html += _cfg_field(cfg, 'ms_orgid', 'This year Middle School Org#')
     html += _cfg_field(cfg, 'hs_orgid', 'This year High School Org#')
     html += _cfg_field(
+        cfg, 'wins_orgid', 'This year Refuge registration Org#',
+        'Combined registration for Ministry Win notes. Change this each year when you create the new registration. 2026-2027 is 1937.')
+    html += _cfg_field(
         cfg, 'ly_ms_orgid', 'Last year Middle School Org#',
         'Prior ministry-year MS involvement.')
     html += _cfg_field(
@@ -4683,6 +5133,10 @@ def _view_config(cfg):
     html += _cfg_field(cfg, 'kw_decision', 'Decision keyword')
     html += _cfg_field(cfg, 'kw_decision_scope', 'Decision scope keyword (AND)')
     html += _cfg_field(cfg, 'kw_stories', 'Stories of Transformation keyword')
+    html += _cfg_field(cfg, 'kw_wins', 'Ministry Win keyword',
+        'Saved on This year Refuge registration Org# (Standing weekly orgs), not on a person.')
+    html += _cfg_field(cfg, 'kw_refuge', 'Ministry: Refuge keyword (AND)',
+        'Required on both Stories of Transformation and Ministry Win notes. FCC default: Ministry: Refuge')
     html += _cfg_field(cfg, 'onboarding_url', 'Volunteer Onboarding URL')
     html += _cfg_field(cfg, 'involvement_dash_url', 'Involvement Dashboard URL')
     html += _cfg_field(cfg, 'baptism_scope', 'Baptism scope', 'standing = MS/HS members only')
@@ -4800,7 +5254,7 @@ def _css():
         '#sm-home-attendance:not(.show-cmp) .cmp-delta{display:none!important}'
         '#sm-home-attendance:not(.show-level) #sm-home-level{display:none!important}'
         '#sm-home-attendance:not(.show-fq) #sm-home-fq{display:none!important}'
-        '.home-row-hero{grid-template-columns:1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
+        '.home-row-hero{grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
         '.home-row-att{grid-template-columns:1fr 1fr 1fr 1fr;align-items:end}'
         '.home-row-att .home-month-head{min-height:3.4em}'
         '.home-row-att .stat-card{display:flex;flex-direction:column;justify-content:center;'
@@ -4899,7 +5353,17 @@ def _css():
         '.table-scroll{overflow-x:auto}'
         '.empty-state{padding:16px;color:' + ny + ';opacity:.65;text-align:center}'
         '.list-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}'
-        '.sm-root .btn-primary,.sm-root .btn-secondary,.sm-root .btn-tag-add,.sm-root .btn-tag-confirm{border:none;'
+        '.win-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:16px 0 8px}'
+        '.win-section-head h3,.vol-fold .demo-row-body .win-section-head h3{margin:0}'
+        '.win-section-head:first-child{margin-top:0}'
+        '.note-field-label{display:block;font-size:12px;font-weight:700;margin:10px 0 4px}'
+        '.note-save-hint{margin:6px 0 0;font-size:11px;font-weight:400;font-style:italic;color:' + dg + ';opacity:.65;line-height:1.35}'
+        '.note-kind-row{display:flex;flex-wrap:wrap;gap:4px 16px}'
+        '.note-body{white-space:pre-wrap;max-width:48em}'
+        '#note-org-select,#note-person-select{width:100%;max-width:100%;box-sizing:border-box}'
+        '.tag-modal-body textarea{width:100%;min-height:96px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box;font:inherit}'
+        '.sm-root .btn-note-add{background:' + gy + ';color:' + ny + '!important}'
+        '.sm-root .btn-primary,.sm-root .btn-secondary,.sm-root .btn-tag-add,.sm-root .btn-note-add,.sm-root .btn-tag-confirm{border:none;'
         'border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:13px;'
         'text-decoration:none!important;display:inline-block}'
         '.sm-root .btn-primary,.sm-root .btn-tag-confirm{background:' + ny + ';color:' + wt + '!important}'
@@ -5053,7 +5517,7 @@ def _css():
         'header.main-header,.main-header,.sidebar,.main-sidebar,.control-sidebar,footer,.footer{'
         'display:none!important}'
         '.sm-screen-only,.sm-root .dashboard-header,.sm-root .dash-nav,.sm-root .demo-subnav,'
-        '.sm-root .tag-modal-overlay,.sg-col-toolbar,.sg-order,.btn-tag-add,.list-actions{'
+        '.sm-root .tag-modal-overlay,.sg-col-toolbar,.sg-order,.btn-tag-add,.btn-note-add,.list-actions{'
         'display:none!important}'
         '.sg-print-only{display:block!important}'
         '.sg-print-header{font-size:11pt;font-weight:700;color:#000;border-bottom:1px solid #999;'
@@ -5165,6 +5629,50 @@ def _page_script():
         "x.onreadystatechange=function(){if(x.readyState!==4)return;var d=null;try{d=JSON.parse(x.responseText);}catch(e){alert('Tag failed.');return;}"
         "if(d&&d.error){alert(d.error);return;}if(openDone&&d&&d.tag_url)window.open(d.tag_url,'_blank','noopener');else alert((d&&d.count?d.count:0)+' added.');};"
         "x.send(body);}"
+        "function noteKind(){var radios=document.querySelectorAll('input[name=note-kind]');"
+        "for(var i=0;i<radios.length;i++){if(radios[i].checked)return radios[i].value;}return 'story';}"
+        "function setNoteKind(kind){if(kind!=='decision'&&kind!=='win')kind='story';"
+        "var radios=document.querySelectorAll('input[name=note-kind]');"
+        "for(var i=0;i<radios.length;i++)radios[i].checked=(radios[i].value===kind);syncNoteKind();}"
+        "function syncNoteKind(){var kind=noteKind();var isWin=kind==='win';"
+        "var pf=$('#note-person-fields');var of=$('#note-org-fields');"
+        "if(pf)pf.style.display=isWin?'none':'block';if(of)of.style.display=isWin?'block':'none';"
+        "var hint=$('#note-kind-hint');var overlay=$('#note-modal-overlay');"
+        "if(hint&&overlay){hint.textContent=isWin"
+        "?(overlay.getAttribute('data-hint-win')||'')"
+        ":(overlay.getAttribute('data-hint-story')||'');}}"
+        "function filterNotePeople(){var q=$('#note-person-q');q=q?String(q.value||'').toLowerCase():'';"
+        "var sel=$('#note-person-select');if(!sel)return;var opts=sel.options;"
+        "for(var i=1;i<opts.length;i++){var t=String(opts[i].text||'').toLowerCase();"
+        "var hide=!!(q&&t.indexOf(q)<0);opts[i].disabled=hide;opts[i].hidden=hide;}}"
+        "function openNote(kind){setNoteKind(kind||'story');var q=$('#note-person-q');if(q)q.value='';"
+        "filterNotePeople();var sel=$('#note-person-select');if(sel)sel.selectedIndex=0;"
+        "var pid=$('#note-people-id');if(pid)pid.value='';var tx=$('#note-text');if(tx)tx.value='';"
+        "var o=$('#note-modal-overlay');if(o)addClass(o,'visible');"
+        "if(kind==='win'){if(tx)try{tx.focus();}catch(e2){}}"
+        "else if(q)try{q.focus();}catch(e0){}}"
+        "function closeNote(){var o=$('#note-modal-overlay');if(o)removeClass(o,'visible');}"
+        "function submitNote(){var kind=noteKind();"
+        "var tx=$('#note-text');var note=tx?String(tx.value||'').replace(/^\\s+|\\s+$/g,''):'';"
+        "if(!note){alert('Enter a note.');return;}"
+        "var pid=0;var oid=0;"
+        "if(kind==='win'){var os=$('#note-org-select');oid=os?parseInt(os.value||'0',10):0;"
+        "if(!(oid>0)){alert('Set the Ministry Win involvement Org# on Config.');return;}}"
+        "else{var sel=$('#note-person-select');pid=sel?parseInt(sel.value||'0',10):0;"
+        "if(!(pid>0)){var raw=$('#note-people-id');pid=raw?parseInt(String(raw.value||'').replace(/^\\s+|\\s+$/g,''),10):0;}"
+        "if(!(pid>0)){alert('Choose a student or enter a People #.');return;}}"
+        "closeNote();"
+        "var body='ajax=true&action=add_win_note&people_id='+encodeURIComponent(String(pid))"
+        "+'&org_id='+encodeURIComponent(String(oid))"
+        "+'&kind='+encodeURIComponent(kind)+'&note_text='+encodeURIComponent(note);"
+        "var x=new XMLHttpRequest();x.open('POST',scriptUrl,true);x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');"
+        "x.onreadystatechange=function(){if(x.readyState!==4)return;var d=null;try{d=JSON.parse(x.responseText);}catch(e){alert('Note failed.');return;}"
+        "if(d&&d.error){alert(d.error);return;}"
+        "var root=document.querySelector('.sm-root');var view='ministry';"
+        "if(root&&root.className){var m=(' '+root.className+' ').match(/ sm-view-([a-z]+) /);if(m)view=m[1];}"
+        "var hash=view==='ministry'?'#sm-min-wins':(window.location.hash||'');"
+        "window.location=scriptUrl+'?view='+encodeURIComponent(view)+'&msg='+encodeURIComponent('Note added.')+hash;"
+        "};x.send(body);}"
         "document.addEventListener('click',function(e){var t=e.target;"
         "var order=t;while(order&&order!==document){if(order.className&&(' '+order.className+' ').indexOf(' sg-order ')>=0)return;order=order.parentNode;}"
         "var bar=t;while(bar&&bar!==document){if(bar.className&&(' '+bar.className+' ').indexOf(' sg-col-toolbar ')>=0){"
@@ -5172,8 +5680,11 @@ def _page_script():
         "e.preventDefault();printSg(btn.getAttribute('data-print')||'groups');return;}btn=btn.parentNode;}"
         "return;}bar=bar.parentNode;}"
         "while(t&&t!==document){if(t.className&&(' '+t.className+' ').indexOf(' btn-tag-add ')>=0){e.preventDefault();openTag(parseIds(t.getAttribute('data-people-ids')),t.getAttribute('data-tag-suggest')||'');return;}"
+        "if(t.className&&(' '+t.className+' ').indexOf(' btn-note-add ')>=0){e.preventDefault();e.stopPropagation();openNote(t.getAttribute('data-note-kind')||'story');return;}"
         "if(t.id==='btn-tag-cancel'){e.preventDefault();closeTag();return;}"
         "if(t.id==='btn-tag-confirm'){e.preventDefault();submitTag();return;}"
+        "if(t.id==='btn-note-cancel'){e.preventDefault();closeNote();return;}"
+        "if(t.id==='btn-note-confirm'){e.preventDefault();submitNote();return;}"
         "if(t.id==='sm-nav-caret'){e.preventDefault();var n=document.getElementById('sm-dash-nav');if(n){if((' '+n.className+' ').indexOf(' is-collapsed ')>=0)removeClass(n,'is-collapsed');else addClass(n,'is-collapsed');}return;}"
         "if(t.className&&((' '+t.className+' ').indexOf(' demo-row-caret ')>=0||(' '+t.className+' ').indexOf(' sg-block-header ')>=0||(' '+t.className+' ').indexOf(' sg-stat ')>=0||(' '+t.className+' ').indexOf(' sg-title ')>=0)){e.preventDefault();var row=t;"
         "while(row&&row!==document){if(row.className&&(' '+row.className+' ').indexOf(' demo-row ')>=0){if((' '+row.className+' ').indexOf(' is-collapsed ')>=0)removeClass(row,'is-collapsed');else addClass(row,'is-collapsed');"
@@ -5189,7 +5700,9 @@ def _page_script():
         "jumpTo(hid);}return;}"
         "if(t.className&&(' '+t.className+' ').indexOf(' sm-sort ')>=0){e.preventDefault();sortTable(t);return;}"
         "t=t.parentNode;}});"
-        "document.addEventListener('change',function(e){if(e.target&&e.target.name==='tag-source'){syncTagSource();return;}"
+        "var nq=document.getElementById('note-person-q');if(nq)nq.addEventListener('input',filterNotePeople);"
+        "document.addEventListener('change',function(e){if(e.target&&e.target.name==='note-kind'){syncNoteKind();return;}"
+        "if(e.target&&e.target.name==='tag-source'){syncTagSource();return;}"
         "if(e.target&&e.target.className&&e.target.className.indexOf('sm-check-all')>=0){"
         "var on=!!e.target.checked;var tbl=e.target.closest?e.target.closest('table'):null;if(!tbl)return;"
         "var boxes=tbl.querySelectorAll('.sm-row-check');for(var i=0;i<boxes.length;i++)boxes[i].checked=on;}});"
@@ -5258,6 +5771,8 @@ def _page(view, cfg, msg, can_write, can_admin, can_access):
     html = '<style type="text/css">' + _css() + '</style>'
     html += '<div class="sm-root sm-view-' + _html(view) + '">'
     html += _tag_modal_html()
+    if can_write:
+        html += _note_modal_html(cfg)
     html += '<div class="dashboard-header">'
     html += _header_hero_html(cfg)
     html += '<h1>' + _html(APP_TITLE) + '</h1>'
@@ -5298,6 +5813,20 @@ def main():
                         _form_val('people_ids'),
                         _form_val('tag_name'),
                         _form_val('clear_first'),
+                    ))
+                except Exception, ex:
+                    _json_out({'error': _ex_msg(ex)})
+        elif action == 'add_win_note':
+            if not can_write:
+                _json_out({'error': 'View only.'})
+            else:
+                try:
+                    _json_out(_add_win_note(
+                        cfg,
+                        _form_val('people_id'),
+                        _form_val('kind'),
+                        _form_val('note_text'),
+                        _form_val('org_id'),
                     ))
                 except Exception, ex:
                     _json_out({'error': _ex_msg(ex)})

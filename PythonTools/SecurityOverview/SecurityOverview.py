@@ -2,12 +2,15 @@
 # Script: SecurityOverview.py
 # Purpose: Checklist of church-controlled TouchPoint security, plus the cleanup
 #   steps an administrator can take from the results.
+#   Look up an involvement and see which current members have a login.
+#   Read the last 72 hours of sign-in activity. Does not unlock an account
+#   or block an address.
 #   Does not grant or remove roles, does not change passwords, and does not
 #   turn two-factor on. The person finishes two-factor during sign-in.
 #   This page can email a setup notice and clear a two-factor opt-out.
 #   It does not merge or delete logins, and it does not rewrite scripts.
 # Author: Jake Pierson
-# Date: 2026-11-19
+# Date: 2026-11-30
 #
 # Install: Special Content -> Python Scripts -> name SecurityOverview
 # Run: /PyScriptForm/SecurityOverview
@@ -88,7 +91,9 @@ CURRENT_TAB = 'home'
 # Home holds the needs-review summary. The other ids are the detail tabs.
 TABS = (
     ('home', 'Home'),
+    ('involvement', 'Involvement'),
     ('privileged', 'Privileged logins'),
+    ('signin', 'Sign-in activity'),
     ('stale', 'Stale logins'),
     ('twofactor', 'Two-factor'),
     ('policy', 'Policy'),
@@ -346,19 +351,31 @@ def _requested_user_id():
 def _styles():
     css = """
 <style>
-.so-root { max-width: 1200px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: {{linen}}; box-sizing: border-box; }
+.page-header { display: none !important; }
+.so-root { max-width: 1280px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: {{linen}}; box-sizing: border-box; }
 .so-root * { box-sizing: border-box; }
-.so-head { background: {{downriver}}; color: #ffffff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
-.so-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
-.so-head p { margin: 0; font-size: 14px; line-height: 1.45; color: {{hawkes}}; }
-.so-nav { margin-top: 10px !important; }
-.so-nav a { color: #ffffff; margin-right: 14px; }
-.so-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
-.so-tab { font: inherit; border: 1px solid {{hawkes}}; background: #ffffff; color: {{downriver}}; border-radius: 999px; padding: 8px 14px; cursor: pointer; }
-.so-tab.on { background: {{downriver}}; color: #ffffff; border-color: {{downriver}}; }
+.so-head { background: {{downriver}}; color: #ffffff; border-radius: 12px; padding: 22px 28px; margin-bottom: 16px; }
+.so-head h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; }
+.so-head p { margin: 0; font-size: 14px; line-height: 1.5; color: {{hawkes}}; }
+.so-nav { margin-top: 12px !important; }
+.so-nav a { color: #ffffff; margin-right: 16px; font-weight: 600; }
+.so-tabs-bar { background: #ffffff; border: 1px solid {{hawkes}}; border-radius: 12px; padding: 8px; margin: 0 0 16px; }
+.so-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+.so-tab { font: inherit; font-weight: 600; border: 0; background: transparent; color: {{downriver}}; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+.so-tab.on { background: {{downriver}}; color: #ffffff; }
 .so-panel { display: none; }
 .so-panel.on { display: block; }
-.so-card { background: #ffffff; border: 1px solid {{hawkes}}; border-left: 4px solid {{downriver}}; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+.so-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0 0 14px; }
+button.so-kpi, .so-kpi { font: inherit; text-align: left; width: 100%; color: {{black-pearl}}; background: #ffffff; border: 1px solid {{hawkes}}; border-left: 4px solid {{downriver}}; border-radius: 12px; padding: 16px 18px; }
+button.so-kpi { cursor: pointer; }
+button.so-kpi:hover { background: {{linen}}; }
+.so-kpi.ok { border-left-color: {{forest}}; }
+.so-kpi.warn { border-left-color: {{crusta}}; }
+.so-kpi.bad { border-left-color: {{vermillion}}; }
+.so-kpi-label { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: {{downriver}}; }
+.so-kpi-value { font-size: 28px; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; }
+.so-kpi-sub { font-size: 13px; line-height: 1.35; color: {{downriver}}; }
+.so-card { background: #ffffff; border: 1px solid {{hawkes}}; border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }
 .so-card h2 { margin: 0 0 8px; font-size: 18px; color: {{downriver}}; }
 .so-card h3 { margin: 16px 0 8px; font-size: 15px; color: {{downriver}}; }
 .so-meta { font-size: 14px; margin: 0 0 10px; line-height: 1.45; }
@@ -369,18 +386,20 @@ def _styles():
 .so-note.info { background: {{linen}}; color: {{downriver}}; }
 .so-findings { margin: 0; padding-left: 18px; }
 .so-findings li { margin: 4px 0; }
-.so-table-wrap { overflow-x: auto; }
+.so-table-wrap { overflow: auto; max-height: 520px; border: 1px solid {{hawkes}}; border-radius: 8px; }
 table.so { width: 100%; border-collapse: collapse; font-size: 13px; background: #ffffff; }
 table.so-wide { min-width: 960px; }
-table.so th, table.so td { text-align: left; padding: 8px 8px; border-bottom: 1px solid {{hawkes}}; vertical-align: top; }
-table.so th { font-size: 12px; color: {{downriver}}; }
+table.so th, table.so td { text-align: left; padding: 10px 12px; border-bottom: 1px solid {{hawkes}}; vertical-align: top; }
+table.so th { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: {{downriver}}; background: {{linen}}; position: sticky; top: 0; z-index: 1; }
+table.so tbody tr:hover td { background: {{hawkes}}; }
 table.so tr.so-flag td { background: {{linen}}; }
+.so-activity { max-width: 420px; word-break: break-word; }
 .so-sub { margin-top: 4px; font-size: 12px; }
-.so-pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; margin: 0 4px 4px 0; background: {{linen}}; }
-.so-pill.bad { color: {{vermillion}}; }
-.so-pill.warn { color: {{crusta}}; }
-.so-pill.ok { color: {{forest}}; }
-.so-pill.call { color: {{deep-copper}}; }
+.so-pill { display: inline-block; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; margin: 0 4px 4px 0; background: {{hawkes}}; color: {{downriver}}; }
+.so-pill.bad { background: {{vermillion}}; color: #ffffff; }
+.so-pill.warn { background: {{crusta}}; color: {{black-pearl}}; }
+.so-pill.ok { background: {{forest}}; color: #ffffff; }
+.so-pill.call { background: {{deep-copper}}; color: #ffffff; }
 .so-muted { color: {{downriver}}; opacity: 0.7; }
 .so-actions form { display: inline; margin: 0 6px 6px 0; }
 .so-btn { font: inherit; border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; background: {{downriver}}; color: #ffffff; }
@@ -389,7 +408,15 @@ table.so tr.so-flag td { background: {{linen}}; }
 .so-ok { color: {{forest}}; }
 .so-value { max-width: 320px; word-break: break-word; white-space: pre-wrap; }
 .so-filter { margin: 0 0 8px; font-size: 13px; }
-.so-filter input { font: inherit; color: {{black-pearl}}; border: 1px solid {{hawkes}}; border-radius: 6px; padding: 7px 9px; min-width: 16em; background: #ffffff; }
+.so-filter input, .so-search input { font: inherit; color: {{black-pearl}}; border: 1px solid {{hawkes}}; border-radius: 6px; padding: 7px 9px; min-width: 16em; background: #ffffff; }
+.so-search { position: relative; max-width: 36em; margin: 0 0 12px; }
+.so-search input { width: 100%; box-sizing: border-box; }
+.so-results { display: none; position: absolute; z-index: 5; left: 0; right: 0; max-height: 280px; overflow: auto; background: #ffffff; border: 1px solid {{hawkes}}; border-radius: 8px; margin-top: 4px; }
+.so-results.on { display: block; }
+.so-result { display: block; width: 100%; text-align: left; font: inherit; color: {{black-pearl}}; background: #ffffff; border: 0; border-bottom: 1px solid {{hawkes}}; padding: 8px 10px; cursor: pointer; }
+.so-result:hover, .so-result:focus { background: {{linen}}; }
+.so-result small { display: block; color: {{downriver}}; margin-top: 2px; }
+.so-empty { padding: 8px 10px; color: {{downriver}}; font-size: 13px; }
 code.so { font-size: 12px; color: {{downriver}}; }
 </style>
 """
@@ -399,7 +426,7 @@ code.so { font-size: 12px; color: {{downriver}}; }
 
 
 def _script():
-    return """
+    js = """
 <script>
 function soFilter(input, tableId) {
   var text = (input.value || '').toLowerCase();
@@ -408,9 +435,12 @@ function soFilter(input, tableId) {
   var bodies = table.getElementsByTagName('tbody');
   if (!bodies.length) return;
   var rows = bodies[0].getElementsByTagName('tr');
-  for (var i = 0; i < rows.length; i++) {
-    var name = (rows[i].getAttribute('data-name') || '').toLowerCase();
-    rows[i].style.display = name.indexOf(text) < 0 ? 'none' : '';
+  var filtering = text.length >= 2;
+  var i, name;
+  for (i = 0; i < rows.length; i++) {
+    name = (rows[i].getAttribute('data-name') || '').toLowerCase();
+    if (!filtering || name.indexOf(text) >= 0) rows[i].style.display = '';
+    else rows[i].style.display = 'none';
   }
 }
 function soPost(form) {
@@ -418,7 +448,11 @@ function soPost(form) {
   if (!msg) return true;
   return confirm(msg);
 }
-function soTab(id) {
+function soKnownTab(id) {
+  return !!document.getElementById('so-tab-' + id);
+}
+function soTab(id, keepHash) {
+  if (!soKnownTab(id)) return false;
   var panels = document.getElementsByClassName('so-panel');
   var tabs = document.getElementsByClassName('so-tab');
   var fields = document.getElementsByName('tab');
@@ -432,10 +466,159 @@ function soTab(id) {
     tabs[i].className = on ? 'so-tab on' : 'so-tab';
   }
   for (i = 0; i < fields.length; i++) fields[i].value = id;
+  if (!keepHash) {
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search + '#' + id);
+      } else {
+        window.location.hash = id;
+      }
+    } catch (err) {}
+  }
   return false;
 }
+function soTabFromHash() {
+  var hash = '';
+  try { hash = (window.location.hash || '').substring(1); } catch (err) { hash = ''; }
+  if (soKnownTab(hash)) soTab(hash, true);
+}
+if (window.addEventListener) window.addEventListener('hashchange', soTabFromHash);
+soTabFromHash();
+var soScriptUrl = '{{SCRIPT}}';
+var soOrgTimer = null;
+var soOrgReq = 0;
+function soTrim(text) {
+  var s = String(text || '');
+  while (s.charAt(0) === ' ') s = s.substring(1);
+  while (s.length && s.charAt(s.length - 1) === ' ') s = s.substring(0, s.length - 1);
+  return s;
+}
+function soEsc(text) {
+  return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function soHideOrgResults() {
+  var box = document.getElementById('so-org-results');
+  if (!box) return;
+  box.className = 'so-results';
+  box.innerHTML = '';
+}
+function soChooseOrg(id) {
+  var hidden = document.getElementById('so-org-id');
+  var form = document.getElementById('so-org-form');
+  if (!hidden || !form || !id) return;
+  hidden.value = String(id);
+  form.submit();
+}
+function soOrgClick(e) {
+  e = e || window.event;
+  var target = e.target || e.srcElement;
+  while (target && target.id !== 'so-org-results') {
+    if (target.getAttribute && target.getAttribute('data-id')) {
+      soChooseOrg(target.getAttribute('data-id'));
+      return;
+    }
+    target = target.parentNode;
+  }
+}
+function soRenderOrgs(items) {
+  var box = document.getElementById('so-org-results');
+  if (!box) return;
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="so-empty">No matching involvements.</div>';
+    box.className = 'so-results on';
+    return;
+  }
+  var html = '';
+  var i, item, meta;
+  for (i = 0; i < items.length; i++) {
+    item = items[i];
+    meta = [];
+    if (item.program) meta.push(item.program);
+    if (item.division) meta.push(item.division);
+    meta.push('Id ' + item.id);
+    if (!item.active) meta.push('Not active');
+    html += '<button type="button" class="so-result" data-id="' + item.id + '">';
+    html += '<strong>' + soEsc(item.name) + '</strong>';
+    html += '<small>' + soEsc(meta.join(' / ')) + '</small>';
+    html += '</button>';
+  }
+  box.innerHTML = html;
+  box.className = 'so-results on';
+}
+function soSearchOrgs(immediate) {
+  var input = document.getElementById('so-org-search');
+  var term = soTrim(input ? input.value : '');
+  clearTimeout(soOrgTimer);
+  if (term.length < 2) {
+    soHideOrgResults();
+    if (immediate) {
+      var shortBox = document.getElementById('so-org-results');
+      if (shortBox) {
+        shortBox.innerHTML = '<div class="so-empty">Type at least 2 characters.</div>';
+        shortBox.className = 'so-results on';
+      }
+    }
+    return;
+  }
+  var run = function() {
+    var reqId = ++soOrgReq;
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', soScriptUrl, true);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+    xhr.onload = function() {
+      if (reqId !== soOrgReq) return;
+      var data = null;
+      try { data = JSON.parse(xhr.responseText || ''); } catch (err) { data = null; }
+      var box = document.getElementById('so-org-results');
+      if (!box) return;
+      if (!data) {
+        box.innerHTML = '<div class="so-empty">Search returned an unreadable response.</div>';
+        box.className = 'so-results on';
+        return;
+      }
+      if (data.error) {
+        box.innerHTML = '<div class="so-empty">' + soEsc(data.error) + '</div>';
+        box.className = 'so-results on';
+        return;
+      }
+      soRenderOrgs(data);
+    };
+    xhr.onerror = function() {
+      var box = document.getElementById('so-org-results');
+      if (!box) return;
+      box.innerHTML = '<div class="so-empty">Could not search involvements.</div>';
+      box.className = 'so-results on';
+    };
+    xhr.send('ajax=true&action=searchinvolvement&term=' + encodeURIComponent(term));
+  };
+  if (immediate) run();
+  else soOrgTimer = setTimeout(run, 250);
+}
+(function() {
+  var input = document.getElementById('so-org-search');
+  if (!input) return;
+  input.oninput = function() { soSearchOrgs(false); };
+  input.onkeydown = function(e) {
+    e = e || window.event;
+    var key = e.keyCode || e.which;
+    if (key === 27) soHideOrgResults();
+    if (key === 13) {
+      if (e.preventDefault) e.preventDefault();
+      soSearchOrgs(true);
+      return false;
+    }
+  };
+  if (document.addEventListener) {
+    document.addEventListener('click', function(e) {
+      var target = e.target || e.srcElement;
+      var wrap = document.getElementById('so-org-wrap');
+      if (wrap && target && wrap.contains && !wrap.contains(target)) soHideOrgResults();
+    });
+  }
+})();
 </script>
 """
+    return js.replace('{{SCRIPT}}', SCRIPT_PATH)
 
 
 def _ext(href, label):
@@ -553,8 +736,14 @@ def _filter_attr(row):
     return _html(' '.join(bits))
 
 
+def _filter_box(table_id):
+    return ('<div class="so-filter"><label>Filter '
+            '<input type="text" placeholder="Type at least 2 characters" '
+            'onkeyup="soFilter(this, \'' + table_id + '\')" /></label></div>')
+
+
 def _login_table(rows, table_id):
-    html = '<div class="so-filter"><label>Filter <input type="text" onkeyup="soFilter(this, \'' + table_id + '\')" /></label></div>'
+    html = _filter_box(table_id)
     html += '<div class="so-table-wrap"><table class="so so-wide" id="' + table_id + '"><thead><tr>'
     html += '<th>Name</th><th>Username</th><th>People ID</th><th>Roles held</th><th>Last login</th>'
     html += '<th>IsApproved</th><th>IsLockedOut</th><th>MustChangePassword</th><th>MFAEnabled</th><th>Flags</th>'
@@ -1341,6 +1530,289 @@ def _is_privileged_name(name):
     return False
 
 
+def _signin_query(sql):
+    # {{IN}} is the privileged role list. The activity text is not user input.
+    in_sql, pairs = _named_params('R', PRIVILEGED_ROLES)
+    return _query(sql.replace('{{IN}}', in_sql), pairs)
+
+
+def _signin_counts():
+    rows = _query("""
+SELECT
+    ISNULL(SUM(CASE WHEN Activity LIKE 'Invalid log in%' THEN 1 ELSE 0 END), 0) AS InvalidCount,
+    ISNULL(SUM(CASE WHEN Activity LIKE 'Mobile: Failed password%' THEN 1 ELSE 0 END), 0) AS MobileFailCount,
+    ISNULL(SUM(CASE WHEN Activity LIKE 'ForgotPassword%' THEN 1 ELSE 0 END), 0) AS ResetCount
+FROM dbo.ActivityLog
+WHERE ActivityDate >= DATEADD(hour, -72, GETDATE())
+  AND (
+        Activity LIKE 'Invalid log in%'
+        OR Activity LIKE 'Mobile: Failed password%'
+        OR Activity LIKE 'ForgotPassword%'
+      )
+""")
+    if not rows:
+        return 0, 0, 0
+    row = rows[0]
+    return (
+        _i(_row(row, 'InvalidCount'), 0),
+        _i(_row(row, 'MobileFailCount'), 0),
+        _i(_row(row, 'ResetCount'), 0),
+    )
+
+
+def _signin_recent():
+    # Failed web sign-ins do not store UserId. The username is in the text.
+    return _query("""
+SELECT TOP 100
+    a.ActivityDate,
+    a.Activity,
+    a.PeopleId,
+    a.UserId,
+    a.ClientIp,
+    u.Username
+FROM dbo.ActivityLog a
+LEFT JOIN dbo.Users u ON u.UserId = a.UserId
+WHERE a.ActivityDate >= DATEADD(hour, -72, GETDATE())
+  AND (
+        a.Activity LIKE 'Invalid log in%'
+        OR a.Activity LIKE 'Mobile: Failed password%'
+        OR a.Activity LIKE 'ForgotPassword%'
+      )
+ORDER BY a.ActivityDate DESC
+""")
+
+
+def _privileged_signin_failures():
+    # Match the username stored on the login. Invalid sign-ins end with (username).
+    return _signin_query("""
+SELECT
+    u.UserId,
+    u.Username,
+    u.PeopleId,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), u.Username) AS DisplayName,
+    COUNT(*) AS Failures,
+    MAX(a.ActivityDate) AS LastFailure
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+INNER JOIN dbo.ActivityLog a
+    ON a.ActivityDate >= DATEADD(hour, -72, GETDATE())
+   AND (
+        (a.Activity LIKE 'Invalid log in%'
+            AND RIGHT(a.Activity, LEN(u.Username) + 2) = '(' + u.Username + ')')
+        OR a.Activity = 'Mobile: Failed password by ' + u.Username
+       )
+WHERE ISNULL(u.Username, '') <> ''
+  AND EXISTS (
+        SELECT 1
+        FROM dbo.UserRole ur
+        INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+        WHERE ur.UserId = u.UserId
+          AND r.RoleName IN ({{IN}})
+      )
+GROUP BY u.UserId, u.Username, u.PeopleId,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), u.Username)
+ORDER BY COUNT(*) DESC, u.Username
+""")
+
+
+def _privileged_multi_ip():
+    return _signin_query("""
+SELECT
+    u.UserId,
+    u.Username,
+    u.PeopleId,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), u.Username) AS DisplayName,
+    COUNT(DISTINCT a.ClientIp) AS UniqueIps,
+    COUNT(*) AS LoginCount,
+    MAX(a.ActivityDate) AS LastSeen,
+    STUFF((
+        SELECT ', ' + x.ClientIp
+        FROM (
+            SELECT DISTINCT a2.ClientIp
+            FROM dbo.ActivityLog a2
+            WHERE a2.UserId = u.UserId
+              AND a2.ActivityDate >= DATEADD(hour, -72, GETDATE())
+              AND a2.Activity LIKE 'User % logged in'
+              AND ISNULL(a2.ClientIp, '') <> ''
+        ) x
+        ORDER BY x.ClientIp
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, '') AS IpList
+FROM dbo.Users u
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+INNER JOIN dbo.ActivityLog a ON a.UserId = u.UserId
+WHERE a.ActivityDate >= DATEADD(hour, -72, GETDATE())
+  AND a.Activity LIKE 'User % logged in'
+  AND EXISTS (
+        SELECT 1
+        FROM dbo.UserRole ur
+        INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+        WHERE ur.UserId = u.UserId
+          AND r.RoleName IN ({{IN}})
+      )
+GROUP BY u.UserId, u.Username, u.PeopleId,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), u.Username)
+HAVING COUNT(DISTINCT a.ClientIp) > 1
+ORDER BY COUNT(DISTINCT a.ClientIp) DESC, u.Username
+""")
+
+
+def _signin_bundle():
+    invalid_n, mobile_n, reset_n = _signin_counts()
+    return {
+        'invalid': invalid_n,
+        'mobile': mobile_n,
+        'resets': reset_n,
+        'recent': _signin_recent(),
+        'priv_fail': _privileged_signin_failures(),
+        'multi_ip': _privileged_multi_ip(),
+    }
+
+
+def _activity_kind(text):
+    activity = _s(text)
+    if activity.startswith('Invalid log in'):
+        return 'Invalid sign-in'
+    if activity.startswith('Mobile: Failed password'):
+        return 'Mobile failed password'
+    if activity.startswith('ForgotPassword'):
+        return 'Password reset'
+    return 'Sign-in'
+
+
+def _kpi(label, value, subtitle, tab, tone):
+    html = '<button type="button" class="so-kpi ' + tone + '" onclick="soTab(\'' + tab + '\')">'
+    html += '<div class="so-kpi-label">' + _html(label) + '</div>'
+    html += '<div class="so-kpi-value">' + str(int(value)) + '</div>'
+    html += '<div class="so-kpi-sub">' + subtitle + '</div>'
+    html += '</button>'
+    return html
+
+
+def _home_kpis(data, items):
+    sign = data['signin']
+    flagged = 0
+    for row in data['privileged']:
+        if _login_flags(row):
+            flagged += 1
+    failed = sign['invalid'] + sign['mobile']
+    if items:
+        review_tone = 'bad'
+        review_sub = 'Items below need a look'
+    else:
+        review_tone = 'ok'
+        review_sub = 'Nothing is flagged'
+    if flagged:
+        priv_tone = 'warn'
+        priv_sub = _n(flagged, 'login is flagged', 'logins are flagged')
+    else:
+        priv_tone = 'ok'
+        priv_sub = 'None flagged'
+    if sign['priv_fail']:
+        fail_tone = 'bad'
+    elif failed:
+        fail_tone = 'warn'
+    else:
+        fail_tone = 'ok'
+    if sign['multi_ip']:
+        ip_tone = 'bad'
+    else:
+        ip_tone = 'ok'
+    html = '<div class="so-kpis">'
+    html += _kpi('Needs review', len(items), review_sub, 'home', review_tone)
+    html += _kpi('Privileged logins', len(data['privileged']), priv_sub, 'privileged', priv_tone)
+    html += _kpi('Failed sign-ins', failed, 'Invalid and mobile, 72 hours', 'signin', fail_tone)
+    html += _kpi('More than one address', len(sign['multi_ip']), 'Privileged logins, 72 hours', 'signin', ip_tone)
+    html += '</div>'
+    return html
+
+
+def _signin_section(sign):
+    failed = sign['invalid'] + sign['mobile']
+    html = '<div class="so-kpis">'
+    html += '<div class="so-kpi' + (' bad' if sign['invalid'] else ' ok') + '">'
+    html += '<div class="so-kpi-label">Invalid sign-ins</div>'
+    html += '<div class="so-kpi-value">' + str(sign['invalid']) + '</div>'
+    html += '<div class="so-kpi-sub">Web sign-in rejected, 72 hours</div></div>'
+    html += '<div class="so-kpi' + (' bad' if sign['mobile'] else ' ok') + '">'
+    html += '<div class="so-kpi-label">Mobile failed passwords</div>'
+    html += '<div class="so-kpi-value">' + str(sign['mobile']) + '</div>'
+    html += '<div class="so-kpi-sub">Mobile and check-in, 72 hours</div></div>'
+    html += '<div class="so-kpi' + (' warn' if sign['resets'] else ' ok') + '">'
+    html += '<div class="so-kpi-label">Password resets</div>'
+    html += '<div class="so-kpi-value">' + str(sign['resets']) + '</div>'
+    html += '<div class="so-kpi-sub">Reset requests, including ones that were sent</div></div>'
+    html += '</div>'
+    html += '<div class="so-card" id="signin"><h2>Sign-in activity</h2>'
+    html += '<p class="so-meta">The last 72 hours from the activity log. '
+    html += 'Invalid sign-ins and mobile failed passwords do not store a user id, so a privileged match uses the username in the text. '
+    html += 'Password resets are counted on their own. A reset is not a failed password. '
+    html += 'This page does not unlock an account and does not block an address. '
+    html += 'Lockout after repeated failures is in web.config and is not changed here.</p>'
+    html += '<h3>Privileged logins with a failed sign-in</h3>'
+    if not sign['priv_fail']:
+        html += '<p class="so-meta">No privileged login had an invalid sign-in or a mobile failed password in the last 72 hours.</p>'
+    else:
+        html += '<div class="so-table-wrap"><table class="so"><thead><tr>'
+        html += '<th>Name</th><th>Username</th><th>Failures</th><th>Last failure</th>'
+        html += '</tr></thead><tbody>'
+        for row in sign['priv_fail']:
+            html += '<tr class="so-flag">'
+            html += '<td>' + _name_cell(row) + '</td>'
+            html += '<td>' + _html(_row(row, 'Username')) + '</td>'
+            html += '<td>' + str(_i(_row(row, 'Failures'), 0)) + '</td>'
+            html += '<td>' + _html(_when(_row(row, 'LastFailure'))) + '</td></tr>'
+        html += '</tbody></table></div>'
+    html += '<h3>Privileged logins from more than one address</h3>'
+    html += '<p class="so-meta">Successful sign-ins only. A phone and an office computer will appear here, so this is a review list.</p>'
+    if not sign['multi_ip']:
+        html += '<p class="so-meta">No privileged login signed in from more than one address in the last 72 hours.</p>'
+    else:
+        html += '<div class="so-table-wrap"><table class="so"><thead><tr>'
+        html += '<th>Name</th><th>Username</th><th>Addresses</th><th>Sign-ins</th><th>Client addresses</th><th>Last sign-in</th>'
+        html += '</tr></thead><tbody>'
+        for row in sign['multi_ip']:
+            html += '<tr>'
+            html += '<td>' + _name_cell(row) + '</td>'
+            html += '<td>' + _html(_row(row, 'Username')) + '</td>'
+            html += '<td>' + str(_i(_row(row, 'UniqueIps'), 0)) + '</td>'
+            html += '<td>' + str(_i(_row(row, 'LoginCount'), 0)) + '</td>'
+            html += '<td class="so-activity">' + _html(_row(row, 'IpList')) + '</td>'
+            html += '<td>' + _html(_when(_row(row, 'LastSeen'))) + '</td></tr>'
+        html += '</tbody></table></div>'
+    html += '<h3>Recent activity</h3>'
+    html += '<p class="so-meta">' + _n(failed, 'failed sign-in', 'failed sign-ins')
+    html += ' and ' + _n(sign['resets'], 'password reset', 'password resets')
+    html += ' in 72 hours. The list shows the latest 100.</p>'
+    if not sign['recent']:
+        html += '<p class="so-meta">No invalid sign-ins, mobile failed passwords, or password resets in the last 72 hours.</p>'
+    else:
+        html += _filter_box('so-signin')
+        html += '<div class="so-table-wrap"><table class="so" id="so-signin"><thead><tr>'
+        html += '<th>When</th><th>Kind</th><th>Activity</th><th>Login</th><th>Address</th>'
+        html += '</tr></thead><tbody>'
+        for row in sign['recent']:
+            kind = _activity_kind(_row(row, 'Activity'))
+            username = _s(_row(row, 'Username'))
+            ip = _s(_row(row, 'ClientIp'))
+            pid = _i(_row(row, 'PeopleId'), 0)
+            pill = 'bad'
+            if kind == 'Password reset':
+                pill = 'warn'
+            html += '<tr data-name="' + _html(' '.join([kind, username, ip, _s(_row(row, 'Activity'))])) + '">'
+            html += '<td>' + _html(_when(_row(row, 'ActivityDate'))) + '</td>'
+            html += '<td><span class="so-pill ' + pill + '">' + _html(kind) + '</span></td>'
+            html += '<td class="so-activity">' + _html(_row(row, 'Activity')) + '</td>'
+            html += '<td>' + (_html(username) if username else '<span class="so-muted">Not stored</span>')
+            if pid > 0:
+                html += '<div class="so-sub">' + _ext('/Person2/' + str(pid), 'Person ' + str(pid)) + '</div>'
+            html += '</td>'
+            html += '<td>' + (_html(ip) if ip else '<span class="so-muted">None</span>') + '</td></tr>'
+        html += '</tbody></table></div>'
+    html += '</div>'
+    return html
+
+
 def _load_home():
     settings = _settings()
     present, batch_value = _setting_get(settings, 'MorningBatchUsername')
@@ -1359,6 +1831,7 @@ def _load_home():
         'batch_present': present,
         'batch_value': batch_value,
         'batch_users': batch_users,
+        'signin': _signin_bundle(),
     }
 
 
@@ -1375,6 +1848,11 @@ def _findings(data):
         items.append(('twofactor', _n(counts['mfa'], 'privileged login has two-factor off.', 'privileged logins have two-factor off.')))
     if counts['stale']:
         items.append(('stale', _n(counts['stale'], 'privileged login has no login in 90 days.', 'privileged logins have no login in 90 days.')))
+    sign = data['signin']
+    if sign['priv_fail']:
+        items.append(('signin', _n(len(sign['priv_fail']), 'privileged login had a failed sign-in in 72 hours.', 'privileged logins had a failed sign-in in 72 hours.')))
+    if sign['multi_ip']:
+        items.append(('signin', _n(len(sign['multi_ip']), 'privileged login signed in from more than one address in 72 hours.', 'privileged logins signed in from more than one address in 72 hours.')))
     for row in data['policy']:
         if not row['ok']:
             items.append(('policy', row['detail']))
@@ -1589,7 +2067,7 @@ def _content_section(rows, editors):
     if not rows:
         html += '<p class="so-meta">No SQL or Python content rows.</p>'
     else:
-        html += '<div class="so-filter"><label>Filter <input type="text" onkeyup="soFilter(this, \'so-content\')" /></label></div>'
+        html += _filter_box('so-content')
         html += '<div class="so-table-wrap"><table class="so" id="so-content"><thead><tr>'
         html += '<th>Name</th><th>Type</th><th>Archived</th><th>Starts with #Roles=</th><th>SQL gate</th><th>Action</th>'
         html += '</tr></thead><tbody>'
@@ -1828,14 +2306,322 @@ def _twofactor_section(rows, settings):
     return html
 
 
+def _like_piece(text):
+    # Keep % and _ as literal characters inside a LIKE pattern.
+    piece = _s(text)
+    piece = piece.replace('[', '[[]').replace('%', '[%]').replace('_', '[_]')
+    return piece
+
+
+def _json_text(val):
+    if val is None:
+        return ''
+    try:
+        if isinstance(val, unicode):
+            return val.encode('utf-8')
+    except:
+        pass
+    try:
+        return str(val)
+    except:
+        return ''
+
+
+def _json_quote(val):
+    text = _json_text(val)
+    text = text.replace('\\', '\\\\').replace('"', '\\"')
+    text = text.replace('\r', '\\r').replace('\n', '\\n').replace('\t', '\\t')
+    return '"' + text + '"'
+
+
+def _json_dump(obj):
+    if obj is None:
+        return 'null'
+    if obj is True or obj is False:
+        if obj:
+            return 'true'
+        return 'false'
+    if isinstance(obj, (int, long)):
+        return str(int(obj))
+    if isinstance(obj, dict):
+        parts = []
+        for key in obj:
+            parts.append(_json_quote(key) + ':' + _json_dump(obj[key]))
+        return '{' + ','.join(parts) + '}'
+    if isinstance(obj, (list, tuple)):
+        parts = []
+        for item in obj:
+            parts.append(_json_dump(item))
+        return '[' + ','.join(parts) + ']'
+    return _json_quote(obj)
+
+
+def _json_out(obj):
+    print _json_dump(obj)
+
+
+def _search_involvements(term):
+    # Active involvements sort first. A typed id matches that involvement exactly.
+    text = _s(term)
+    if len(text) < 2:
+        return []
+    if len(text) > 80:
+        text = text[:80]
+    sql = """
+SELECT TOP 25
+    o.OrganizationId,
+    o.OrganizationName,
+    ISNULL(d.Name, '') AS DivisionName,
+    ISNULL(p.Name, '') AS ProgramName,
+    CASE WHEN o.OrganizationStatusId = 30 THEN 1 ELSE 0 END AS IsActive
+FROM dbo.Organizations o
+LEFT JOIN dbo.Division d ON d.Id = o.DivisionId
+LEFT JOIN dbo.Program p ON p.Id = d.ProgId
+WHERE o.OrganizationName LIKE @Like
+   OR CAST(o.OrganizationId AS varchar(20)) = @Exact
+ORDER BY
+    CASE WHEN o.OrganizationStatusId = 30 THEN 0 ELSE 1 END,
+    CASE WHEN o.OrganizationName LIKE @Starts THEN 0 ELSE 1 END,
+    o.OrganizationName
+"""
+    rows = _query(sql, [
+        ('Like', '%' + _like_piece(text) + '%'),
+        ('Starts', _like_piece(text) + '%'),
+        ('Exact', text),
+    ])
+    found = []
+    for row in rows:
+        found.append({
+            'id': _i(_row(row, 'OrganizationId'), 0),
+            'name': _s(_row(row, 'OrganizationName')),
+            'division': _s(_row(row, 'DivisionName')),
+            'program': _s(_row(row, 'ProgramName')),
+            'active': _i(_row(row, 'IsActive'), 0),
+        })
+    return found
+
+
+def _org_by_id(org_id):
+    if org_id <= 0:
+        return None
+    rows = _query("""
+SELECT TOP 1
+    o.OrganizationId,
+    o.OrganizationName,
+    o.OrganizationStatusId,
+    o.LimitToRole,
+    o.LeaderName,
+    ISNULL(d.Name, '') AS DivisionName,
+    ISNULL(p.Name, '') AS ProgramName
+FROM dbo.Organizations o
+LEFT JOIN dbo.Division d ON d.Id = o.DivisionId
+LEFT JOIN dbo.Program p ON p.Id = d.ProgId
+WHERE o.OrganizationId = CAST(@OrgId AS int)
+""", [('OrgId', int(org_id))])
+    if not rows:
+        return None
+    return rows[0]
+
+
+def _role_id_by_name(name):
+    text = _s(name)
+    if not text:
+        return 0
+    rows = _query(
+        "SELECT TOP 1 RoleId FROM dbo.Roles WHERE RoleName = @RoleName",
+        [('RoleName', text)])
+    if not rows:
+        return 0
+    return _i(_row(rows[0], 'RoleId'), 0)
+
+
+def _involvement_logins(org_id):
+    where_sql = """
+EXISTS (
+    SELECT 1
+    FROM dbo.OrganizationMembers om
+    INNER JOIN dbo.Users uu ON uu.PeopleId = om.PeopleId
+    WHERE uu.UserId = u.UserId
+      AND om.OrganizationId = CAST(@OrgId AS int)
+      AND om.InactiveDate IS NULL
+      AND ISNULL(om.Pending, 0) = 0
+)
+"""
+    return _login_rows(where_sql, [('OrgId', int(org_id))], 'u.Username', 500)
+
+
+def _involvement_member_meta(org_id):
+    rows = _query("""
+SELECT
+    u.UserId,
+    mt.Description AS MemberType,
+    CASE WHEN ISNULL(mt.AttendanceTypeId, 0) = 10 THEN 1 ELSE 0 END AS IsLeader
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.Users u ON u.PeopleId = om.PeopleId
+LEFT JOIN dbo.MemberType mt ON mt.Id = om.MemberTypeId
+WHERE om.OrganizationId = CAST(@OrgId AS int)
+  AND om.InactiveDate IS NULL
+  AND ISNULL(om.Pending, 0) = 0
+""", [('OrgId', int(org_id))])
+    found = {}
+    for row in rows:
+        found[_i(_row(row, 'UserId'), 0)] = row
+    return found
+
+
+def _members_without_login(org_id):
+    rows = _query("""
+SELECT COUNT(*) AS MemberCount
+FROM dbo.OrganizationMembers om
+WHERE om.OrganizationId = CAST(@OrgId AS int)
+  AND om.InactiveDate IS NULL
+  AND ISNULL(om.Pending, 0) = 0
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.Users u WHERE u.PeopleId = om.PeopleId
+  )
+""", [('OrgId', int(org_id))])
+    if not rows:
+        return 0
+    return _i(_row(rows[0], 'MemberCount'), 0)
+
+
+def _involvement_section():
+    org_id = _i(_form_val('orgid'), 0)
+    chosen = ''
+    html = '<div class="so-card" id="involvement"><h2>Lookup by involvement</h2>'
+    html += '<p class="so-meta">Type at least 2 characters. Matches appear as you type. '
+    html += 'Click a result to list current members who have a login, and the privileged roles on those logins. '
+    html += 'Pending and inactive members are left out. This does not change the involvement.</p>'
+    html += '<div class="so-search" id="so-org-wrap">'
+    html += '<label for="so-org-search">Involvement</label><br />'
+    if org_id > 0:
+        org = _org_by_id(org_id)
+        if org is not None:
+            chosen = _s(_row(org, 'OrganizationName'))
+    else:
+        org = None
+    html += '<input id="so-org-search" type="text" autocomplete="off" '
+    html += 'placeholder="Type at least 2 characters" value="' + _html(chosen) + '" />'
+    html += '<div id="so-org-results" class="so-results" onclick="soOrgClick(event)"></div>'
+    html += '</div>'
+    html += '<form id="so-org-form" method="get" action="' + SCRIPT_PATH + '">'
+    html += '<input type="hidden" name="tab" value="involvement" />'
+    html += '<input type="hidden" name="orgid" id="so-org-id" value="" />'
+    html += '</form>'
+    if org_id <= 0:
+        html += '</div>'
+        return html
+    if org is None:
+        html += '<p class="so-meta">That involvement does not exist.</p></div>'
+        return html
+    name = _s(_row(org, 'OrganizationName'))
+    program = _s(_row(org, 'ProgramName'))
+    division = _s(_row(org, 'DivisionName'))
+    limit_role = _s(_row(org, 'LimitToRole'))
+    leader = _s(_row(org, 'LeaderName'))
+    active = _i(_row(org, 'OrganizationStatusId'), 0) == 30
+    html += '<h3>' + _ext('/Org/' + str(org_id), _html(name)) + '</h3>'
+    html += '<p class="so-meta">Involvement id ' + str(org_id)
+    if program:
+        html += ' &middot; ' + _html(program)
+    if division:
+        html += ' &middot; ' + _html(division)
+    if active:
+        html += ' &middot; Active'
+    else:
+        html += ' &middot; Not active'
+    html += '</p>'
+    if limit_role:
+        role_id = _role_id_by_name(limit_role)
+        html += '<p class="so-meta">Only the role '
+        if role_id > 0:
+            html += _role_anchor(role_id, limit_role)
+        else:
+            html += _html(limit_role)
+        html += ' can open this involvement.</p>'
+    else:
+        html += '<p class="so-meta">No role limit is stored on this involvement.</p>'
+    if leader:
+        html += '<p class="so-meta">Listed leader: ' + _html(leader) + '.</p>'
+    missing = _members_without_login(org_id)
+    html += '<p class="so-meta">' + _n(missing, 'current member has no login.', 'current members have no login.') + '</p>'
+    rows = _involvement_logins(org_id)
+    meta = _involvement_member_meta(org_id)
+
+    def _member_key(row):
+        uid = _i(_row(row, 'UserId'), 0)
+        info = meta.get(uid)
+        is_leader = 0
+        if info is not None and _i(_row(info, 'IsLeader'), 0) == 1:
+            is_leader = 1
+        privileged = 0
+        if _s(_row(row, 'PrivilegedRoles')):
+            privileged = 1
+        return (-is_leader, -privileged, _s(_row(row, 'DisplayName')).lower(), _s(_row(row, 'Username')).lower())
+
+    rows.sort(key=_member_key)
+    if not rows:
+        html += '<p class="so-meta">No current member has a login.</p></div>'
+        return html
+    html += '<p class="so-meta">' + _n(len(rows), 'login belongs to a current member.', 'logins belong to current members.')
+    if len(rows) >= 500:
+        html += ' Showing the first 500.'
+    html += ' Leaders are member types whose attendance type is leader.</p>'
+    html += _filter_box('so-org-members')
+    html += '<div class="so-table-wrap"><table class="so so-wide" id="so-org-members"><thead><tr>'
+    html += '<th>Name</th><th>Username</th><th>Member type</th><th>Roles held</th><th>Last login</th><th>Flags</th>'
+    html += '</tr></thead><tbody>'
+    for row in rows:
+        uid = _i(_row(row, 'UserId'), 0)
+        info = meta.get(uid)
+        member_type = ''
+        is_leader = False
+        if info is not None:
+            member_type = _s(_row(info, 'MemberType'))
+            is_leader = _i(_row(info, 'IsLeader'), 0) == 1
+        flags = _login_flags(row)
+        klass = ''
+        if flags:
+            klass = ' class="bad"'
+        html += '<tr' + klass + ' data-name="' + _filter_attr(row) + ' ' + _html(member_type) + '">'
+        html += '<td>' + _name_cell(row) + '</td>'
+        html += '<td>' + _html(_row(row, 'Username')) + '</td>'
+        html += '<td>' + _html(member_type)
+        if is_leader:
+            html += ' <span class="so-pill call">Leader</span>'
+        html += '</td>'
+        html += '<td>' + _role_links(_row(row, 'PrivilegedRoles')) + '</td>'
+        html += '<td>' + _login_when(row) + '</td>'
+        html += '<td>' + _flags_cell(flags) + '</td></tr>'
+    html += '</tbody></table></div></div>'
+    return html
+
+
+def _ajax():
+    if not _is_admin():
+        _json_out({'error': 'Admin role is required.'})
+        return
+    action = _form_val('action')
+    if action != 'searchinvolvement':
+        _json_out({'error': 'Unknown search.'})
+        return
+    try:
+        _json_out(_search_involvements(_form_val('term')))
+    except Exception, ex:
+        _json_out({'error': _ex_msg(ex)})
+
+
 def _home_page():
     data = _load_home()
     batch_name = ''
     if data['batch_present']:
         batch_name = data['batch_value']
+    items = _findings(data)
     html = _tab_bar()
-    html += _panel('home', _finding_list(_findings(data)))
+    html += _panel('home', _home_kpis(data, items) + _finding_list(items))
+    html += _panel('involvement', _involvement_section())
     html += _panel('privileged', _privileged_section(data['privileged']))
+    html += _panel('signin', _signin_section(data['signin']))
     html += _panel('stale', _stale_section(data['privileged'], batch_name))
     html += _panel('twofactor', _twofactor_section(data['privileged'], data['settings']))
     html += _panel('policy', _policy_section(data['policy']))
@@ -1847,14 +2633,14 @@ def _home_page():
 
 
 def _tab_bar():
-    html = '<div class="so-tabs">'
+    html = '<div class="so-tabs-bar"><div class="so-tabs">'
     for key, label in TABS:
         klass = 'so-tab'
         if key == CURRENT_TAB:
             klass += ' on'
         html += '<button type="button" class="' + klass + '" id="so-tab-' + key + '" onclick="soTab(\'' + key + '\')">'
         html += _html(label) + '</button>'
-    html += '</div>'
+    html += '</div></div>'
     return html
 
 
@@ -1938,7 +2724,7 @@ def _person_page(user_id):
 
 def _head():
     html = '<div class="so-head"><h1>Security overview</h1>'
-    html += '<p>Church-controlled logins, password rules, special content, and access tokens. '
+    html += '<p>Church-controlled logins, sign-in activity, password rules, special content, access tokens, and involvement lookup. '
     html += 'This tool does not change roles or passwords, and it does not turn two-factor on. '
     html += 'It can email a setup notice and clear a two-factor opt-out. '
     html += 'Logins are not merged or deleted here.</p>'
@@ -1986,32 +2772,35 @@ def _error_page(ex):
 model.Header = 'Security overview'
 model.Title = 'Security overview'
 
-try:
-    _bind_script_path()
-    if not _is_admin():
-        _show(_styles() + '<div class="so-root"><div class="so-note bad">Admin role is required.</div></div>')
-    else:
-        notice = ''
-        error = ''
-        action = ''
-        if _is_post():
-            action = _form_val('action')
-        if action == 'notify2fa':
-            notice, error = _notify_mfa(_requested_user_id())
-        elif action == 'notify2faall':
-            notice, error = _notify_mfa_all()
-        elif action == 'clear2faoptout':
-            notice, error = _clear_mfa_optout(_requested_user_id())
-        elif action:
-            error = 'This page does not change roles or passwords, and it does not turn two-factor on for someone.'
-        _bind_tab()
-        view = _view()
-        if view == 'role':
-            body = _role_page(_requested_role_id())
-        elif view == 'person':
-            body = _person_page(_requested_user_id())
+if _form_val('ajax').lower() == 'true':
+    _ajax()
+else:
+    try:
+        _bind_script_path()
+        if not _is_admin():
+            _show(_styles() + '<div class="so-root"><div class="so-note bad">Admin role is required.</div></div>')
         else:
-            body = _home_page()
-        _show(_page(notice, error, body))
-except Exception, ex:
-    _show(_error_page(ex))
+            notice = ''
+            error = ''
+            action = ''
+            if _is_post():
+                action = _form_val('action')
+            if action == 'notify2fa':
+                notice, error = _notify_mfa(_requested_user_id())
+            elif action == 'notify2faall':
+                notice, error = _notify_mfa_all()
+            elif action == 'clear2faoptout':
+                notice, error = _clear_mfa_optout(_requested_user_id())
+            elif action:
+                error = 'This page does not change roles or passwords, and it does not turn two-factor on for someone.'
+            _bind_tab()
+            view = _view()
+            if view == 'role':
+                body = _role_page(_requested_role_id())
+            elif view == 'person':
+                body = _person_page(_requested_user_id())
+            else:
+                body = _home_page()
+            _show(_page(notice, error, body))
+    except Exception, ex:
+        _show(_error_page(ex))

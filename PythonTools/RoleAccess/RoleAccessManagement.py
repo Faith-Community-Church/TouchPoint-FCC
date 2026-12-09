@@ -1,7 +1,9 @@
 #Roles=Admin
-# Script: RoleAccess.py
+# Script: RoleAccessManagement.py
 # Purpose: Bird's-eye view of TouchPoint logins and roles, with grant, remove,
-#   and bulk updates for existing logins.
+#   and bulk updates for existing logins. Search people and involvements
+#   as you type (2 characters). An involvement lists current members and
+#   the roles on their logins.
 # Author: Jake Pierson
 # Date: 2026-11-13
 #
@@ -260,13 +262,25 @@ def _link_empty():
     return SCRIPT_PATH + '/empty'
 
 
+def _link_org(org_id):
+    return SCRIPT_PATH + '/org/' + str(int(org_id))
+
+
+def _requested_org_id():
+    if _form_val('p1') == 'org':
+        oid = _i(_form_val('p2'), 0)
+        if oid > 0:
+            return oid
+    return _i(_form_val('orgid'), 0)
+
+
 def _view():
     # /PyScriptForm/Name/role/12 sets p1=role and p2=12. Forms also post view=.
     p1 = _form_val('p1')
-    if p1 in ('role', 'person', 'empty'):
+    if p1 in ('role', 'person', 'empty', 'org'):
         return p1
     v = _form_val('view')
-    if v in ('role', 'person', 'empty'):
+    if v in ('role', 'person', 'empty', 'org'):
         return v
     return 'home'
 
@@ -394,8 +408,12 @@ table.ra th { font-size: 12px; letter-spacing: .02em; color: {{downriver}}; }
 .ra-results li { margin: 2px 0; }
 .ra-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 12px; }
 .ra-checks label { min-width: 220px; font-size: 14px; }
-.ra-filter { margin: 0 0 10px; }
-.ra-filter input { font: inherit; border: 1px solid #cfcabb; border-radius: 6px; padding: 7px 9px; min-width: 16em; }
+.ra-filter { margin: 0 0 10px; position: relative; }
+.ra-filter input, .ra-field input { font: inherit; border: 1px solid #cfcabb; border-radius: 6px; padding: 7px 9px; min-width: 16em; }
+.ra-suggest { margin-top: 8px; border: 1px solid #e4e2d6; border-radius: 8px; background: #fff; max-height: 280px; overflow: auto; }
+.ra-suggest a { display: block; padding: 8px 12px; border-bottom: 1px solid #eee; color: {{black-pearl}}; text-decoration: none; }
+.ra-suggest a:hover { background: {{hawkes}}; }
+.ra-suggest .sub { display: block; color: #667; font-size: 12px; margin-top: 2px; }
 </style>
 """
     for key in BRAND.keys():
@@ -404,7 +422,7 @@ table.ra th { font-size: 12px; letter-spacing: .02em; color: {{downriver}}; }
 
 
 def _script():
-    return """
+    js = """
 <script>
 function raCount(cls) {
   var boxes = document.getElementsByClassName(cls);
@@ -466,28 +484,74 @@ function raNoEnter(e) {
   }
   return true;
 }
+function raQuery(raw) {
+  return (raw || '').replace(/^\\s+|\\s+$/g, '');
+}
+function raReady(raw) {
+  var text = raQuery(raw);
+  if (text.length >= 2) return text;
+  return '';
+}
 function raFilter(input, tableId) {
-  var q = (input.value || '').toLowerCase();
+  var q = raReady(input.value).toLowerCase();
   var table = document.getElementById(tableId);
   if (!table) return;
   var rows = table.getElementsByTagName('tr');
   for (var i = 1; i < rows.length; i++) {
     var t = (rows[i].getAttribute('data-name') || '').toLowerCase();
-    rows[i].style.display = t.indexOf(q) < 0 ? 'none' : '';
+    rows[i].style.display = q && t.indexOf(q) < 0 ? 'none' : '';
   }
 }
 function raFilterLabels(input, boxId) {
-  var q = (input.value || '').toLowerCase();
+  var q = raReady(input.value).toLowerCase();
   var box = document.getElementById(boxId);
   if (!box) return;
   var labels = box.getElementsByTagName('label');
   for (var i = 0; i < labels.length; i++) {
     var t = (labels[i].getAttribute('data-name') || '').toLowerCase();
-    labels[i].style.display = t.indexOf(q) < 0 ? 'none' : '';
+    labels[i].style.display = q && t.indexOf(q) < 0 ? 'none' : '';
   }
 }
+var RA_PATH = '__RA_PATH__';
+function raFetch(kind, text, roleId, box) {
+  var seq = (box._seq || 0) + 1;
+  box._seq = seq;
+  var body = 'ajax=1&kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(text);
+  if (roleId) body += '&roleid=' + encodeURIComponent(roleId);
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', RA_PATH, true);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+  xhr.onreadystatechange = function() {
+    if (xhr.readyState !== 4 || box._seq !== seq) return;
+    box.innerHTML = xhr.status === 200 ? xhr.responseText : '<p class="ra-meta">Search failed.</p>';
+  };
+  xhr.send(body);
+}
+function raBindLive(input, boxId, kind) {
+  if (!input) return;
+  input.oninput = function() {
+    var box = document.getElementById(boxId);
+    if (!box) return;
+    var text = raReady(input.value);
+    if (input._raTimer) clearTimeout(input._raTimer);
+    if (!text) {
+      box.innerHTML = '';
+      return;
+    }
+    input._raTimer = setTimeout(function() {
+      raFetch(kind, text, input.getAttribute('data-roleid') || '', box);
+    }, 250);
+  };
+}
+function raInitLive() {
+  raBindLive(document.getElementById('ra-find-person'), 'ra-people-live', 'people');
+  raBindLive(document.getElementById('ra-find-org'), 'ra-org-live', 'orgs');
+  raBindLive(document.getElementById('ra-find-grant'), 'ra-grant-live', 'grant');
+}
+raInitLive();
 </script>
 """
+    return js.replace('__RA_PATH__', SCRIPT_PATH)
 
 
 def _self_user_id():
@@ -660,6 +724,106 @@ WHERE u.Username LIKE @Like
 ORDER BY DisplayName, u.Username, u.UserId
 """, [('Like', _like_term(term)), ('Exact', term), ('RoleId', role_id if role_id > 0 else 0)])
     return rows
+
+
+def _search_orgs(text):
+    term = _s(text)[:80]
+    # Active involvements match the name. An id match also finds an inactive one.
+    return _query("""
+SELECT TOP 20
+    o.OrganizationId,
+    o.OrganizationName,
+    o.OrganizationStatusId,
+    d.Name AS DivisionName,
+    g.Name AS ProgramName
+FROM dbo.Organizations o
+LEFT JOIN dbo.Division d ON d.Id = o.DivisionId
+LEFT JOIN dbo.Program g ON g.Id = d.ProgId
+WHERE (
+        o.OrganizationStatusId = 30
+        AND o.OrganizationName LIKE @Like
+      )
+   OR CAST(o.OrganizationId AS varchar(20)) = @Exact
+ORDER BY o.OrganizationName, o.OrganizationId
+""", [('Like', _like_term(term)), ('Exact', term)])
+
+
+def _load_org(org_id):
+    if org_id <= 0:
+        return None
+    rows = _query("""
+SELECT TOP 1
+    o.OrganizationId,
+    o.OrganizationName,
+    o.OrganizationStatusId,
+    d.Name AS DivisionName,
+    g.Name AS ProgramName
+FROM dbo.Organizations o
+LEFT JOIN dbo.Division d ON d.Id = o.DivisionId
+LEFT JOIN dbo.Program g ON g.Id = d.ProgId
+WHERE o.OrganizationId = CAST(@OrgId AS int)
+""", [('OrgId', org_id)])
+    if not rows:
+        return None
+    return rows[0]
+
+
+def _org_members(org_id):
+    total_rows = _query("""
+SELECT COUNT(*) AS Cnt
+FROM dbo.OrganizationMembers om
+WHERE om.OrganizationId = CAST(@OrgId AS int)
+  AND om.InactiveDate IS NULL
+  AND ISNULL(om.Pending, 0) = 0
+""", [('OrgId', org_id)])
+    total = _i(_row(total_rows[0], 'Cnt'), 0) if total_rows else 0
+    rows = _query("""
+SELECT TOP """ + str(BATCH_CAP) + """
+    p.PeopleId,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), p.Name, '') AS DisplayName,
+    u.UserId,
+    u.Username,
+    CASE WHEN ISNULL(u.IsApproved, 0) = 1 THEN 1 ELSE 0 END AS IsApproved,
+    CASE WHEN ISNULL(u.IsLockedOut, 0) = 1 THEN 1 ELSE 0 END AS IsLockedOut,
+    CASE WHEN u.UserId IS NULL THEN NULL ELSE STUFF((
+        SELECT ', ' + r.RoleName
+        FROM dbo.UserRole ur
+        INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+        WHERE ur.UserId = u.UserId
+        ORDER BY r.RoleName
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, '') END AS RoleList
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People p ON p.PeopleId = om.PeopleId
+LEFT JOIN dbo.Users u ON u.PeopleId = p.PeopleId
+WHERE om.OrganizationId = CAST(@OrgId AS int)
+  AND om.InactiveDate IS NULL
+  AND ISNULL(om.Pending, 0) = 0
+ORDER BY DisplayName, p.PeopleId, u.UserId
+""", [('OrgId', org_id)])
+    return rows, total
+
+
+def _org_suggest_html(rows):
+    if not rows:
+        return '<p class="ra-meta">No involvements matched.</p>'
+    html = '<div class="ra-suggest">'
+    for row in rows:
+        oid = _i(_row(row, 'OrganizationId'), 0)
+        bits = []
+        program = _s(_row(row, 'ProgramName'))
+        division = _s(_row(row, 'DivisionName'))
+        if program:
+            bits.append(program)
+        if division:
+            bits.append(division)
+        bits.append('#' + str(oid))
+        if _i(_row(row, 'OrganizationStatusId'), 0) != 30:
+            bits.append('Inactive')
+        html += '<a href="' + _link_org(oid) + '">' + _html(_row(row, 'OrganizationName'))
+        html += '<span class="sub">' + _html(' · '.join(bits)) + '</span></a>'
+    html += '</div>'
+    return html
 
 
 def _empty_logins():
@@ -1061,18 +1225,26 @@ def _user_table(rows, box_class, protect_id=0, show_roles=False):
 def _home(stats, roles, find, matches):
     html = '<div class="ra-card">'
     html += '<h2>Find a person</h2>'
-    html += '<p class="ra-meta">Search shows the roles on each login. Open a name to add or remove roles for that person.</p>'
-    html += '<form method="get" action="' + SCRIPT_PATH + '">'
+    html += '<p class="ra-meta">Type at least 2 characters. Results list the roles on each login. Open a name to add or remove roles.</p>'
     html += '<div class="ra-row">'
-    html += '<label class="ra-field">Name, username, or id<input name="q" value="' + _html(find) + '" placeholder="Smith, jsmith, or 12345" /></label>'
-    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
-    html += '</div></form>'
+    html += '<label class="ra-field">Name, username, or id'
+    html += '<input id="ra-find-person" type="text" autocomplete="off" value="' + _html(find) + '" placeholder="Smith, jsmith, or 12345" /></label>'
+    html += '</div>'
+    html += '<div id="ra-people-live">'
     if find:
         if not matches:
             html += '<p class="ra-meta">No logins matched.</p>'
         else:
             html += '<p class="ra-meta">' + str(len(matches)) + ' login' + ('' if len(matches) == 1 else 's') + '.</p>'
             html += _user_table(matches, '', 0, True)
+    html += '</div></div>'
+    html += '<div class="ra-card">'
+    html += '<h2>Find an involvement</h2>'
+    html += '<p class="ra-meta">Type at least 2 characters of the involvement name, or its number. Open one to see who is enrolled and which roles those logins hold.</p>'
+    html += '<div class="ra-row">'
+    html += '<label class="ra-field">Involvement<input id="ra-find-org" type="text" autocomplete="off" placeholder="Awana, choir, or 1234" /></label>'
+    html += '</div>'
+    html += '<div id="ra-org-live"></div>'
     html += '</div>'
     html += '<div class="ra-tiles">'
     html += '<div class="ra-tile"><b>' + str(stats['logins']) + '</b><span>Logins</span></div>'
@@ -1081,8 +1253,8 @@ def _home(stats, roles, find, matches):
     html += '</div>'
     html += '<div class="ra-card">'
     html += '<h2>Roles</h2>'
-    html += '<p class="ra-meta">Open a role to see who has it. From that list you can remove it in bulk, or grant it to other people.</p>'
-    html += '<div class="ra-filter"><input type="text" placeholder="Filter roles" onkeyup="raFilter(this, \'ra-roles\')" /></div>'
+    html += '<p class="ra-meta">Open a role to see who has it. From that list you can remove it in bulk, or grant it to other people. The filter starts after 2 characters.</p>'
+    html += '<div class="ra-filter"><input type="text" placeholder="Filter roles" oninput="raFilter(this, \'ra-roles\')" /></div>'
     html += '<div class="ra-table-wrap"><table class="ra" id="ra-roles"><thead><tr>'
     html += '<th>Role</th><th>Logins</th></tr></thead><tbody>'
     for row in roles:
@@ -1123,7 +1295,7 @@ def _role_page(role, members, member_total, matches, q, roles, self_id):
         html += '<input type="hidden" name="action" value="revoke" />'
         html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
         html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
-        html += '<div class="ra-filter"><input type="text" placeholder="Filter people" onkeyup="raFilter(this, \'ra-mem-table\')" onkeydown="return raNoEnter(event)" /></div>'
+        html += '<div class="ra-filter"><input type="text" placeholder="Filter people" oninput="raFilter(this, \'ra-mem-table\')" onkeydown="return raNoEnter(event)" /></div>'
         html += _user_table(members, 'ra-mem', protect_id)
         html += '<div class="ra-actions" style="margin-top:12px">'
         html += '<button type="submit" class="ra-btn ra-btn-danger">Remove from selected</button>'
@@ -1134,27 +1306,24 @@ def _role_page(role, members, member_total, matches, q, roles, self_id):
     if blocked:
         html += '<p class="ra-meta">Grant this role on <a href="/Users" target="_blank" rel="noopener">Manage Users</a>.</p>'
     else:
-        html += '<form method="get" action="' + SCRIPT_PATH + '">'
-        html += '<input type="hidden" name="view" value="role" />'
-        html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+        html += '<p class="ra-meta">Type at least 2 characters. People who already have the role are marked and cannot be selected.</p>'
         html += '<div class="ra-row">'
-        html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
-        html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
-        html += '</div></form>'
+        html += '<label class="ra-field">Find a login<input id="ra-find-grant" data-roleid="' + str(rid) + '" type="text" autocomplete="off" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
+        html += '</div>'
+        html += '<form method="post" action="' + SCRIPT_PATH + '" style="margin-top:12px" data-role="' + _html(name) + '" onsubmit="return raGrant(\'ra-has\', this.getAttribute(\'data-role\'));">'
+        html += '<input type="hidden" name="view" value="role" />'
+        html += '<input type="hidden" name="action" value="grant" />'
+        html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
+        html += '<div id="ra-grant-live">'
         if q:
             if not matches:
                 html += '<p class="ra-meta">No logins matched.</p>'
             else:
-                html += '<form method="post" action="' + SCRIPT_PATH + '" style="margin-top:12px" data-role="' + _html(name) + '" onsubmit="return raGrant(\'ra-has\', this.getAttribute(\'data-role\'));">'
-                html += '<input type="hidden" name="view" value="role" />'
-                html += '<input type="hidden" name="action" value="grant" />'
-                html += '<input type="hidden" name="roleid" value="' + str(rid) + '" />'
-                html += '<input type="hidden" name="q" value="' + _html(q) + '" />'
-                html += '<p class="ra-meta">People who already have the role are marked and cannot be selected.</p>'
                 html += _user_table(matches, 'ra-has')
-                html += '<div class="ra-actions" style="margin-top:12px">'
-                html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
-                html += '</div></form>'
+        html += '</div>'
+        html += '<div class="ra-actions" style="margin-top:12px">'
+        html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
+        html += '</div></form>'
         html += '<form method="post" action="' + SCRIPT_PATH + '" style="margin-top:16px" data-role="' + _html(name) + '" onsubmit="return raGrantFrom(this.fromroleid, this.getAttribute(\'data-role\'));">'
         html += '<input type="hidden" name="view" value="role" />'
         html += '<input type="hidden" name="action" value="grantfrom" />'
@@ -1180,7 +1349,7 @@ def _role_page(role, members, member_total, matches, q, roles, self_id):
 
 
 def _role_checks(rows, box_class, box_id, disable_blocked, disable_admin, self_holds_admin):
-    html = '<div class="ra-filter"><input type="text" placeholder="Filter roles" onkeyup="raFilterLabels(this, \'' + box_id + '\')" onkeydown="return raNoEnter(event)" /></div>'
+    html = '<div class="ra-filter"><input type="text" placeholder="Filter roles" oninput="raFilterLabels(this, \'' + box_id + '\')" onkeydown="return raNoEnter(event)" /></div>'
     html += '<div class="ra-checks" id="' + box_id + '">'
     for row in rows:
         rid = _i(_row(row, 'RoleId'), 0)
@@ -1204,18 +1373,13 @@ def _role_checks(rows, box_class, box_id, disable_blocked, disable_admin, self_h
 
 def _person_page(user, held, roles, q, self_id):
     html = '<div class="ra-card">'
-    html += '<form method="get" action="' + SCRIPT_PATH + '">'
-    html += '<input type="hidden" name="view" value="person" />'
+    html += '<p class="ra-meta">Type at least 2 characters.</p>'
     html += '<div class="ra-row">'
-    html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
-    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
-    html += '</div></form>'
+    html += '<label class="ra-field">Find a login<input id="ra-find-person" type="text" autocomplete="off" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
+    html += '</div>'
+    html += '<div id="ra-people-live"></div>'
     html += '</div>'
     if user is None:
-        if q:
-            html += '<div class="ra-card"><p class="ra-meta">No logins matched. Search stays on this page until you open one.</p></div>'
-        else:
-            html += '<div class="ra-card"><p class="ra-meta">Search by name, username, people id, or user id.</p></div>'
         return html
 
     uid = _i(_row(user, 'UserId'), 0)
@@ -1268,15 +1432,17 @@ def _person_page(user, held, roles, q, self_id):
 
 def _person_results(rows, q):
     html = '<div class="ra-card">'
-    html += '<form method="get" action="' + SCRIPT_PATH + '">'
-    html += '<input type="hidden" name="view" value="person" />'
+    html += '<p class="ra-meta">Type at least 2 characters. Open a name to add or remove roles.</p>'
     html += '<div class="ra-row">'
-    html += '<label class="ra-field">Find a login<input name="q" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
-    html += '<div class="ra-actions"><button type="submit" class="ra-btn ra-btn-primary">Search</button></div>'
-    html += '</div></form>'
-    html += '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '. Open a name to add or remove roles.</p>'
-    html += _user_table(rows, '', 0, True)
+    html += '<label class="ra-field">Find a login<input id="ra-find-person" type="text" autocomplete="off" value="' + _html(q) + '" placeholder="Name, username, or id" /></label>'
     html += '</div>'
+    html += '<div id="ra-people-live">'
+    if not rows:
+        html += '<p class="ra-meta">No logins matched.</p>'
+    else:
+        html += '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '.</p>'
+        html += _user_table(rows, '', 0, True)
+    html += '</div></div>'
     return html
 
 
@@ -1302,12 +1468,104 @@ def _empty_page(rows, total, roles):
         rid = _i(_row(row, 'RoleId'), 0)
         html += '<option value="' + str(rid) + '">' + _html(name) + '</option>'
     html += '</select></label></div>'
-    html += '<div class="ra-filter"><input type="text" placeholder="Filter people" onkeyup="raFilter(this, \'ra-empty-table\')" onkeydown="return raNoEnter(event)" /></div>'
+    html += '<div class="ra-filter"><input type="text" placeholder="Filter people" oninput="raFilter(this, \'ra-empty-table\')" onkeydown="return raNoEnter(event)" /></div>'
     html += _user_table(rows, 'ra-empty')
     html += '<div class="ra-actions" style="margin-top:12px">'
     html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
     html += '</div></form></div>'
     return html
+
+
+def _org_page(org, rows, total, roles):
+    oid = _i(_row(org, 'OrganizationId'), 0)
+    name = _s(_row(org, 'OrganizationName'))
+    with_login = []
+    without = []
+    for row in rows:
+        if _i(_row(row, 'UserId'), 0) > 0:
+            with_login.append(row)
+        else:
+            without.append(row)
+    place = []
+    program = _s(_row(org, 'ProgramName'))
+    division = _s(_row(org, 'DivisionName'))
+    if program:
+        place.append(program)
+    if division:
+        place.append(division)
+    html = '<div class="ra-card">'
+    html += '<h2>' + _html(name) + '</h2>'
+    html += '<p class="ra-meta">'
+    if place:
+        html += _html(' · '.join(place)) + ' · '
+    html += '<a href="/Org/' + str(oid) + '" target="_blank" rel="noopener">Involvement #' + str(oid) + '</a>'
+    if _i(_row(org, 'OrganizationStatusId'), 0) != 30:
+        html += '<span class="ra-pill off">Inactive</span>'
+    html += '</p>'
+    html += '<p class="ra-meta">' + str(total) + ' current member' + ('' if total == 1 else 's') + '. '
+    html += str(len(with_login)) + ' login' + ('' if len(with_login) == 1 else 's')
+    html += ' on this roster. Open a name to add or remove roles, or grant one role to the people you check.</p>'
+    if total > len(rows):
+        html += '<p class="ra-meta">Showing the first ' + str(len(rows)) + '.</p>'
+    if not with_login:
+        html += '<p class="ra-meta">Nobody on this roster has a login.</p>'
+    else:
+        html += '<form method="post" action="' + SCRIPT_PATH + '" onsubmit="if(!this.roleid.value){alert(\'Choose a role.\');return false;}return raGrant(\'ra-org\', this.roleid.options[this.roleid.selectedIndex].text);">'
+        html += '<input type="hidden" name="view" value="org" />'
+        html += '<input type="hidden" name="orgid" value="' + str(oid) + '" />'
+        html += '<input type="hidden" name="action" value="grant" />'
+        html += '<div class="ra-row" style="margin-bottom:12px">'
+        html += '<label class="ra-field">Grant a role<select name="roleid">'
+        html += '<option value="">Choose a role</option>'
+        for role in roles:
+            role_name = _s(_row(role, 'RoleName'))
+            if _blocked(role_name):
+                continue
+            html += '<option value="' + str(_i(_row(role, 'RoleId'), 0)) + '">' + _html(role_name) + '</option>'
+        html += '</select></label></div>'
+        html += '<div class="ra-filter"><input type="text" placeholder="Filter people" oninput="raFilter(this, \'ra-org-table\')" onkeydown="return raNoEnter(event)" /></div>'
+        html += _user_table(with_login, 'ra-org', 0, True)
+        html += '<div class="ra-actions" style="margin-top:12px">'
+        html += '<button type="submit" class="ra-btn ra-btn-go">Grant to selected</button>'
+        html += '</div></form>'
+    if without:
+        html += '<p class="ra-meta" style="margin-top:14px">' + str(len(without)) + ' member'
+        html += '' if len(without) == 1 else 's'
+        html += ' have no login, so they cannot hold a role: '
+        names = []
+        for row in without[:12]:
+            names.append(_s(_row(row, 'DisplayName'), 'person ' + str(_i(_row(row, 'PeopleId'), 0))))
+        html += _html(', '.join(names))
+        if len(without) > 12:
+            html += ', and ' + str(len(without) - 12) + ' more'
+        html += '.</p>'
+    html += '</div>'
+    return html
+
+
+def _ajax_fragment():
+    if not _is_admin():
+        return '<p class="ra-meta">Admin role is required.</p>'
+    term = _form_val('q')[:80]
+    if _search_error(term):
+        return ''
+    kind = _form_val('kind')
+    try:
+        if kind == 'orgs':
+            return _org_suggest_html(_search_orgs(term))
+        if kind == 'people':
+            rows = _search_logins(term, 0)
+            if not rows:
+                return '<p class="ra-meta">No logins matched.</p>'
+            return '<p class="ra-meta">' + str(len(rows)) + ' login' + ('' if len(rows) == 1 else 's') + '.</p>' + _user_table(rows, '', 0, True)
+        if kind == 'grant':
+            rows = _search_logins(term, _i(_form_val('roleid'), 0))
+            if not rows:
+                return '<p class="ra-meta">No logins matched.</p>'
+            return _user_table(rows, 'ra-has')
+    except Exception, ex:
+        return '<p class="ra-meta">' + _html(_ex_msg(ex)) + '</p>'
+    return ''
 
 
 def _page(view, notice, error, body):
@@ -1349,7 +1607,9 @@ model.Title = 'Role access'
 
 try:
     _bind_script_path()
-    if not _is_admin():
+    if _form_val('ajax') == '1':
+        print _ajax_fragment()
+    elif not _is_admin():
         _show(_styles() + '<div class="ra-root"><div class="ra-note bad">Admin role is required.</div></div>')
     else:
         view = _view()
@@ -1416,6 +1676,13 @@ try:
                 body = _person_results(matches, find)
             else:
                 body = _person_page(None, [], [], '', self_id)
+        elif view == 'org':
+            org = _load_org(_requested_org_id())
+            if org is None:
+                body = '<div class="ra-card"><p class="ra-meta">That involvement does not exist.</p></div>'
+            else:
+                members, member_total = _org_members(_i(_row(org, 'OrganizationId'), 0))
+                body = _org_page(org, members, member_total, _all_roles())
         elif view == 'empty':
             rows, total = _empty_logins()
             body = _empty_page(rows, total, _all_roles())
