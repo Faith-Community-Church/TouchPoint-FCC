@@ -1676,14 +1676,17 @@ ORDER BY MeetDay
     return out
 
 
-def _attend_unique_count(org_ids, start, end, max_age=None, hour=None):
+def _attend_unique_count(org_ids, start, end, max_age=None, hour=None, hours=None):
     """Distinct present people in [start, end). max_age: keep Age < max_age.
 
     hour limits the count to that MeetingDate hour (9 or 11).
+    hours limits it to any of those hours, so 9:00 and 11:00 count once per person.
     """
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
     if not org_ids or start is None or end is None:
         return 0
+    if hours is None and hour is not None:
+        hours = [hour]
     frag, names = _sql_in_int(org_ids, 'oid')
     age_sql = ''
     if max_age is not None:
@@ -1692,10 +1695,16 @@ AND pe.Age IS NOT NULL
 AND pe.Age < @maxAge
 """
     hour_sql = ''
-    if hour is not None:
-        hour_sql = """
-AND DATEPART(hour, a.MeetingDate) = @meetHour
-"""
+    hour_binds = []
+    if hours:
+        parts = []
+        hi = 0
+        for h in hours:
+            nm = 'mh' + str(hi)
+            parts.append('@' + nm)
+            hour_binds.append((nm, _i(h)))
+            hi += 1
+        hour_sql = " AND DATEPART(hour, a.MeetingDate) IN (" + ",".join(parts) + ") "
     sql = """
 SELECT COUNT(DISTINCT a.PeopleId) AS Cnt
 FROM dbo.Attend a
@@ -1712,8 +1721,8 @@ AND ISNULL(pe.IsDeceased, 0) = 0
     p.AddValue('d2', _ymd(end))
     if max_age is not None:
         p.AddValue('maxAge', _i(max_age))
-    if hour is not None:
-        p.AddValue('meetHour', _i(hour))
+    for nm, h in hour_binds:
+        p.AddValue(nm, h)
     try:
         rows = list(q.QuerySql(sql, p))
         if rows:
@@ -2286,6 +2295,80 @@ def _att_from_days(days, ctx):
     }
 
 
+def _days_both_services(days):
+    """9:00 and 11:00 counts as separate rows so a week total adds both services."""
+    out = []
+    for row in days or []:
+        sched = _s(row.get('sched'))
+        if sched != 'am9' and sched != 'am11':
+            continue
+        d = row.get('day')
+        n = _i(row.get('count'))
+        if d and n > 0:
+            out.append({'day': d, 'count': n})
+    return out
+
+
+def _service_hour_list():
+    hours = []
+    for _sid, hour, _label in ATT_SCHEDULES:
+        hours.append(hour)
+    return hours
+
+
+def _pool_orgs(cfg, which):
+    """Class Org#s for all, Faith Littles only, or every class except Faith Littles."""
+    orgs = []
+    seen = {}
+    for row in _grade_rows(cfg):
+        key = row.get('key')
+        if which == 'littles' and key != 'fl':
+            continue
+        if which == 'kids' and key == 'fl':
+            continue
+        for n in _class_org_ids(row):
+            if n not in seen:
+                seen[n] = True
+                orgs.append(n)
+    return orgs
+
+
+def _pairs_for_orgs(pairs, org_ids):
+    want = {}
+    for n in org_ids or []:
+        want[_i(n)] = True
+    out = []
+    for prim, fall in pairs or []:
+        if _i(prim) in want or _i(fall) in want:
+            out.append((prim, fall))
+    return out
+
+
+def _attach_window_uniques(stats, orgs, windows, hours):
+    for key, start, end in windows:
+        if orgs and start is not None and end is not None:
+            stats[key] = _attend_unique_count(orgs, start, end, None, None, hours)
+        else:
+            stats[key] = 0
+
+
+def _pool_attendance(days, orgs, ctx, id_prefix, windows):
+    """Combined both-services stats, plus one block per service."""
+    both = _att_from_days(_days_both_services(days), ctx)
+    both['id'] = id_prefix + 'both'
+    both['label'] = 'Both services'
+    _attach_window_uniques(both, orgs, windows, _service_hour_list())
+    services = []
+    for sid, hour, slabel in ATT_SCHEDULES:
+        stats = _att_from_days(_days_for_schedule(days, sid), ctx)
+        stats['id'] = id_prefix + sid
+        stats['label'] = slabel
+        stats['hour'] = hour
+        _attach_window_uniques(stats, orgs, windows, [hour])
+        services.append(stats)
+    return {'combined': both, 'schedules': services, 'orgs': orgs}
+
+
 def _attendance_bundle(cfg):
     """Per-class attendance, split into the 9:00 AM and 11:00 AM meetings.
 
@@ -2343,6 +2426,7 @@ def _attendance_bundle(cfg):
         'fq_specs': fq_specs,
     }
     lists = []
+    days_by_key = {}
     grade_out = []
     other_n = 0
     this_first_b, this_next_b = _month_bounds(today.year, today.month)
@@ -2364,6 +2448,7 @@ def _attendance_bundle(cfg):
             days_fallback, n_other = _meeting_days_for_orgs([fallback_id], fetch_start, this_end)
             other_n += n_other
         days = _prefer_meeting_days(days_primary, days_fallback)
+        days_by_key[row['key']] = days
         if days:
             lists.append(days)
         orgs = _class_org_ids(row)
@@ -2394,26 +2479,31 @@ def _attendance_bundle(cfg):
         org_days = _merge_meeting_days(*lists)
     else:
         org_days = []
-    orgs = _all_class_orgs(cfg)
-    sched_out = []
-    for sid, hour, slabel in ATT_SCHEDULES:
-        stats = _att_from_days(_days_for_schedule(org_days, sid), ctx)
-        stats['id'] = sid
-        stats['label'] = slabel
-        stats['hour'] = hour
-        if orgs:
-            stats['month_unique'] = _attend_unique_count(orgs, this_first_b, this_next_b, None, hour)
-            stats['last_month_unique'] = _attend_unique_count(orgs, last_first, last_next, None, hour)
-        else:
-            stats['month_unique'] = 0
-            stats['last_month_unique'] = 0
-        sched_out.append(stats)
+    windows = (
+        ('month_unique', this_first_b, this_next_b),
+        ('last_month_unique', last_first, last_next),
+    )
+    kid_lists = []
+    for key in days_by_key:
+        if key != 'fl' and days_by_key[key]:
+            kid_lists.append(days_by_key[key])
+    if kid_lists:
+        kids_days = _merge_meeting_days(*kid_lists)
+    else:
+        kids_days = []
+    pools = {
+        'all': _pool_attendance(org_days, _all_class_orgs(cfg), ctx, '', windows),
+        'littles': _pool_attendance(
+            days_by_key.get('fl') or [], _pool_orgs(cfg, 'littles'), ctx, 'littles_', windows),
+        'kids': _pool_attendance(kids_days, _pool_orgs(cfg, 'kids'), ctx, 'kids_', windows),
+    }
     return {
         'week_start': this_ws,
         'week_end': _add_days(this_ws, 6),
         'ay_start': ay_start,
         'grades': grade_out,
-        'schedules': sched_out,
+        'schedules': pools['all']['schedules'],
+        'pools': pools,
         'other_meetings': other_n,
     }
 
@@ -3690,13 +3780,44 @@ def _att_drill_spec(cfg, key):
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
     this_ws = _week_start(today, _week_dow(cfg))
     specs = {}
+    littles_orgs = _pool_orgs(cfg, 'littles')
+    kids_orgs = _pool_orgs(cfg, 'kids')
+    pool_sets = (
+        ('', all_orgs, pairs),
+        ('littles_', littles_orgs, _pairs_for_orgs(pairs, littles_orgs)),
+        ('kids_', kids_orgs, _pairs_for_orgs(pairs, kids_orgs)),
+    )
+    pool_who = {'littles_': 'Faith Littles · ', 'kids_': 'Faith Kids · '}
+    for prefix, orgs, pool_pairs in pool_sets:
+        who = pool_who.get(prefix, '')
+        week_end = _add_days(this_ws, 7)
+        specs[prefix + 'both_week'] = (
+            who + 'Both services · this week present', orgs, this_ws, week_end, False, pool_pairs, 'both')
+        specs[prefix + 'both_last'] = (
+            who + 'Both services · ' + last_month_name + ' avg attendance',
+            orgs, last_first, last_next, True, pool_pairs, 'both')
+        specs[prefix + 'both_month'] = (
+            who + 'Both services · ' + month_name + ' avg attendance',
+            orgs, this_first, this_end, True, pool_pairs, 'both')
+        for sid, hour, slabel in ATT_SCHEDULES:
+            specs[prefix + sid + '_week'] = (
+                who + slabel + ' · this week present', orgs, this_ws, week_end, False, pool_pairs, hour)
+            specs[prefix + sid + '_last'] = (
+                who + slabel + ' · ' + last_month_name + ' avg attendance',
+                orgs, last_first, last_next, True, pool_pairs, hour)
+            specs[prefix + sid + '_month'] = (
+                who + slabel + ' · ' + month_name + ' avg attendance',
+                orgs, this_first, this_end, True, pool_pairs, hour)
+            for fid, label, sub, start, end in _academic_fq_specs(today):
+                use_end = end
+                if use_end > this_end:
+                    use_end = this_end
+                fq_title = label + ' · ' + sub + ' avg attendance'
+                specs[prefix + 'both_' + fid] = (
+                    who + 'Both services · ' + fq_title, orgs, start, use_end, True, pool_pairs, 'both')
+                specs[prefix + sid + '_' + fid] = (
+                    who + slabel + ' · ' + fq_title, orgs, start, use_end, True, pool_pairs, hour)
     for sid, hour, slabel in ATT_SCHEDULES:
-        specs[sid + '_week'] = (
-            slabel + ' · this week present', all_orgs, this_ws, _add_days(this_ws, 7), False, pairs, hour)
-        specs[sid + '_last'] = (
-            slabel + ' · ' + last_month_name + ' avg attendance', all_orgs, last_first, last_next, True, pairs, hour)
-        specs[sid + '_month'] = (
-            slabel + ' · ' + month_name + ' avg attendance', all_orgs, this_first, this_end, True, pairs, hour)
         for row in _grade_rows(cfg):
             label = row['label']
             oids = _class_org_ids(row)
@@ -3712,13 +3833,6 @@ def _att_drill_spec(cfg, key):
                 label + ' · ' + slabel + ' · ' + last_month_name, oids, last_first, last_next, True, row_pairs, hour)
             specs[k + '_month'] = (
                 label + ' · ' + slabel + ' · ' + month_name, oids, this_first, this_end, True, row_pairs, hour)
-        for fid, label, sub, start, end in _academic_fq_specs(today):
-            use_end = end
-            if use_end > this_end:
-                use_end = this_end
-            specs[sid + '_' + fid] = (
-                slabel + ' · ' + label + ' · ' + sub + ' avg attendance',
-                all_orgs, start, use_end, True, pairs, hour)
     return specs.get(key)
 
 
@@ -3761,7 +3875,11 @@ def _meetings_drill_html(cfg, key):
     if hour is not None:
         kept = []
         for m in meetings:
-            if _i(m.get('hour')) == _i(hour):
+            meet_hour = _i(m.get('hour'))
+            if hour == 'both':
+                if _schedule_for_hour(meet_hour):
+                    kept.append(m)
+            elif meet_hour == _i(hour):
                 kept.append(m)
         meetings = kept
     days = _days_from_meetings(meetings)
@@ -4227,9 +4345,14 @@ def _nav(view, is_admin):
 # Views
 # ---------------------------------------------------------------------------
 
-def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=False):
+def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=False, slim=False):
     """This week, this month, and last month for one schedule."""
-    grid = 'home-row-level-months' if grade else 'home-row-sched'
+    if grade:
+        grid = 'home-row-level-months'
+    elif slim:
+        grid = 'home-row-sched home-row-sched-slim'
+    else:
+        grid = 'home-row-sched'
     if grade:
         uniq_key = 'unique'
         last_key = 'last_unique'
@@ -4237,7 +4360,9 @@ def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=
         uniq_key = 'month_unique'
         last_key = 'last_month_unique'
     html = '<div class="stats-grid ' + grid + '">'
-    html += '<div class="home-month-col">' + _month_col_head('Present Week')
+    html += '<div class="home-month-col">'
+    if not slim:
+        html += _month_col_head('Present Week')
     if grade:
         html += _week_present_card(
             stats.get('this_week'), stats.get('week_unique'), stats.get('wow'),
@@ -4251,14 +4376,18 @@ def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=
         html += ' · vs LY ' + _delta_or_dash(stats.get('yoy_week'))
         html += ' · vs 2yr ' + _delta_or_dash(stats.get('yoy2_week')) + '</div></a>'
     html += '</div>'
-    html += '<div class="home-month-col">' + _month_col_head(month_name, 'This Month')
+    html += '<div class="home-month-col">'
+    if not slim:
+        html += _month_col_head(month_name, 'This Month')
     html += _month_avg_card(
         stats.get('month_avg'), stats.get('month_weeks'),
         'Month avg attendance', stats.get(uniq_key),
         stats.get('month_delta'), _att_drill_href(drill_prefix + '_month'),
         stats.get('month_yoy'), stats.get('month_yoy2'))
     html += '</div>'
-    html += '<div class="home-month-col">' + _month_col_head(last_month_name, 'Last Month')
+    html += '<div class="home-month-col">'
+    if not slim:
+        html += _month_col_head(last_month_name, 'Last Month')
     html += _month_avg_card(
         stats.get('last_month_avg'), stats.get('last_month_weeks'),
         'Last month avg attendance', stats.get(last_key),
@@ -4268,9 +4397,12 @@ def _home_three_metrics(stats, drill_prefix, month_name, last_month_name, grade=
     return html
 
 
-def _home_fq_cards(sched):
+def _home_fq_cards(sched, slim=False):
     sid = _s(sched.get('id'))
-    html = '<div class="stats-grid home-row-fq">'
+    grid = 'stats-grid home-row-fq'
+    if slim:
+        grid += ' home-row-fq-slim'
+    html = '<div class="' + grid + '">'
     for fq in (sched.get('fq') or []):
         n = _i(fq.get('weeks'))
         avg = fq.get('avg')
@@ -4290,6 +4422,40 @@ def _home_fq_cards(sched):
             html += '<div class="stat-sub stat-sub-note cmp-delta">vs FQ4 Apr - May LY</div>'
         html += '</a>'
     html += '</div>'
+    return html
+
+
+def _home_pool_metrics(pool, month_name, last_month_name, heading='', note=''):
+    """Large both-services cards, then skinny 9:00 and 11:00 cards. FQ follows the same split."""
+    if not pool:
+        return ''
+    combined = pool.get('combined') or {}
+    html = '<div class="home-pool">'
+    if heading:
+        html += '<h4 class="home-level-title">' + _html(heading) + '</h4>'
+    if note:
+        html += '<p class="meta-line">' + _html(note) + '</p>'
+    html += '<h4 class="home-sched-title">' + _html(combined.get('label') or 'Both services') + '</h4>'
+    html += _home_three_metrics(
+        combined, _s(combined.get('id')), month_name, last_month_name, False, False)
+    html += '<div class="home-sched-pair">'
+    for sched in (pool.get('schedules') or []):
+        html += '<div class="home-sched home-sched-slim">'
+        html += '<h4 class="home-sched-title home-sched-title-slim">' + _html(sched.get('label')) + '</h4>'
+        html += _home_three_metrics(
+            sched, _s(sched.get('id')), month_name, last_month_name, False, True)
+        html += '</div>'
+    html += '</div>'
+    html += '<div class="home-pool-fq">'
+    html += '<h4 class="home-sched-title">' + _html(combined.get('label') or 'Both services') + '</h4>'
+    html += _home_fq_cards(combined, False)
+    html += '<div class="home-sched-pair">'
+    for sched in (pool.get('schedules') or []):
+        html += '<div class="home-sched home-sched-slim">'
+        html += '<h4 class="home-sched-title home-sched-title-slim">' + _html(sched.get('label')) + '</h4>'
+        html += _home_fq_cards(sched, True)
+        html += '</div>'
+    html += '</div></div></div>'
     return html
 
 
@@ -4344,15 +4510,23 @@ def _view_home(cfg, can_write):
     html += '<h3 class="home-row-title home-row-title-artisan">Total Kids Attendance</h3>'
     html += '<div class="home-att-toggles">'
     html += '<button type="button" class="btn-col-toggle" id="sm-cmp-toggle" aria-pressed="false">Comparisons</button>'
+    html += '<button type="button" class="btn-col-toggle" id="sm-littles-toggle" aria-pressed="false">Faith Littles</button>'
+    html += '<button type="button" class="btn-col-toggle" id="sm-kids-toggle" aria-pressed="false">Faith Kids</button>'
     html += '<button type="button" class="btn-col-toggle" id="sm-level-toggle" aria-pressed="false">Grades</button>'
     html += '<button type="button" class="btn-col-toggle" id="sm-fq-toggle" aria-pressed="false">FQ averages</button>'
     html += '</div></div>'
-    html += '<div class="home-sched-list">'
-    for sched in (att.get('schedules') or []):
-        html += '<div class="home-sched">'
-        html += '<h4 class="home-sched-title">' + _html(sched.get('label')) + '</h4>'
-        html += _home_three_metrics(sched, _s(sched.get('id')), month_name, last_month_name, False)
-        html += '</div>'
+    html += '<p class="meta-line">Both services adds the 9:00 AM and 11:00 AM meetings. A month or quarter average is the average of those Sunday totals. The smaller tiles are each service on its own.</p>'
+    pools = att.get('pools') or {}
+    html += _home_pool_metrics(pools.get('all'), month_name, last_month_name)
+    html += '<div id="sm-home-littles" class="home-pool-toggle">'
+    html += _home_pool_metrics(
+        pools.get('littles'), month_name, last_month_name, 'Faith Littles',
+        'Faith Littles only.')
+    html += '</div>'
+    html += '<div id="sm-home-kids" class="home-pool-toggle">'
+    html += _home_pool_metrics(
+        pools.get('kids'), month_name, last_month_name, 'Faith Kids',
+        'Kindergarten through Refuge 6. Faith Littles is not included.')
     html += '</div>'
     if _i(att.get('other_meetings')) > 0:
         html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
@@ -4383,9 +4557,6 @@ def _view_home(cfg, can_write):
         html += '<div class="empty-state">Set Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s on the Config tab.</div>'
     html += '</div></div>'
     html += '<div id="sm-home-fq">'
-    for sched in (att.get('schedules') or []):
-        html += '<h4 class="home-sched-title">' + _html(sched.get('label')) + '</h4>'
-        html += _home_fq_cards(sched)
     html += '<h4 class="home-reg-title">New unique registrations</h4>'
     html += '<p class="meta-line">First join onto a class this academic year, across Faith Littles and every grade. Moving from the previous Org# to the roster Org# is not a new registration. One person counts once per quarter. A quarter that has not started shows —.</p>'
     html += '<div class="stats-grid home-row-fq">'
@@ -5977,7 +6148,10 @@ def _css():
         '.home-att-toggles .btn-col-toggle{border-color:' + ar + '}'
         '.home-att-toggles .btn-col-toggle:hover,.home-att-toggles .btn-col-toggle.is-on{border-color:' + ar + '}'
         '#sm-home-attendance:not(.show-cmp) .cmp-delta{display:none!important}'
+        '#sm-home-attendance:not(.show-littles) #sm-home-littles{display:none!important}'
+        '#sm-home-attendance:not(.show-kids) #sm-home-kids{display:none!important}'
         '#sm-home-attendance:not(.show-level) #sm-home-level{display:none!important}'
+        '#sm-home-attendance:not(.show-fq) .home-pool-fq,'
         '#sm-home-attendance:not(.show-fq) #sm-home-fq{display:none!important}'
         '.home-row-hero{grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
         '.home-row-att{grid-template-columns:1fr 1fr 1fr 1fr;align-items:end}'
@@ -5990,6 +6164,16 @@ def _css():
         '.home-row-sched .home-month-head{min-height:3.4em}'
         '.home-row-sched .stat-card{display:flex;flex-direction:column;justify-content:center;'
         'box-sizing:border-box;height:144px;min-height:144px;overflow:hidden}'
+        '.home-sched-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:4px 0 8px}'
+        '.home-sched-title-slim{font-size:13px;margin:0 0 4px}'
+        '.home-row-sched-slim{gap:8px}'
+        '.home-row-sched-slim .stat-card{height:auto;min-height:0;padding:8px 10px}'
+        '.home-row-sched-slim .stat-value{font-size:22px}'
+        '.home-row-sched-slim .stat-label,.home-row-sched-slim .stat-sub{font-size:11px}'
+        '.home-row-fq-slim .stat-card{padding:8px 10px}'
+        '.home-row-fq-slim .stat-value{font-size:20px}'
+        '.home-pool-toggle{margin:8px 0 4px;padding-top:12px;border-top:1px solid rgba(0,20,41,.12)}'
+        '.home-pool-fq{margin-top:8px}'
         '.home-sunday{max-width:360px;margin:4px 0 12px}'
         '.home-row-fq{grid-template-columns:repeat(4,1fr);margin:12px 0 10px}'
         '.home-reg-title{margin:16px 0 4px;color:' + ar + ';font-size:16px;font-weight:700}'
@@ -6223,6 +6407,8 @@ def _css():
         '.home-row-fq,.home-row-level,'
         '.stats-grid,.stats-grid.compact,.demo-grid{grid-template-columns:1fr}'
         '.home-row-att .stat-card,.home-row-sched .stat-card{height:auto;min-height:128px}'
+        '.home-sched-pair{grid-template-columns:1fr}'
+        '.home-row-sched-slim .stat-card{min-height:0;height:auto}'
         '.home-sunday{max-width:none}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
@@ -6316,6 +6502,8 @@ def _page_script():
         "apply(col,on);write(col==='allergy'?KEYA:KEYC,on);});}}"
         "function initAttToggles(){var band=document.getElementById('sm-home-attendance');if(!band)return;"
         "var specs=[{id:'sm-cmp-toggle',cls:'show-cmp',key:'sm-home-show-cmp'},"
+        "{id:'sm-littles-toggle',cls:'show-littles',key:'sm-home-show-littles'},"
+        "{id:'sm-kids-toggle',cls:'show-kids',key:'sm-home-show-kids'},"
         "{id:'sm-level-toggle',cls:'show-level',key:'sm-home-show-level'},"
         "{id:'sm-fq-toggle',cls:'show-fq',key:'sm-home-show-fq'}];"
         "function applyOne(spec,on){if(on)addClass(band,spec.cls);else removeClass(band,spec.cls);"
