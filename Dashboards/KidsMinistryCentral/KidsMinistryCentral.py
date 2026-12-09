@@ -4635,12 +4635,54 @@ def _vol_org_card(anchor, title, orgid, can_write, show_grade=False):
     return html
 
 
+def _vol_panel_toggle(panel):
+    html = '<div class="vol-panel-toggle">'
+    for key, label in (('subgroups', 'Subgroups'), ('manage', 'Volunteer management')):
+        cls = 'btn-col-toggle'
+        if panel == key:
+            cls += ' is-on'
+        html += '<a class="' + cls + '" href="' + _script_path() + '?view=volunteers&panel=' + key + '">'
+        html += _html(label) + '</a>'
+    html += '</div>'
+    return html
+
+
+def _volunteer_role_table(people, can_write, tag_suggest):
+    return _roster_table(
+        people, 'Serves', can_write, tag_suggest, True, True, False, False, False,
+        show_member_type=True)
+
+
+def _volunteer_manage_html():
+    """Awana-shaped checklist. Sources stay blank until Kids field names are confirmed."""
+    html = '<div class="vbs-card"><h3>Volunteer management</h3>'
+    html += '<p class="meta-line">Same shape as the Awana Volunteer Management tab: one row per volunteer, with compliance dates and filters for what is missing. Kids sources are not mapped yet, so this view does not read or save those dates.</p>'
+    html += '<div class="table-scroll"><table class="people-table"><thead><tr>'
+    html += '<th>Awana column</th><th>Confirm for Kids</th></tr></thead><tbody>'
+    rows = (
+        ('Application', 'Which involvement means the application is on file.'),
+        ('Background check', 'BackgroundChecks report type for adults. Awana hides this for minors.'),
+        ('Video / safety training', 'Report type or Extra Value name. Minors on Awana use a different in-person safety date.'),
+        ('In-person training', 'Extra Value field name, or the meeting IDs that count as attended.'),
+        ('Handbook', 'Extra Value field name. Awana shows this for adults only.'),
+        ('Minor rule', 'Age under 18, same as Awana, or a different cutoff.'),
+    )
+    for label, need in rows:
+        html += '<tr><td>' + _html(label) + '</td><td>' + _html(need) + '</td></tr>'
+    html += '</tbody></table></div>'
+    html += '<p class="meta-line">After those names are set, this tab can filter to missing items and save a training date onto the Extra Value, the way Awana does.</p>'
+    html += '</div>'
+    return html
+
+
 def _view_volunteers(cfg, can_write):
+    panel = _s(_form_val('panel')).lower()
+    if panel not in ('subgroups', 'manage'):
+        panel = 'subgroups'
+    leaders = _leaders_bundle(cfg)
     serving = _serving_outside(cfg)
-    teachers, assistants, other, teachers_g, assistants_g = _leaders_by_subgroup(cfg)
-    leaders_oid = _cfg_i(cfg, 'leaders_orgid')
     html = '<div class="cover-head"><h2>Volunteers</h2>'
-    html += '<p class="meta-line">Teachers and Assistant Leaders are SubGroups on the Kids leaders involvement. Onboarding stays in its own tool.</p></div>'
+    html += '<p class="meta-line">Subgroups are Greeters, Supervisors, Teachers, and Shepherds. A person can hold more than one. Volunteer management will follow Awana once the Kids sources are confirmed.</p></div>'
     vol_list_oid = _cfg_i(cfg, 'volunteer_list_orgid') or VOLUNTEER_LIST_ORGID
     prospect_n = _prospect_count(vol_list_oid)
     html += '<div class="cover-cta">'
@@ -4649,41 +4691,31 @@ def _view_volunteers(cfg, can_write):
     html += '<span class="vol-prospect-l">Prospects</span></a>'
     html += '<a class="btn-primary" href="' + _html(_s(cfg.get('onboarding_url'))) + '" target="_blank" rel="noopener">Open Volunteer Onboarding</a>'
     html += '</div>'
-    html += _demo_subnav(
-        [
-            ('sm-vol-teachers', 'Teachers'),
-            ('sm-vol-assistants', 'Assistant Leaders'),
-            ('sm-vol-other', 'Other leaders'),
-            ('sm-serving-beyond', 'Serving beyond'),
-        ],
-        'Volunteers sections')
-    html += _vol_card_open('sm-vol-teachers', 'Teachers', _people_n(teachers))
-    if leaders_oid <= 0:
-        html += '<div class="empty-state">Set the Kids Leaders Involvement # on the Config tab.</div>'
-    else:
-        html += '<p class="meta-line">SubGroup ' + _html(teachers_g) + ' on the leaders involvement.</p>'
-        html += _roster_table(
-            teachers, '', can_write, 'Kids Teachers', True, False, False, False, False,
-            show_member_type=True)
-    html += _vol_card_close()
-    html += _vol_card_open('sm-vol-assistants', 'Assistant Leaders', _people_n(assistants))
-    if leaders_oid <= 0:
-        html += '<div class="empty-state">Set the Kids Leaders Involvement # on the Config tab.</div>'
-    else:
-        html += '<p class="meta-line">SubGroup ' + _html(assistants_g) + ' on the leaders involvement.</p>'
-        html += _roster_table(
-            assistants, '', can_write, 'Kids Assistant Leaders', True, False, False, False, False,
-            show_member_type=True)
-    html += _vol_card_close()
-    html += _vol_card_open('sm-vol-other', 'Other leaders', _people_n(other))
-    html += '<p class="meta-line">On the leaders involvement, and not in ' + _html(teachers_g)
-    html += ' or ' + _html(assistants_g) + '.</p>'
-    html += _roster_table(
-        other, '', can_write, 'Kids Other Leaders', True, False, False, False, False,
-        show_member_type=True)
+    html += _vol_panel_toggle(panel)
+    if panel == 'manage':
+        html += _volunteer_manage_html()
+        return html
+    html += '<p class="meta-line">Create those four SubGroups on each leaders involvement. Put Faith Littles volunteers on the Faith Littles leaders Org# and everyone else on the Faith Kids leaders Org#. Serves shows the class when the volunteer is also enrolled on that class. Otherwise it shows Faith Littles or Faith Kids. To name the exact grade every time, enroll the volunteer on that class as a Leader.</p>'
+    if not leaders.get('org_ids'):
+        html += '<div class="empty-state">Set the Faith Littles and Faith Kids leaders Org#s on the Config tab.</div>'
+    jumps = []
+    for key, gname, label, anchor, people in leaders.get('roles') or []:
+        jumps.append((anchor, label))
+    jumps.append(('sm-vol-untagged', 'No role'))
+    jumps.append(('sm-serving-beyond', 'Serving beyond'))
+    html += _demo_subnav(jumps, 'Volunteer subgroups')
+    for key, gname, label, anchor, people in leaders.get('roles') or []:
+        html += _vol_card_open(anchor, label, _people_n(people))
+        html += '<p class="meta-line">SubGroup ' + _html(gname) + '. People in more than one role appear in each list. Groups lists every role.</p>'
+        html += _volunteer_role_table(people, can_write, 'Kids ' + label)
+        html += _vol_card_close()
+    untagged = leaders.get('untagged') or []
+    html += _vol_card_open('sm-vol-untagged', 'No role yet', _people_n(untagged))
+    html += '<p class="meta-line">On a leaders involvement, and not in Greeters, Supervisors, Teachers, or Shepherds. Add at least one SubGroup on the involvement.</p>'
+    html += _volunteer_role_table(untagged, can_write, 'Kids Volunteers')
     html += _vol_card_close()
     html += _vol_card_open('sm-serving-beyond', 'Kids Serving Beyond Kids Ministry', _people_n(serving))
-    html += '<p class="meta-line">Kids enrolled in a grade involvement who are also in Volunteer Program '
+    html += '<p class="meta-line">Kids enrolled in a class who are also in Volunteer Program '
     html += str(_cfg_i(cfg, 'volunteer_program_id') or VOLUNTEER_PROGRAM_ID)
     html += ' (or extra Org#s).</p>'
     html += _roster_table(serving, 'Volunteer involvements', can_write, 'Kids Serving', True, True)
@@ -5085,23 +5117,14 @@ def _view_ministry(cfg, can_write):
     census_rows = _census_grade_to_grade(cfg, standing)
     student_overlap = _kids_also_in_division(cfg, standing, 'student_division_id')
     awana_overlap = _kids_also_in_division(cfg, standing, 'awana_division_id')
-    missed, wed_days = _students_missing_wednesdays(cfg, 2)
     low_att = _students_low_attends(cfg, 2)
-    wed_show = list(wed_days or [])
-    try:
-        wed_show.sort()
-    except:
-        pass
-    wed_bits = []
-    for d in wed_show:
-        wed_bits.append(_date_display(d))
     fy_s, fy_e = _fy_bounds()
 
     html = '<div class="cover-head"><h2>Ministry</h2>'
     html += '<p class="meta-line">Grade-to-grade census, Student Ministry and Awana overlap, attendance follow-up, and wins.</p></div>'
     html += _demo_subnav(
         [('sm-min-census', 'Census'), ('sm-min-compare', 'Comparisons'),
-        ('sm-min-missed', 'Missed 2'), ('sm-min-low', '2 or less'), ('sm-min-wins', 'Wins')],
+        ('sm-min-low', '2 or less'), ('sm-min-wins', 'Wins')],
         'Ministry sections')
 
     census_n = 0
@@ -5114,14 +5137,10 @@ def _view_ministry(cfg, can_write):
     html += '<div class="table-scroll"><table class="people-table"><thead><tr>'
     html += '<th>This year</th><th>Last year</th><th>Now</th><th>Last May</th>'
     html += '<th>Difference</th><th>Change</th></tr></thead><tbody>'
-    tot_this = 0
-    tot_last = 0
     for row in census_rows:
         gfrom = _i(row.get('from'))
         gto = _i(row.get('to'))
         href = _census_drill_href(gfrom, gto)
-        tot_this += _i(row.get('this_n'))
-        tot_last += _i(row.get('last_n'))
         html += '<tr class="census-row">'
         html += '<td><a href="' + href + '">' + _html(row.get('to_label')) + '</a></td>'
         html += '<td><a href="' + href + '">' + _html(row.get('from_label')) + '</a></td>'
@@ -5129,15 +5148,7 @@ def _view_ministry(cfg, can_write):
         html += '<td><a href="' + href + '">' + str(_i(row.get('last_n'))) + '</a></td>'
         html += '<td><a href="' + href + '">' + _signed_n_html(row.get('diff')) + '</a></td>'
         html += '<td><a href="' + href + '">' + _signed_pct_html(row.get('pct')) + '</a></td></tr>'
-    tot_diff = tot_this - tot_last
-    tot_pct = None
-    if tot_last > 0:
-        tot_pct = (float(tot_this) - float(tot_last)) / float(tot_last)
-    html += '</tbody><tfoot><tr><td><strong>Total</strong></td><td></td>'
-    html += '<td><strong>' + str(tot_this) + '</strong></td>'
-    html += '<td><strong>' + str(tot_last) + '</strong></td>'
-    html += '<td><strong>' + _signed_n_html(tot_diff) + '</strong></td>'
-    html += '<td><strong>' + _signed_pct_html(tot_pct) + '</strong></td></tr></tfoot></table></div>'
+    html += '</tbody></table></div>'
     drill = _s(_form_val('drill'))
     if drill == 'census':
         gfrom = _i(_form_val('gfrom'))
@@ -5166,13 +5177,6 @@ def _view_ministry(cfg, can_write):
     html += _vol_card_close()
 
     html += _compare_block(cfg, student_overlap, awana_overlap, can_write)
-
-    meet_name = _dow_name(_week_dow(cfg))
-    html += _vol_card_open('sm-min-missed', 'Missed 2', _people_n(missed), True)
-    html += '<p class="meta-line">The ' + _html(meet_name) + ' itself still uses the prior two weeks. Kids on a grade involvement with no recorded check-in on '
-    html += _html(' or '.join(wed_bits) or ('the last two ' + meet_name + 's')) + '.</p>'
-    html += _roster_table(missed, '', can_write, 'Kids Missed', True, False)
-    html += _vol_card_close()
 
     html += _vol_card_open('sm-min-low', '2 or less', _people_n(low_att), True)
     html += '<p class="meta-line">Kids on a grade involvement with two or fewer recorded attends since '
@@ -5785,7 +5789,9 @@ def _view_grades(cfg, can_write):
         if oid > 0:
             any_org = True
             people = _stamp_grade(cfg, _org_members([oid], exclude_leaders=True))
-        html += _vol_card_open('km-grade-' + row['key'], row['label'], _people_n(people), False)
+        html += _vol_card_open('km-grade-' + row['key'], row['label'], _people_n(people), True)
+        html += '<input type="search" class="km-grade-search" placeholder="Search this grade" aria-label="Search '
+        html += _html(row['label']) + '" />'
         if oid <= 0:
             html += '<div class="empty-state">Set the ' + _html(row['label']) + ' Org# on the Config tab.</div>'
         else:
@@ -5827,7 +5833,7 @@ def _view_config(cfg):
         'Same as Student Ministry. FCC default 35 — two Sunday meeting times, head count.')
     html += _cfg_field(
         cfg, 'week_start_dow', 'Week start (0=Mon … 6=Sun)',
-        'Default 6 = Sunday. Missed-2 and this-week attendance use this weekday.')
+        'Default 6 = Sunday. This-week attendance uses this weekday.')
     html += '</div>'
     html += '<div class="vbs-card"><h3>Events (Prog/Div)</h3>'
     html += _cfg_field(cfg, 'event_program_id', 'Next Generation Program Id', 'FCC default 1112 — all Next Gen')
@@ -5838,14 +5844,18 @@ def _view_config(cfg):
         cfg, 'event_date_extra', 'Event date Extra Value name',
         'Not used for When. When uses First/Last meeting dates on the involvement.')
     html += '</div>'
-    html += '<div class="vbs-card"><h3>Leader involvement</h3>'
+    html += '<div class="vbs-card"><h3>Leader involvements</h3>'
+    html += '<p class="meta-line">Two pools. Faith Littles is its own leaders involvement. Kindergarten through Crew 45 and Refuge 6 share the other. On each involvement, create SubGroups Greeters, Supervisors, Teachers, and Shepherds. A person can be in more than one.</p>'
     html += _cfg_field(
-        cfg, 'leaders_orgid', 'Kids Leaders Org#',
-        'One involvement. Teachers and Assistant Leaders are SubGroups on it.')
+        cfg, 'littles_leaders_orgid', 'Faith Littles leaders Org#',
+        'Volunteers who serve Faith Littles.')
+    html += _cfg_field(
+        cfg, 'leaders_orgid', 'Faith Kids leaders Org#',
+        'Volunteers for Kindergarten through Crew 45 and Refuge 6.')
+    html += _cfg_field(cfg, 'greeters_group_name', 'Greeters SubGroup', 'Default: Greeters')
+    html += _cfg_field(cfg, 'supervisors_group_name', 'Supervisors SubGroup', 'Default: Supervisors')
     html += _cfg_field(cfg, 'teachers_group_name', 'Teachers SubGroup', 'Default: Teachers')
-    html += _cfg_field(
-        cfg, 'assistants_group_name', 'Assistant Leaders SubGroup',
-        'Default: Assistant Leaders')
+    html += _cfg_field(cfg, 'shepherds_group_name', 'Shepherds SubGroup', 'Default: Shepherds')
     html += '</div>'
     html += '<div class="vbs-card"><h3>Keywords &amp; URLs</h3>'
     html += '<p class="meta-line">Each note is the ministry keyword AND one outcome keyword. A decision is not also required to be a story.</p>'
@@ -6026,7 +6036,11 @@ def _css():
         '.demo-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0}'
         '.demo-pie-name{flex:1;font-weight:600}'
         '.demo-pie-n{opacity:.7;white-space:nowrap}'
-        '.home-row-leaders{grid-template-columns:repeat(3,1fr)}'
+        '.home-row-leaders{grid-template-columns:repeat(5,1fr)}'
+        '.km-grade-search{display:block;width:100%;max-width:320px;margin:0 0 10px;padding:8px 10px;'
+        'border:1px solid #E2E5E8;border-radius:8px;font-size:13px;box-sizing:border-box}'
+        '.vol-panel-toggle{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}'
+        'a.btn-col-toggle{text-decoration:none;display:inline-block}'
         '.sg-unassigned-row{grid-template-columns:minmax(180px,240px);margin:0 0 16px;justify-content:start}'
         '.sg-unassigned-row .stat-card.sg-unassigned-on{border-color:' + ar + ';box-shadow:0 0 0 3px ' + ar + '}'
         '#sm-drill-list{scroll-margin-top:16px;margin-top:28px;padding-top:4px}'
@@ -6452,11 +6466,23 @@ def _page_script():
         "if(sec==='serving')sec='sm-serving-beyond';"
         "if(!sec){try{if(/[?&]drill=/.test(qs))sec='sm-drill-list';"
         "else if(/[?&]view=volunteers/.test(qs)){var lm=qs.match(/[?&]list=([^&]+)/);var lk=lm?decodeURIComponent(lm[1]):'';"
-        "if(lk==='assistants')sec='sm-vol-assistants';else if(lk==='other')sec='sm-vol-other';"
+        "if(lk==='assistants'||lk==='shepherds')sec='sm-vol-shepherds';"
+        "else if(lk==='greeters')sec='sm-vol-greeters';"
+        "else if(lk==='supervisors')sec='sm-vol-supervisors';"
+        "else if(lk==='untagged'||lk==='other')sec='sm-vol-untagged';"
         "else if(lk==='serving')sec='sm-serving-beyond';"
         "else if(lk==='teachers')sec='sm-vol-teachers';}"
         "else if(/[?&](grade|gender|school|q)=/.test(qs)&&/[?&]view=demographics/.test(qs))sec='sm-filtered-list';"
         "else if(/[?&]view=groups/.test(qs)&&/[?&](grade|gender|q|section|ungrouped)=/.test(qs))sec='sm-sg-assign';}catch(e4){}}"
+        "document.addEventListener('input',function(e){var t=e.target;"
+        "if(!t||!t.className||(' '+t.className+' ').indexOf(' km-grade-search ')<0)return;"
+        "var card=t;while(card&&card!==document){"
+        "if(card.className&&(' '+card.className+' ').indexOf(' vol-fold ')>=0)break;card=card.parentNode;}"
+        "if(!card||card===document)return;"
+        "var q=String(t.value||'').replace(/^\\s+|\\s+$/g,'').toLowerCase();"
+        "var rows=card.querySelectorAll('tbody tr');"
+        "for(var i=0;i<rows.length;i++){var text=String(rows[i].textContent||'').toLowerCase();"
+        "rows[i].style.display=(!q||text.indexOf(q)>=0)?'':'none';}});"
         "initSgColToggles();"
         "initAttToggles();"
         "jumpTo(sec);"
