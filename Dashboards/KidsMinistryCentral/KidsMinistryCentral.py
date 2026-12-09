@@ -1732,6 +1732,100 @@ AND ISNULL(pe.IsDeceased, 0) = 0
     return 0
 
 
+def _attend_unique_split(org_ids, start, end, max_age):
+    """One pass: all living people, and living people younger than max_age."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    if not org_ids or start is None or end is None:
+        return 0, 0
+    frag, names = _sql_in_int(org_ids, 'oid')
+    sql = """
+SELECT COUNT(DISTINCT a.PeopleId) AS AllCnt,
+    COUNT(DISTINCT CASE
+        WHEN pe.Age IS NOT NULL AND pe.Age < @maxAge THEN a.PeopleId
+        ELSE NULL END) AS YoungCnt
+FROM dbo.Attend a
+INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId
+WHERE a.OrganizationId IN (""" + frag + """)
+AND a.AttendanceFlag = 1
+AND a.MeetingDate >= @d1
+AND a.MeetingDate < @d2
+AND ISNULL(pe.IsDeceased, 0) = 0
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    p.AddValue('maxAge', _i(max_age))
+    try:
+        rows = list(q.QuerySql(sql, p))
+        if rows:
+            return _i(rows[0].AllCnt), _i(rows[0].YoungCnt)
+    except Exception, ex:
+        _warn('unique attend split: ' + _ex_msg(ex))
+    return 0, 0
+
+
+def _attend_presence(org_ids, start, end):
+    """Present, living people at 9:00 or 11:00. Each row is org, person, day, hour."""
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    if not org_ids or start is None or end is None:
+        return []
+    frag, names = _sql_in_int(org_ids, 'oid')
+    sql = """
+SELECT a.OrganizationId, a.PeopleId,
+    CAST(a.MeetingDate AS date) AS MeetDay,
+    DATEPART(hour, a.MeetingDate) AS MeetHour
+FROM dbo.Attend a
+INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId
+WHERE a.OrganizationId IN (""" + frag + """)
+AND a.AttendanceFlag = 1
+AND a.MeetingDate >= @d1
+AND a.MeetingDate < @d2
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND DATEPART(hour, a.MeetingDate) IN (9, 11)
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    out = []
+    try:
+        for r in list(q.QuerySql(sql, p)):
+            day = _parse_date(r.MeetDay)
+            if not day:
+                continue
+            out.append((_i(r.OrganizationId), _i(r.PeopleId), day, _i(r.MeetHour)))
+    except Exception, ex:
+        _warn('attend presence: ' + _ex_msg(ex))
+    return out
+
+
+def _presence_count(rows, org_ids, start, end, hours):
+    """Distinct people in rows for these orgs, dates, and service hours."""
+    want = {}
+    for n in org_ids or []:
+        i = _i(n)
+        if i > 0:
+            want[i] = True
+    if not want or start is None or end is None:
+        return 0
+    hour_ok = None
+    if hours:
+        hour_ok = {}
+        for h in hours:
+            hour_ok[_i(h)] = True
+    seen = {}
+    for oid, pid, day, hour in rows or []:
+        if oid not in want or pid <= 0 or day is None:
+            continue
+        if day < start or day >= end:
+            continue
+        if hour_ok is not None and hour not in hour_ok:
+            continue
+        seen[pid] = True
+    return len(seen)
+
+
 def _attend_counts(org_ids, start=None, end=None, unique_days=False):
     """AttendanceFlag=1 count per person on these involvements."""
     org_ids = [n for n in (org_ids or []) if _i(n) > 0]
@@ -1927,6 +2021,49 @@ AND m.MeetingDate < @d2
         _warn('org meetings: ' + _ex_msg(ex))
         return [], 0
     return _meeting_rows_to_days(rows)
+
+
+def _meeting_days_by_org(org_ids, start, end):
+    """One Meetings read for every class org. Each value is (day rows, other count)."""
+    out = {}
+    org_ids = [n for n in (org_ids or []) if _i(n) > 0]
+    for n in org_ids:
+        out[_i(n)] = ([], 0)
+    if not org_ids or start is None or end is None:
+        return out
+    frag, names = _sql_in_int(org_ids, 'oid')
+    sql = """
+SELECT m.OrganizationId,
+    CAST(m.MeetingDate AS date) AS MeetDay,
+    DATEPART(hour, m.MeetingDate) AS MeetHour,
+    ISNULL(m.MaxCount, 0) AS MaxCnt,
+    ISNULL(m.HeadCount, 0) AS HeadCnt,
+    ISNULL(m.NumPresent, 0) AS PresentCnt
+FROM dbo.Meetings m
+WHERE m.OrganizationId IN (""" + frag + """)
+AND ISNULL(m.DidNotMeet, 0) = 0
+AND m.MeetingDate >= @d1
+AND m.MeetingDate < @d2
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    grouped = {}
+    try:
+        for r in list(q.QuerySql(sql, p)):
+            oid = _i(r.OrganizationId)
+            bucket = grouped.get(oid)
+            if bucket is None:
+                bucket = []
+                grouped[oid] = bucket
+            bucket.append(r)
+    except Exception, ex:
+        _warn('org meetings: ' + _ex_msg(ex))
+        return out
+    for oid in grouped:
+        out[oid] = _meeting_rows_to_days(grouped[oid])
+    return out
 
 
 def _meetings_for_orgs(org_ids, start, end):
@@ -2344,27 +2481,27 @@ def _pairs_for_orgs(pairs, org_ids):
     return out
 
 
-def _attach_window_uniques(stats, orgs, windows, hours):
+def _attach_window_uniques(stats, orgs, windows, hours, presence):
     for key, start, end in windows:
         if orgs and start is not None and end is not None:
-            stats[key] = _attend_unique_count(orgs, start, end, None, None, hours)
+            stats[key] = _presence_count(presence, orgs, start, end, hours)
         else:
             stats[key] = 0
 
 
-def _pool_attendance(days, orgs, ctx, id_prefix, windows):
+def _pool_attendance(days, orgs, ctx, id_prefix, windows, presence):
     """Combined both-services stats, plus one block per service."""
     both = _att_from_days(_days_both_services(days), ctx)
     both['id'] = id_prefix + 'both'
     both['label'] = 'Both services'
-    _attach_window_uniques(both, orgs, windows, _service_hour_list())
+    _attach_window_uniques(both, orgs, windows, _service_hour_list(), presence)
     services = []
     for sid, hour, slabel in ATT_SCHEDULES:
         stats = _att_from_days(_days_for_schedule(days, sid), ctx)
         stats['id'] = id_prefix + sid
         stats['label'] = slabel
         stats['hour'] = hour
-        _attach_window_uniques(stats, orgs, windows, [hour])
+        _attach_window_uniques(stats, orgs, windows, [hour], presence)
         services.append(stats)
     return {'combined': both, 'schedules': services, 'orgs': orgs}
 
@@ -2431,6 +2568,11 @@ def _attendance_bundle(cfg):
     other_n = 0
     this_first_b, this_next_b = _month_bounds(today.year, today.month)
     week_end = _add_days(this_ws, 7)
+    class_orgs = _all_class_orgs(cfg)
+    meet_by_org = _meeting_days_by_org(class_orgs, fetch_start, this_end)
+    uniq_start = last_first if last_first < this_ws else this_ws
+    uniq_end = week_end if week_end > this_next_b else this_next_b
+    presence = _attend_presence(class_orgs, uniq_start, uniq_end)
     for row in _grade_rows(cfg):
         new_id = _i(row.get('org_id'))
         prior_id = _i(row.get('prior_org_id'))
@@ -2442,10 +2584,10 @@ def _attendance_bundle(cfg):
         days_primary = []
         days_fallback = []
         if primary_id > 0:
-            days_primary, n_other = _meeting_days_for_orgs([primary_id], fetch_start, this_end)
+            days_primary, n_other = meet_by_org.get(primary_id, ([], 0))
             other_n += n_other
         if fallback_id > 0:
-            days_fallback, n_other = _meeting_days_for_orgs([fallback_id], fetch_start, this_end)
+            days_fallback, n_other = meet_by_org.get(fallback_id, ([], 0))
             other_n += n_other
         days = _prefer_meeting_days(days_primary, days_fallback)
         days_by_key[row['key']] = days
@@ -2459,9 +2601,9 @@ def _attendance_bundle(cfg):
             stats['label'] = slabel
             stats['hour'] = hour
             if orgs:
-                stats['week_unique'] = _attend_unique_count(orgs, this_ws, week_end, None, hour)
-                stats['unique'] = _attend_unique_count(orgs, this_first_b, this_next_b, None, hour)
-                stats['last_unique'] = _attend_unique_count(orgs, last_first, last_next, None, hour)
+                stats['week_unique'] = _presence_count(presence, orgs, this_ws, week_end, [hour])
+                stats['unique'] = _presence_count(presence, orgs, this_first_b, this_next_b, [hour])
+                stats['last_unique'] = _presence_count(presence, orgs, last_first, last_next, [hour])
             else:
                 stats['week_unique'] = 0
                 stats['unique'] = 0
@@ -2493,10 +2635,10 @@ def _attendance_bundle(cfg):
     else:
         kids_days = []
     pools = {
-        'all': _pool_attendance(org_days, _all_class_orgs(cfg), ctx, '', windows),
+        'all': _pool_attendance(org_days, class_orgs, ctx, '', windows, presence),
         'littles': _pool_attendance(
-            days_by_key.get('fl') or [], _pool_orgs(cfg, 'littles'), ctx, 'littles_', windows),
-        'kids': _pool_attendance(kids_days, _pool_orgs(cfg, 'kids'), ctx, 'kids_', windows),
+            days_by_key.get('fl') or [], _pool_orgs(cfg, 'littles'), ctx, 'littles_', windows, presence),
+        'kids': _pool_attendance(kids_days, _pool_orgs(cfg, 'kids'), ctx, 'kids_', windows, presence),
     }
     return {
         'week_start': this_ws,
@@ -4610,9 +4752,9 @@ def _view_home(cfg, can_write):
         _wins_kw_names(cfg), True, _wins_orgs(cfg))
     events = _fy_events(cfg)
     uniq, raw, enroll_people = _event_enrollments(cfg, events)
-    fy_unique_attends = _attend_unique_count(_all_class_orgs(cfg), fy_s, fy_e)
+    fy_unique_attends, engaged_attends = _attend_unique_split(
+        _all_class_orgs(cfg), fy_s, fy_e, 13)
     engaged_uniq, _engaged_raw, engaged_people = _enrollments_under_age(enroll_people, 13)
-    engaged_attends = _attend_unique_count(_all_class_orgs(cfg), fy_s, fy_e, 13)
     if engaged_attends > 0:
         engaged_pct = int(round(100.0 * float(engaged_uniq) / float(engaged_attends)))
         engaged_label = str(engaged_pct) + '%'
@@ -4623,7 +4765,8 @@ def _view_home(cfg, can_write):
     roster_counts = _event_roster_counts([ev['id'] for ev in events])
     serving = _serving_outside(cfg)
     leaders = _leaders_bundle(cfg)
-    body_n = _student_body_count(cfg)
+    kids = _kids_members(cfg)
+    body_n = _unique_people_count(kids)
     today = _today()
     month_name = today.strftime('%B')
     prev_m = today.month - 1
@@ -4632,7 +4775,7 @@ def _view_home(cfg, can_write):
         prev_m = 12
         prev_y -= 1
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
-    low_att = _students_low_attends(cfg, 2)
+    low_att = _students_low_attends(cfg, 2, kids)
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
     html += _demo_subnav(
@@ -5108,14 +5251,15 @@ def _students_missing_wednesdays(cfg, n=2):
     return missing, days
 
 
-def _students_low_attends(cfg, max_n=2):
+def _students_low_attends(cfg, max_n=2, standing=None):
     """Grade-involvement kids with max_n or fewer AttendanceFlag=1 this ministry year."""
     fy_s, fy_e = _fy_bounds()
     today = _today()
     end = fy_e
     if end > _add_days(today, 1):
         end = _add_days(today, 1)
-    standing = _kids_members(cfg)
+    if standing is None:
+        standing = _kids_members(cfg)
     counts = _attend_counts(_all_class_orgs(cfg), fy_s, end)
     out = []
     for p in standing or []:
@@ -5384,7 +5528,7 @@ def _view_ministry(cfg, can_write):
     census_rows = _census_grade_to_grade(cfg, standing)
     student_overlap = _kids_also_in_division(cfg, standing, 'student_division_id')
     awana_overlap = _kids_also_in_division(cfg, standing, 'awana_division_id')
-    low_att = _students_low_attends(cfg, 2)
+    low_att = _students_low_attends(cfg, 2, standing)
     fy_s, fy_e = _fy_bounds()
 
     html = '<div class="cover-head"><h2>Ministry</h2>'
