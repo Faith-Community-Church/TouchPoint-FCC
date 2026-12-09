@@ -4505,10 +4505,20 @@ def _home_sunday_card(unique_n, sun_avg, sun_n):
     return html
 
 
+def _home_att_split_row(stats, label, month_name, last_month_name):
+    """Skinny service row: the name sits on the left, three equal tiles fill the row."""
+    html = '<div class="home-att-split-row">'
+    html += '<div class="home-att-split-label">' + _html(label) + '</div>'
+    html += '<div class="home-att-split-tiles">'
+    html += _home_att_cell(stats, 'week', 'This week')
+    html += _home_att_cell(stats, 'month', month_name)
+    html += _home_att_cell(stats, 'last', last_month_name)
+    html += '</div></div>'
+    return html
+
+
 def _home_att_grid(pool, month_name, last_month_name, sunday_html):
-    """Present week, this month, last month, then FY vs Sunday on that same row.
-    9:00 AM and 11:00 AM sit under the first three columns. Every tile is one height.
-    """
+    """Both-services row is four equal tiles. 9:00 and 11:00 are short rows under it."""
     both = _pool_sched(pool, 'both')
     am9 = _pool_sched(pool, 'am9')
     am11 = _pool_sched(pool, 'am11')
@@ -4521,14 +4531,10 @@ def _home_att_grid(pool, month_name, last_month_name, sunday_html):
     html += _home_att_cell(both, 'month', 'Both services')
     html += _home_att_cell(both, 'last', 'Both services')
     html += '<div class="home-att-cell">' + sunday_html + '</div>'
-    html += _home_att_cell(am9, 'week', '9:00 AM')
-    html += _home_att_cell(am9, 'month', '9:00 AM')
-    html += _home_att_cell(am9, 'last', '9:00 AM')
-    html += '<div class="home-att-spacer"></div>'
-    html += _home_att_cell(am11, 'week', '11:00 AM')
-    html += _home_att_cell(am11, 'month', '11:00 AM')
-    html += _home_att_cell(am11, 'last', '11:00 AM')
-    html += '<div class="home-att-spacer"></div>'
+    html += '</div>'
+    html += '<div class="home-att-split">'
+    html += _home_att_split_row(am9, '9:00 AM', month_name, last_month_name)
+    html += _home_att_split_row(am11, '11:00 AM', month_name, last_month_name)
     html += '</div>'
     return html
 
@@ -6248,11 +6254,19 @@ def _css():
         '.home-pool-panel{display:none}'
         '.home-pool-panel.is-on{display:block}'
         '.home-att-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;'
-        'grid-template-rows:auto 132px 132px 132px;gap:8px 12px;align-items:stretch;margin:0 0 8px}'
+        'grid-template-rows:auto 132px;gap:8px 12px;align-items:stretch;margin:0 0 8px}'
         '.home-att-colhead{min-height:3.2em}'
         '.home-att-cell{display:flex;min-width:0;min-height:0;height:100%}'
         '.home-att-cell .stat-card{flex:1 1 auto;width:100%;height:100%;min-height:0;box-sizing:border-box;'
         'display:flex;flex-direction:column;justify-content:center;overflow:hidden}'
+        '.home-att-split{display:flex;flex-direction:column;gap:8px;margin:0 0 8px}'
+        '.home-att-split-row{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:stretch}'
+        '.home-att-split-label{display:flex;align-items:center;color:' + ar + ';font-size:13px;font-weight:700;line-height:1.15}'
+        '.home-att-split-tiles{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px 12px;min-width:0}'
+        '.home-att-split .home-att-cell .stat-card{height:72px;min-height:72px;padding:6px 10px}'
+        '.home-att-split .stat-value{font-size:22px;line-height:1.1}'
+        '.home-att-split .stat-label{font-size:11px;margin-top:2px}'
+        '.home-att-split .stat-sub{font-size:11px}'
         '.home-pool-fq .stat-card,#sm-home-fq .home-row-fq .stat-card{height:132px;min-height:132px;box-sizing:border-box;'
         'display:flex;flex-direction:column;justify-content:center;overflow:hidden}'
         '.home-row-hero{grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
@@ -6512,8 +6526,10 @@ def _css():
         '.home-sched-pair{grid-template-columns:1fr}'
         '.home-row-sched-slim .stat-card{min-height:0;height:auto}'
         '.home-att-grid{grid-template-columns:1fr;grid-template-rows:none}'
-        '.home-att-colhead-empty,.home-att-spacer{display:none}'
+        '.home-att-colhead-empty{display:none}'
         '.home-att-cell .stat-card{height:132px;min-height:132px}'
+        '.home-att-split-row{grid-template-columns:64px minmax(0,1fr);gap:8px}'
+        '.home-att-split .home-att-cell .stat-card{height:72px;min-height:72px}'
         '.home-sunday{max-width:none}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
@@ -6586,9 +6602,9 @@ def _page_script():
         "(function(){try{"
         "var scriptUrl='" + path.replace("'", "\\'") + "';"
         "function $(s,r){return (r||document).querySelector(s);}"
-        "function addClass(el,c){if(el) el.className=(el.className+' '+c).replace(/^\\s+|\\s+$/g,'');}"
-        "function removeClass(el,c){if(!el)return;el.className=(' '+el.className+' ').replace(' '+c+' ',' ').replace(/^\\s+|\\s+$/g,'');}"
         "function hasClass(el,c){return !!(el&&(' '+el.className+' ').indexOf(' '+c+' ')>=0);}"
+        "function addClass(el,c){if(!el||hasClass(el,c))return;el.className=(el.className+' '+c).replace(/^\\s+|\\s+$/g,'');}"
+        "function removeClass(el,c){if(!el)return;el.className=(' '+el.className+' ').split(' '+c+' ').join(' ').replace(/\\s+/g,' ').replace(/^\\s+|\\s+$/g,'');}"
         "function initSgColToggles(){var root=document.getElementById('sm-sg-root');if(!root)return;"
         "var KEYA='sm-sg-show-allergy';var KEYC='sm-sg-show-contact';"
         "function apply(col,on){var cls=col==='allergy'?'show-allergy':'show-contact';"
