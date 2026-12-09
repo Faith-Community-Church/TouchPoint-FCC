@@ -2480,6 +2480,7 @@ def _attendance_bundle(cfg):
     else:
         org_days = []
     windows = (
+        ('week_unique', this_ws, week_end),
         ('month_unique', this_first_b, this_next_b),
         ('last_month_unique', last_first, last_next),
     )
@@ -2511,11 +2512,14 @@ def _attendance_bundle(cfg):
 def _registration_quarters(cfg, today=None):
     """New unique registrations for the current academic year, one bucket per FQ.
 
-    A registration is the earliest join (EnrollmentTransaction type 1) onto a
-    class, looking at that class's roster Org# and previous Org#. Moving from
-    the previous org to the new one is not a new registration. One person
-    counts once per quarter across Faith Littles and every grade.
-    A quarter that has not started yet has count None.
+    Faith Littles stands alone: the first join onto Faith Littles.
+    Kindergarten through Refuge 6 share one history. A child who was ever
+    enrolled in any of those grades is not a new registration when they
+    join a later grade. The date is the earliest join, or the current
+    enrollment date if that is earlier, on the roster Org# and the previous
+    Org#. Moving from a previous Org# to the roster Org# is not new.
+    One person counts once per quarter. A quarter that has not started
+    yet has count None.
     """
     if today is None:
         today = _today()
@@ -2562,6 +2566,22 @@ AND ISNULL(pe.IsDeceased, 0) = 0
 AND ISNULL(mt.AttendanceTypeId, 0) <> 10
 AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description,'')))) NOT LIKE '%LEAD%'
 AND UPPER(LTRIM(RTRIM(ISNULL(mt.Code,'')))) NOT LIKE '%LEAD%'
+UNION ALL
+SELECT om.PeopleId,
+    ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName,'') + ' ' + ISNULL(pe.LastName,'')))) AS PersonName,
+    pe.FirstName, pe.LastName, pe.Age,
+    om.OrganizationId, o.OrganizationName, om.EnrollmentDate AS TransactionDate,
+    ISNULL(mt.Description, '') AS MemberTypeName
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+INNER JOIN dbo.Organizations o ON o.OrganizationId = om.OrganizationId
+LEFT JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId
+WHERE om.OrganizationId IN (""" + frag + """)
+AND om.EnrollmentDate IS NOT NULL
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND ISNULL(mt.AttendanceTypeId, 0) <> 10
+AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description,'')))) NOT LIKE '%LEAD%'
+AND UPPER(LTRIM(RTRIM(ISNULL(mt.Code,'')))) NOT LIKE '%LEAD%'
 """
     p = _dd()
     _bind_ids(p, names)
@@ -2578,12 +2598,15 @@ AND UPPER(LTRIM(RTRIM(ISNULL(mt.Code,'')))) NOT LIKE '%LEAD%'
         d = _parse_date(r.TransactionDate)
         if pid <= 0 or not ck or d is None:
             continue
-        prev = earliest.get((pid, ck))
+        # Faith Littles is its own first join. K–6 share one history, so a
+        # later grade does not count when any earlier K–6 enrollment exists.
+        pool = 'fl' if ck == 'fl' else 'k6'
+        prev = earliest.get((pid, pool))
         if prev is not None and prev[0] <= d:
             continue
         rec = _person_row(r)
         rec['grade'] = labels.get(ck, '')
-        earliest[(pid, ck)] = (d, rec)
+        earliest[(pid, pool)] = (d, rec)
     for b in buckets:
         start = b['start']
         end = b['end']
@@ -2593,10 +2616,9 @@ AND UPPER(LTRIM(RTRIM(ISNULL(mt.Code,'')))) NOT LIKE '%LEAD%'
         for key, pair in earliest.items():
             pid = key[0]
             d, rec = pair
-            ck = key[1]
             if d < start or d >= end or d >= this_end:
                 continue
-            lab = labels.get(ck, '')
+            lab = _s(rec.get('grade'))
             hit = by_pid.get(pid)
             if hit is None:
                 by_pid[pid] = [d, rec, [lab] if lab else []]
@@ -4425,37 +4447,149 @@ def _home_fq_cards(sched, slim=False):
     return html
 
 
-def _home_pool_metrics(pool, month_name, last_month_name, heading='', note=''):
-    """Large both-services cards, then skinny 9:00 and 11:00 cards. FQ follows the same split."""
+def _pool_sched(pool, suffix):
+    """combined ('both') or one service ('am9', 'am11') inside a pool."""
     if not pool:
-        return ''
-    combined = pool.get('combined') or {}
-    html = '<div class="home-pool">'
-    if heading:
-        html += '<h4 class="home-level-title">' + _html(heading) + '</h4>'
-    if note:
-        html += '<p class="meta-line">' + _html(note) + '</p>'
-    html += '<h4 class="home-sched-title">' + _html(combined.get('label') or 'Both services') + '</h4>'
-    html += _home_three_metrics(
-        combined, _s(combined.get('id')), month_name, last_month_name, False, False)
-    html += '<div class="home-sched-pair">'
-    for sched in (pool.get('schedules') or []):
-        html += '<div class="home-sched home-sched-slim">'
-        html += '<h4 class="home-sched-title home-sched-title-slim">' + _html(sched.get('label')) + '</h4>'
-        html += _home_three_metrics(
-            sched, _s(sched.get('id')), month_name, last_month_name, False, True)
-        html += '</div>'
+        return {}
+    if suffix == 'both':
+        return pool.get('combined') or {}
+    for sched in pool.get('schedules') or []:
+        sid = _s(sched.get('id'))
+        if sid == suffix or sid.endswith('_' + suffix):
+            return sched
+    return {}
+
+
+def _home_count_card(count, label, unique, href, wow, yoy, yoy2):
+    html = '<a class="stat-card" href="' + href + '">'
+    html += '<div class="stat-value">' + str(_i(count)) + '</div>'
+    html += '<div class="stat-label">' + _html(label) + '</div>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(unique)) + '</span> unique'
+    html += '<span class="cmp-delta"> · WoW ' + _delta_html(wow)
+    html += ' · vs LY ' + _delta_or_dash(yoy)
+    html += ' · vs 2yr ' + _delta_or_dash(yoy2) + '</span></div></a>'
+    return html
+
+
+def _home_att_cell(stats, kind, label):
+    """One equal-height tile. kind is week, month, or last."""
+    sid = _s(stats.get('id'))
+    if kind == 'week':
+        inner = _home_count_card(
+            stats.get('this_week'), label, stats.get('week_unique'),
+            _att_drill_href(sid + '_week'), stats.get('wow'),
+            stats.get('yoy_week'), stats.get('yoy2_week'))
+    elif kind == 'month':
+        inner = _month_avg_card(
+            stats.get('month_avg'), stats.get('month_weeks'), label,
+            stats.get('month_unique'), stats.get('month_delta'),
+            _att_drill_href(sid + '_month'), stats.get('month_yoy'), stats.get('month_yoy2'))
+    else:
+        inner = _month_avg_card(
+            stats.get('last_month_avg'), stats.get('last_month_weeks'), label,
+            stats.get('last_month_unique'), stats.get('last_month_delta'),
+            _att_drill_href(sid + '_last'), stats.get('last_month_yoy'), stats.get('last_month_yoy2'))
+    return '<div class="home-att-cell">' + inner + '</div>'
+
+
+def _home_sunday_card(unique_n, sun_avg, sun_n):
+    if _i(sun_avg) > 0:
+        pct = str(int(round(100.0 * float(unique_n) / float(sun_avg)))) + '%'
+    else:
+        pct = '—'
+    html = '<a class="stat-card" href="' + _script_path() + '?view=home&drill=fy_unique#sm-drill-list">'
+    html += '<div class="stat-value">' + pct + '</div>'
+    html += '<div class="stat-label">FY unique vs Sunday avg</div>'
+    html += '<div class="stat-sub"><span class="unique-count">' + str(_i(unique_n)) + '</span> unique / '
+    html += ('%.0f' % float(sun_avg)) + ' avg · ' + str(_i(sun_n)) + ' Sundays</div></a>'
+    return html
+
+
+def _home_att_grid(pool, month_name, last_month_name, sunday_html):
+    """Present week, this month, last month, then FY vs Sunday on that same row.
+    9:00 AM and 11:00 AM sit under the first three columns. Every tile is one height.
+    """
+    both = _pool_sched(pool, 'both')
+    am9 = _pool_sched(pool, 'am9')
+    am11 = _pool_sched(pool, 'am11')
+    html = '<div class="home-att-grid">'
+    html += '<div class="home-att-colhead">' + _month_col_head('Present Week') + '</div>'
+    html += '<div class="home-att-colhead">' + _month_col_head(month_name, 'This Month') + '</div>'
+    html += '<div class="home-att-colhead">' + _month_col_head(last_month_name, 'Last Month') + '</div>'
+    html += '<div class="home-att-colhead home-att-colhead-empty"></div>'
+    html += _home_att_cell(both, 'week', 'Both services')
+    html += _home_att_cell(both, 'month', 'Both services')
+    html += _home_att_cell(both, 'last', 'Both services')
+    html += '<div class="home-att-cell">' + sunday_html + '</div>'
+    html += _home_att_cell(am9, 'week', '9:00 AM')
+    html += _home_att_cell(am9, 'month', '9:00 AM')
+    html += _home_att_cell(am9, 'last', '9:00 AM')
+    html += '<div class="home-att-spacer"></div>'
+    html += _home_att_cell(am11, 'week', '11:00 AM')
+    html += _home_att_cell(am11, 'month', '11:00 AM')
+    html += _home_att_cell(am11, 'last', '11:00 AM')
+    html += '<div class="home-att-spacer"></div>'
     html += '</div>'
-    html += '<div class="home-pool-fq">'
-    html += '<h4 class="home-sched-title">' + _html(combined.get('label') or 'Both services') + '</h4>'
-    html += _home_fq_cards(combined, False)
-    html += '<div class="home-sched-pair">'
-    for sched in (pool.get('schedules') or []):
-        html += '<div class="home-sched home-sched-slim">'
-        html += '<h4 class="home-sched-title home-sched-title-slim">' + _html(sched.get('label')) + '</h4>'
-        html += _home_fq_cards(sched, True)
+    return html
+
+
+def _home_secondary_toggles():
+    html = '<div class="home-att-toggles">'
+    html += '<button type="button" class="btn-col-toggle js-att-toggle" data-att="cmp" aria-pressed="false">Comparisons</button>'
+    html += '<button type="button" class="btn-col-toggle js-att-toggle" data-att="level" aria-pressed="false">Grades</button>'
+    html += '<button type="button" class="btn-col-toggle js-att-toggle" data-att="fq" aria-pressed="false">FQ averages</button>'
+    html += '</div>'
+    return html
+
+
+def _home_grade_block(grades, month_name, last_month_name, pool_key):
+    html = '<div class="home-pool-grades">'
+    if pool_key == 'littles':
+        html += '<p class="meta-line">Faith Littles, split into 9:00 AM and 11:00 AM.</p>'
+    else:
+        html += '<p class="meta-line">Kindergarten through Refuge 6. Each class is split into 9:00 AM and 11:00 AM.</p>'
+    html += '<div class="stats-grid home-row-grades">'
+    shown = 0
+    for g in grades or []:
+        key = g.get('key')
+        if pool_key == 'littles' and key != 'fl':
+            continue
+        if pool_key == 'kids' and key == 'fl':
+            continue
+        if _i(g.get('org_id')) <= 0:
+            continue
+        shown += 1
+        gk = 'g' + _s(key)
+        html += '<div class="home-level-col">'
+        html += '<h4 class="home-level-title">' + _html(g.get('label')) + '</h4>'
+        for sched in (g.get('schedules') or []):
+            html += '<h5 class="home-sched-title">' + _html(sched.get('label')) + '</h5>'
+            html += _home_three_metrics(
+                sched, gk + '_' + _s(sched.get('id')), month_name, last_month_name, True)
         html += '</div>'
-    html += '</div></div></div>'
+    if shown <= 0:
+        html += '<div class="empty-state">Set the Org# for this group on the Config tab.</div>'
+    html += '</div></div>'
+    return html
+
+
+def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday_html):
+    title = 'Faith Littles' if pool_key == 'littles' else 'Faith Kids'
+    panel_cls = 'home-pool-panel'
+    if pool_key == 'kids':
+        panel_cls += ' is-on'
+    html = '<div class="' + panel_cls + '" data-pool="' + pool_key + '">'
+    html += '<div class="home-att-head">'
+    html += '<h3 class="home-row-title home-row-title-artisan">Total ' + title + ' Attendance</h3>'
+    html += _home_secondary_toggles()
+    html += '</div>'
+    html += _home_att_grid(pool, month_name, last_month_name, sunday_html)
+    html += '<div class="home-pool-fq">'
+    html += '<h4 class="home-sched-title">Both services</h4>'
+    html += _home_fq_cards(pool.get('combined') or {}, False)
+    html += '</div>'
+    html += _home_grade_block(grades, month_name, last_month_name, pool_key)
+    html += '</div>'
     return html
 
 
@@ -4480,11 +4614,6 @@ def _view_home(cfg, can_write):
         engaged_label = '—'
     sun_oid = _cfg_i(cfg, 'sunday_attendance_orgid') or SUNDAY_ATTEND_ORGID
     sun_avg, sun_n = _sunday_headcount_average(sun_oid, fy_s, fy_e)
-    if sun_avg > 0:
-        sunday_pct = int(round(100.0 * float(fy_unique_attends) / sun_avg))
-        sunday_pct_label = str(sunday_pct) + '%'
-    else:
-        sunday_pct_label = '—'
     roster_counts = _event_roster_counts([ev['id'] for ev in events])
     serving = _serving_outside(cfg)
     leaders = _leaders_bundle(cfg)
@@ -4506,59 +4635,20 @@ def _view_home(cfg, can_write):
         'Home sections')
     html += '<div class="home-band home-band-b" id="sm-home-attendance">'
     html += '<div class="home-row">'
-    html += '<div class="home-att-head">'
-    html += '<h3 class="home-row-title home-row-title-artisan">Total Kids Attendance</h3>'
-    html += '<div class="home-att-toggles">'
-    html += '<button type="button" class="btn-col-toggle" id="sm-cmp-toggle" aria-pressed="false">Comparisons</button>'
-    html += '<button type="button" class="btn-col-toggle" id="sm-littles-toggle" aria-pressed="false">Faith Littles</button>'
-    html += '<button type="button" class="btn-col-toggle" id="sm-kids-toggle" aria-pressed="false">Faith Kids</button>'
-    html += '<button type="button" class="btn-col-toggle" id="sm-level-toggle" aria-pressed="false">Grades</button>'
-    html += '<button type="button" class="btn-col-toggle" id="sm-fq-toggle" aria-pressed="false">FQ averages</button>'
-    html += '</div></div>'
-    html += '<p class="meta-line">Both services adds the 9:00 AM and 11:00 AM meetings. A month or quarter average is the average of those Sunday totals. The smaller tiles are each service on its own.</p>'
+    html += '<div class="home-pool-tabs" role="tablist" aria-label="Attendance group">'
+    html += '<button type="button" class="home-pool-tab" role="tab" data-pool="littles" aria-selected="false">Faith Littles</button>'
+    html += '<button type="button" class="home-pool-tab is-on" role="tab" data-pool="kids" aria-selected="true">Faith Kids</button>'
+    html += '</div>'
     pools = att.get('pools') or {}
-    html += _home_pool_metrics(pools.get('all'), month_name, last_month_name)
-    html += '<div id="sm-home-littles" class="home-pool-toggle">'
-    html += _home_pool_metrics(
-        pools.get('littles'), month_name, last_month_name, 'Faith Littles',
-        'Faith Littles only.')
-    html += '</div>'
-    html += '<div id="sm-home-kids" class="home-pool-toggle">'
-    html += _home_pool_metrics(
-        pools.get('kids'), month_name, last_month_name, 'Faith Kids',
-        'Kindergarten through Refuge 6. Faith Littles is not included.')
-    html += '</div>'
+    grades = att.get('grades') or []
+    sunday_html = _home_sunday_card(fy_unique_attends, sun_avg, sun_n)
+    html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html)
+    html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html)
     if _i(att.get('other_meetings')) > 0:
         html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
-    html += '<div class="home-sunday">'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=fy_unique#sm-drill-list">'
-    html += '<div class="stat-value">' + sunday_pct_label + '</div>'
-    html += '<div class="stat-label">FY unique vs Sunday avg</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(fy_unique_attends) + '</span> unique / '
-    html += ('%.0f' % float(sun_avg)) + ' avg In-Person Sunday (FY) · ' + str(sun_n) + ' Sundays</div></a>'
-    html += '</div>'
-    html += '<div id="sm-home-level">'
-    html += '<p class="meta-line">Faith Littles, Kindergarten through 5th, and Refuge 6 are each their own involvement, and each one is split into 9:00 AM and 11:00 AM. When a class has a previous Org#, a date and service use the roster Org# if that org met then, otherwise the previous Org#. vs LY and vs 2yr shift the date one and two years. Comparisons stay hidden until you turn them on.</p>'
-    html += '<div class="stats-grid home-row-grades">'
-    grade_shown = 0
-    for g in (att.get('grades') or []):
-        if _i(g.get('org_id')) <= 0:
-            continue
-        grade_shown += 1
-        gk = 'g' + _s(g.get('key'))
-        html += '<div class="home-level-col">'
-        html += '<h4 class="home-level-title">' + _html(g.get('label')) + '</h4>'
-        for sched in (g.get('schedules') or []):
-            html += '<h5 class="home-sched-title">' + _html(sched.get('label')) + '</h5>'
-            html += _home_three_metrics(
-                sched, gk + '_' + _s(sched.get('id')), month_name, last_month_name, True)
-        html += '</div>'
-    if grade_shown <= 0:
-        html += '<div class="empty-state">Set Faith Littles, Kindergarten through 5th, and Refuge 6 Org#s on the Config tab.</div>'
-    html += '</div></div>'
     html += '<div id="sm-home-fq">'
     html += '<h4 class="home-reg-title">New unique registrations</h4>'
-    html += '<p class="meta-line">First join onto a class this academic year, across Faith Littles and every grade. Moving from the previous Org# to the roster Org# is not a new registration. One person counts once per quarter. A quarter that has not started shows —.</p>'
+    html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
     html += '<div class="stats-grid home-row-fq">'
     for reg in (regs or []):
         nreg = reg.get('count')
@@ -4716,7 +4806,7 @@ def _view_home(cfg, can_write):
             title = _s(picked.get('key')) + ' · ' + _s(picked.get('sub')) + ' new registrations'
             people = picked.get('people') or []
         html += '<div class="vbs-card" id="sm-drill-list"><h3>' + _html(title) + '</h3>'
-        html += '<p class="meta-line">Earliest join onto Faith Littles or a grade in this quarter. Leaders are excluded. One row per person.</p>'
+        html += '<p class="meta-line">First join onto Faith Littles, or the first time a child joins any grade from Kindergarten through Refuge 6. A later grade promotion is not included. Leaders are excluded. One row per person.</p>'
         html += _roster_table(people, 'Registered', can_write, 'Kids Registrations', False, True)
         html += '</div>'
     elif drill == 'fy_unique':
@@ -6148,11 +6238,23 @@ def _css():
         '.home-att-toggles .btn-col-toggle{border-color:' + ar + '}'
         '.home-att-toggles .btn-col-toggle:hover,.home-att-toggles .btn-col-toggle.is-on{border-color:' + ar + '}'
         '#sm-home-attendance:not(.show-cmp) .cmp-delta{display:none!important}'
-        '#sm-home-attendance:not(.show-littles) #sm-home-littles{display:none!important}'
-        '#sm-home-attendance:not(.show-kids) #sm-home-kids{display:none!important}'
-        '#sm-home-attendance:not(.show-level) #sm-home-level{display:none!important}'
+        '#sm-home-attendance:not(.show-level) .home-pool-grades{display:none!important}'
         '#sm-home-attendance:not(.show-fq) .home-pool-fq,'
         '#sm-home-attendance:not(.show-fq) #sm-home-fq{display:none!important}'
+        '.home-pool-tabs{display:inline-flex;margin:0 0 14px;border:1px solid ' + ny + ';border-radius:8px;overflow:hidden}'
+        '.home-pool-tab{border:none;background:' + wt + ';color:' + ny + ';padding:8px 18px;font-size:14px;font-weight:700;cursor:pointer}'
+        '.home-pool-tab + .home-pool-tab{border-left:1px solid ' + ny + '}'
+        '.home-pool-tab.is-on{background:' + ny + ';color:' + wt + '}'
+        '.home-pool-panel{display:none}'
+        '.home-pool-panel.is-on{display:block}'
+        '.home-att-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;'
+        'grid-template-rows:auto 132px 132px 132px;gap:8px 12px;align-items:stretch;margin:0 0 8px}'
+        '.home-att-colhead{min-height:3.2em}'
+        '.home-att-cell{display:flex;min-width:0;min-height:0;height:100%}'
+        '.home-att-cell .stat-card{flex:1 1 auto;width:100%;height:100%;min-height:0;box-sizing:border-box;'
+        'display:flex;flex-direction:column;justify-content:center;overflow:hidden}'
+        '.home-pool-fq .stat-card,#sm-home-fq .home-row-fq .stat-card{height:132px;min-height:132px;box-sizing:border-box;'
+        'display:flex;flex-direction:column;justify-content:center;overflow:hidden}'
         '.home-row-hero{grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin:0 0 20px}'
         '.home-row-att{grid-template-columns:1fr 1fr 1fr 1fr;align-items:end}'
         '.home-row-att .home-month-head{min-height:3.4em}'
@@ -6409,6 +6511,9 @@ def _css():
         '.home-row-att .stat-card,.home-row-sched .stat-card{height:auto;min-height:128px}'
         '.home-sched-pair{grid-template-columns:1fr}'
         '.home-row-sched-slim .stat-card{min-height:0;height:auto}'
+        '.home-att-grid{grid-template-columns:1fr;grid-template-rows:none}'
+        '.home-att-colhead-empty,.home-att-spacer{display:none}'
+        '.home-att-cell .stat-card{height:132px;min-height:132px}'
         '.home-sunday{max-width:none}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
@@ -6501,19 +6606,35 @@ def _page_script():
         "var on=!hasClass(root,col==='allergy'?'show-allergy':'show-contact');"
         "apply(col,on);write(col==='allergy'?KEYA:KEYC,on);});}}"
         "function initAttToggles(){var band=document.getElementById('sm-home-attendance');if(!band)return;"
-        "var specs=[{id:'sm-cmp-toggle',cls:'show-cmp',key:'sm-home-show-cmp'},"
-        "{id:'sm-littles-toggle',cls:'show-littles',key:'sm-home-show-littles'},"
-        "{id:'sm-kids-toggle',cls:'show-kids',key:'sm-home-show-kids'},"
-        "{id:'sm-level-toggle',cls:'show-level',key:'sm-home-show-level'},"
-        "{id:'sm-fq-toggle',cls:'show-fq',key:'sm-home-show-fq'}];"
+        "var specs=[{att:'cmp',cls:'show-cmp',key:'sm-home-show-cmp'},"
+        "{att:'level',cls:'show-level',key:'sm-home-show-level'},"
+        "{att:'fq',cls:'show-fq',key:'sm-home-show-fq'}];"
+        "function read(key){try{return window.localStorage&&localStorage.getItem(key);}catch(e){return '';}}"
+        "function write(key,val){try{if(window.localStorage)localStorage.setItem(key,val);}catch(e){}}"
         "function applyOne(spec,on){if(on)addClass(band,spec.cls);else removeClass(band,spec.cls);"
-        "var btn=document.getElementById(spec.id);if(btn){if(on)addClass(btn,'is-on');else removeClass(btn,'is-on');"
-        "btn.setAttribute('aria-pressed',on?'true':'false');}}"
-        "function read(key){try{return window.localStorage&&localStorage.getItem(key)==='1';}catch(e){return false;}}"
-        "function write(key,on){try{if(window.localStorage)localStorage.setItem(key,on?'1':'0');}catch(e){}}"
-        "for(var i=0;i<specs.length;i++){(function(spec){applyOne(spec,read(spec.key));"
-        "var btn=document.getElementById(spec.id);if(btn)btn.addEventListener('click',function(e){"
-        "e.preventDefault();e.stopPropagation();var on=!hasClass(band,spec.cls);applyOne(spec,on);write(spec.key,on);});})(specs[i]);}}"
+        "var btns=band.querySelectorAll('.js-att-toggle');"
+        "for(var b=0;b<btns.length;b++){if(btns[b].getAttribute('data-att')!==spec.att)continue;"
+        "if(on)addClass(btns[b],'is-on');else removeClass(btns[b],'is-on');"
+        "btns[b].setAttribute('aria-pressed',on?'true':'false');}}"
+        "for(var i=0;i<specs.length;i++){(function(spec){applyOne(spec,read(spec.key)==='1');})(specs[i]);}"
+        "var toggles=band.querySelectorAll('.js-att-toggle');"
+        "for(var t=0;t<toggles.length;t++){toggles[t].addEventListener('click',function(e){"
+        "e.preventDefault();e.stopPropagation();var att=this.getAttribute('data-att')||'';"
+        "for(var s=0;s<specs.length;s++){if(specs[s].att!==att)continue;"
+        "var on=!hasClass(band,specs[s].cls);applyOne(specs[s],on);write(specs[s].key,on?'1':'0');}});}"
+        "function applyPool(pool){if(pool!=='littles'&&pool!=='kids')pool='kids';"
+        "var tabs=band.querySelectorAll('.home-pool-tab');"
+        "for(var i=0;i<tabs.length;i++){var on=tabs[i].getAttribute('data-pool')===pool;"
+        "if(on)addClass(tabs[i],'is-on');else removeClass(tabs[i],'is-on');"
+        "tabs[i].setAttribute('aria-selected',on?'true':'false');}"
+        "var panels=band.querySelectorAll('.home-pool-panel');"
+        "for(var p=0;p<panels.length;p++){if(panels[p].getAttribute('data-pool')===pool)addClass(panels[p],'is-on');"
+        "else removeClass(panels[p],'is-on');}"
+        "write('sm-home-pool',pool);}"
+        "applyPool(read('sm-home-pool')||'kids');"
+        "var ptabs=band.querySelectorAll('.home-pool-tab');"
+        "for(var q=0;q<ptabs.length;q++){ptabs[q].addEventListener('click',function(e){"
+        "e.preventDefault();e.stopPropagation();applyPool(this.getAttribute('data-pool')||'kids');});}}"
         "function printSg(which){var root=document.querySelector('.sm-root');"
         "if(!root){window.print();return;}"
         "removeClass(root,'sm-print-groups');removeClass(root,'sm-print-assign');"
