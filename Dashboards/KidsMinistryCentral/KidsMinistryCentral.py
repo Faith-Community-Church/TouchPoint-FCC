@@ -2524,10 +2524,11 @@ def _attend_window_from(in_sql):
 
 
 def _batch_unique_counts(groups, windows, hour_sets, range_start, range_end):
-    """Distinct present people, Student Ministry shape.
+    """Distinct present people in one Attend pass.
 
-    Headcount tiles come from Meetings. Unique counts are COUNT(DISTINCT)
-    grouped by class and service, a few dozen rows, not one row per child.
+    Headcount tiles come from Meetings. This returns one row of counts for
+    every class, pool, window, and service. It does not run a separate scan
+    per tile.
     """
     out = {}
     if range_start is None or range_end is None:
@@ -2580,51 +2581,97 @@ def _batch_unique_counts(groups, windows, hour_sets, range_start, range_end):
         if not nm:
             continue
         case_parts.append('WHEN @' + nm + " THEN '" + org_grade[oid] + "'")
+    select_bits = []
+    col_map = []
+    window_flags = []
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(range_start))
+    p.AddValue('d2', _ymd(range_end))
     for wid, wstart, wend in windows or []:
-        if wstart is None or wend is None:
+        wtoken = _sql_token(wid)
+        if not wtoken or wstart is None or wend is None:
             continue
-        branches = []
-        if case_parts:
-            case_sql = 'CASE a.OrganizationId ' + ' '.join(case_parts) + " ELSE '' END"
-            branches.append(
-                'SELECT GradeKey, Hr, COUNT(DISTINCT PeopleId) AS Cnt FROM ('
-                'SELECT ' + case_sql + ' AS GradeKey, '
-                'DATEPART(hour, a.MeetingDate) AS Hr, a.PeopleId '
-                + _attend_window_from(frag)
-                + ") g WHERE GradeKey <> '' GROUP BY GradeKey, Hr"
-            )
-        for pool_id in ('littles', 'kids', 'all'):
-            pins = _in_sql(pools.get(pool_id))
-            if not pins:
+        window_flags.append(
+            'CASE WHEN a.MeetingDate >= @w' + wtoken + 'a AND a.MeetingDate < @w' + wtoken
+            + 'b THEN 1 ELSE 0 END AS F_' + wtoken
+        )
+        p.AddValue('w' + wtoken + 'a', _ymd(wstart))
+        p.AddValue('w' + wtoken + 'b', _ymd(wend))
+        for gid, org_ids in groups or []:
+            token = _sql_token(gid)
+            if not token:
                 continue
-            src = _attend_window_from(pins)
-            branches.append(
-                "SELECT '" + pool_id + "' AS GradeKey, "
-                'DATEPART(hour, a.MeetingDate) AS Hr, '
-                'COUNT(DISTINCT a.PeopleId) AS Cnt ' + src
-                + 'GROUP BY DATEPART(hour, a.MeetingDate)'
-            )
-            branches.append(
-                "SELECT '" + pool_id + "' AS GradeKey, 0 AS Hr, "
-                'COUNT(DISTINCT a.PeopleId) AS Cnt ' + src
-            )
-        if not branches:
-            continue
-        p = _dd()
-        _bind_ids(p, names)
-        p.AddValue('d1', _ymd(wstart))
-        p.AddValue('d2', _ymd(wend))
+            has_ids = False
+            for n in org_ids or []:
+                if _i(n) > 0:
+                    has_ids = True
+                    break
+            if not has_ids:
+                continue
+            if token == 'all':
+                gsql = '1=1'
+            elif token == 'littles':
+                gsql = 'InLittles = 1'
+            elif token == 'kids':
+                gsql = 'InKids = 1'
+            else:
+                gsql = "GradeKey = '" + token + "'"
+            for hid, _hours in hour_sets or []:
+                htoken = _sql_token(hid)
+                if htoken == 'am9':
+                    hsql = 'Hr = 9'
+                elif htoken == 'am11':
+                    hsql = 'Hr = 11'
+                elif htoken == 'both':
+                    hsql = '1=1'
+                else:
+                    continue
+                alias = 'u_' + token + '_' + wtoken + '_' + htoken
+                select_bits.append(
+                    'COUNT(DISTINCT CASE WHEN F_' + wtoken + ' = 1 AND ' + gsql
+                    + ' AND ' + hsql + ' THEN PeopleId END) AS ' + alias
+                )
+                col_map.append((alias, gid, wid, hid))
+    if not select_bits or not window_flags:
+        return out
+    if case_parts:
+        grade_sql = 'CASE a.OrganizationId ' + ' '.join(case_parts) + " ELSE '' END"
+    else:
+        grade_sql = "''"
+    littles_in = _in_sql(pools.get('littles'))
+    kids_in = _in_sql(pools.get('kids'))
+    if littles_in:
+        littles_sql = 'CASE WHEN a.OrganizationId IN (' + littles_in + ') THEN 1 ELSE 0 END'
+    else:
+        littles_sql = '0'
+    if kids_in:
+        kids_sql = 'CASE WHEN a.OrganizationId IN (' + kids_in + ') THEN 1 ELSE 0 END'
+    else:
+        kids_sql = '0'
+    sql = (
+        'SELECT ' + ', '.join(select_bits) + ' FROM ('
+        'SELECT a.PeopleId, DATEPART(hour, a.MeetingDate) AS Hr, '
+        + grade_sql + ' AS GradeKey, '
+        + littles_sql + ' AS InLittles, '
+        + kids_sql + ' AS InKids, '
+        + ', '.join(window_flags) + ' '
+        + _attend_window_from(frag)
+        + ') s'
+    )
+    try:
+        rows = list(q.QuerySql(sql, p))
+    except Exception, ex:
+        _warn('unique counts: ' + _ex_msg(ex))
+        return out
+    if not rows:
+        return out
+    row = rows[0]
+    for alias, gid, wid, hid in col_map:
         try:
-            rows = list(q.QuerySql(' UNION ALL '.join(branches), p))
-        except Exception, ex:
-            _warn('unique counts: ' + _ex_msg(ex))
-            continue
-        for r in rows:
-            gid = _s(r.GradeKey)
-            hid = _unique_hour_id(r.Hr)
-            if not gid or not hid:
-                continue
-            out[(gid, wid, hid)] = _i(r.Cnt)
+            out[(gid, wid, hid)] = _i(getattr(row, alias))
+        except:
+            out[(gid, wid, hid)] = 0
     return out
 
 
@@ -4826,14 +4873,204 @@ def _fq_block(pool):
     return html
 
 
+def _fq_sql_rows(cfg):
+    """Quarter averages for both services. SQL returns a few rows, not every meeting."""
+    today = _today()
+    this_end = _add_days(today, 1)
+    specs = _academic_fq_specs(today)
+    windows = []
+    i = 0
+    while i < len(specs):
+        _fid, _key, _sub, start, end = specs[i]
+        if start is not None and end is not None and start < this_end:
+            use_end = end
+            if use_end > this_end:
+                use_end = this_end
+            if start < use_end:
+                windows.append((i, 'c', start, use_end))
+        for span, years in (('ly', -1), ('l2', -2)):
+            s2 = _add_years(start, years)
+            e2 = _add_years(end, years)
+            if s2 is not None and e2 is not None and s2 < e2:
+                windows.append((i, span, s2, e2))
+        i += 1
+    if not windows:
+        return {}
+    fetch_start = windows[0][2]
+    for _qi, _sp, st, _en in windows:
+        if st < fetch_start:
+            fetch_start = st
+    orgs = _all_class_orgs(cfg)
+    if not orgs:
+        return {}
+    frag, names = _sql_in_int(orgs, 'oid')
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(fetch_start))
+    p.AddValue('d2', _ymd(this_end))
+    grade_parts = []
+    gi = 0
+    for row in _grade_rows(cfg):
+        new_id = _i(row.get('org_id'))
+        prior_id = _i(row.get('prior_org_id'))
+        primary = new_id if new_id > 0 else prior_id
+        fallback = 0
+        if new_id > 0 and prior_id > 0 and prior_id != new_id:
+            fallback = prior_id
+        token = _sql_token(row.get('key'))
+        if primary <= 0 or not token:
+            continue
+        grade_parts.append(
+            'SELECT @gp' + str(gi) + ' AS PrimaryId, @gf' + str(gi)
+            + " AS FallbackId, '" + token + "' AS GradeKey"
+        )
+        p.AddValue('gp' + str(gi), primary)
+        p.AddValue('gf' + str(gi), fallback)
+        gi += 1
+    if not grade_parts:
+        return {}
+    win_parts = []
+    wi = 0
+    for qidx, span, start, end in windows:
+        win_parts.append(
+            'SELECT ' + str(int(qidx)) + " AS QIdx, '" + span
+            + "' AS Span, @ws" + str(wi) + ' AS StartDt, @we' + str(wi) + ' AS EndDt'
+        )
+        p.AddValue('ws' + str(wi), _ymd(start))
+        p.AddValue('we' + str(wi), _ymd(end))
+        wi += 1
+    sun = 'DATEADD(day, -((DATEDIFF(day, 0, MeetDay) + 1) % 7), MeetDay)'
+    present = (
+        'CASE WHEN ISNULL(m.HeadCount, 0) > 0 THEN m.HeadCount '
+        'WHEN ISNULL(m.NumPresent, 0) > 0 THEN m.NumPresent '
+        'ELSE ISNULL(m.MaxCount, 0) END'
+    )
+    sql = (
+        'WITH daily AS ('
+        'SELECT m.OrganizationId, CAST(m.MeetingDate AS date) AS MeetDay, '
+        'DATEPART(hour, m.MeetingDate) AS Hr, SUM(' + present + ') AS Cnt '
+        'FROM dbo.Meetings m '
+        'WHERE m.OrganizationId IN (' + frag + ') '
+        'AND ISNULL(m.DidNotMeet, 0) = 0 '
+        'AND m.MeetingDate >= @d1 AND m.MeetingDate < @d2 '
+        'AND DATEPART(hour, m.MeetingDate) IN (9, 11) '
+        'GROUP BY m.OrganizationId, CAST(m.MeetingDate AS date), DATEPART(hour, m.MeetingDate)'
+        '), grades AS (' + ' UNION ALL '.join(grade_parts) + '), pref AS ('
+        'SELECT g.GradeKey, d.MeetDay, d.Hr, '
+        'CASE WHEN SUM(CASE WHEN d.OrganizationId = g.PrimaryId AND g.PrimaryId > 0 THEN d.Cnt ELSE 0 END) > 0 '
+        'THEN SUM(CASE WHEN d.OrganizationId = g.PrimaryId AND g.PrimaryId > 0 THEN d.Cnt ELSE 0 END) '
+        'ELSE SUM(CASE WHEN d.OrganizationId = g.FallbackId AND g.FallbackId > 0 THEN d.Cnt ELSE 0 END) '
+        'END AS Cnt '
+        'FROM grades g '
+        'INNER JOIN daily d ON ((g.PrimaryId > 0 AND d.OrganizationId = g.PrimaryId) '
+        'OR (g.FallbackId > 0 AND d.OrganizationId = g.FallbackId)) '
+        'GROUP BY g.GradeKey, d.MeetDay, d.Hr'
+        '), gday AS ('
+        'SELECT GradeKey, MeetDay, SUM(Cnt) AS DayCnt FROM pref WHERE Cnt > 0 '
+        'GROUP BY GradeKey, MeetDay'
+        '), pday AS ('
+        "SELECT 'littles' AS Pool, MeetDay, " + sun + " AS Sun, DayCnt "
+        "FROM gday WHERE GradeKey = 'fl' "
+        'UNION ALL '
+        "SELECT 'kids', MeetDay, " + sun + ', SUM(DayCnt) '
+        "FROM gday WHERE GradeKey <> 'fl' GROUP BY MeetDay"
+        '), bounds AS (' + ' UNION ALL '.join(win_parts) + '), hit AS ('
+        'SELECT p.Pool, w.QIdx, w.Span, p.Sun, SUM(p.DayCnt) AS WeekCnt '
+        'FROM pday p '
+        'INNER JOIN bounds w ON p.Sun >= w.StartDt AND p.Sun < w.EndDt AND p.MeetDay < w.EndDt '
+        'GROUP BY p.Pool, w.QIdx, w.Span, p.Sun '
+        'HAVING SUM(p.DayCnt) > 0'
+        ') '
+        'SELECT Pool, QIdx, Span, AVG(CAST(WeekCnt AS float)) AS AvgCnt, COUNT(*) AS Weeks '
+        'FROM hit GROUP BY Pool, QIdx, Span'
+    )
+    rows = list(q.QuerySql(sql, p))
+    out = {}
+    for r in rows:
+        pool = _s(r.Pool)
+        avg = r.AvgCnt
+        if _is_null(avg):
+            avg_f = None
+        else:
+            try:
+                avg_f = float(avg)
+            except:
+                avg_f = None
+        weeks = _i(r.Weeks)
+        if weeks <= 0:
+            avg_f = None
+        bucket = out.get(pool)
+        if bucket is None:
+            bucket = {}
+            out[pool] = bucket
+        bucket[(_i(r.QIdx), _s(r.Span))] = (avg_f, weeks)
+    return out
+
+
+def _fq_row_list(specs, measures, this_end):
+    """Same quarter, year-over-year, and FQ1-vs-FQ4 comparison as the attendance tiles."""
+    fq_rows = []
+    fq_ly = []
+    fq_ly2 = []
+    i = 0
+    while i < len(specs or []):
+        fid, key, sub, start, end = specs[i]
+        cur = (measures or {}).get((i, 'c')) or (None, 0)
+        ly = (measures or {}).get((i, 'ly')) or (None, 0)
+        ly2 = (measures or {}).get((i, 'l2')) or (None, 0)
+        if start is None or start >= this_end:
+            avg, weeks = None, 0
+        else:
+            avg, weeks = cur
+        fq_rows.append({
+            'id': fid, 'key': key, 'sub': sub,
+            'avg': avg, 'weeks': weeks, 'qoq': None, 'yoy': None, 'yoy2': None,
+        })
+        fq_ly.append({'avg': ly[0], 'weeks': ly[1]})
+        fq_ly2.append({'avg': ly2[0], 'weeks': ly2[1]})
+        i += 1
+    fi = 0
+    while fi < len(fq_rows):
+        cur = fq_rows[fi]
+        cur_n = _i(cur.get('weeks'))
+        cur_avg = cur.get('avg')
+        yoy = None
+        yoy2 = None
+        if cur_avg is not None and cur_n > 0 and fi < len(fq_ly):
+            yoy = _avg_yoy(cur_avg, cur_n, fq_ly[fi].get('avg'), fq_ly[fi].get('weeks'))
+        if cur_avg is not None and cur_n > 0 and fi < len(fq_ly2):
+            yoy2 = _avg_yoy(cur_avg, cur_n, fq_ly2[fi].get('avg'), fq_ly2[fi].get('weeks'))
+        qoq = None
+        if cur_avg is not None and cur_n > 0:
+            if fi > 0:
+                prev = fq_rows[fi - 1]
+                if prev.get('avg') is not None and _i(prev.get('weeks')) > 0:
+                    qoq = float(cur_avg) - float(prev.get('avg'))
+            elif len(fq_ly) > 3 and _i(fq_ly[3].get('weeks')) > 0 and fq_ly[3].get('avg') is not None:
+                qoq = float(cur_avg) - float(fq_ly[3].get('avg'))
+        cur['qoq'] = qoq
+        cur['yoy'] = yoy
+        cur['yoy2'] = yoy2
+        fi += 1
+    return fq_rows
+
+
+def _fq_html_for(pool_key, fq_rows):
+    html = '<h4 class="home-sched-title">Both services</h4>'
+    html += _home_fq_cards({'id': pool_key + '_both', 'fq': fq_rows}, False)
+    return html
+
+
 def _fq_averages_payload(cfg):
     """Quarter tiles only. The open page does not run this."""
-    att = _attendance_bundle(cfg, True, False)
-    pools = att.get('pools') or {}
+    today = _today()
+    this_end = _add_days(today, 1)
+    specs = _academic_fq_specs(today)
+    found = _fq_sql_rows(cfg)
     return {
         'ok': True,
-        'littles': _fq_block(pools.get('littles')),
-        'kids': _fq_block(pools.get('kids')),
+        'littles': _fq_html_for('littles', _fq_row_list(specs, found.get('littles') or {}, this_end)),
+        'kids': _fq_html_for('kids', _fq_row_list(specs, found.get('kids') or {}, this_end)),
     }
 
 
