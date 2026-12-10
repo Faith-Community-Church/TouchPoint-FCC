@@ -10,7 +10,7 @@
 #   Event detail launches Involvement Dashboard; volunteer intake launches
 #   Onboarding.
 # Author: Jake Pierson
-# Date: 2026-12-09
+# Date: 2026-12-10
 #
 # Install: Special Content -> Python Scripts -> name KidsMinistryCentral
 # Run: /PyScriptForm/KidsMinistryCentral
@@ -838,9 +838,18 @@ def _stamp_grade(cfg, people):
     return people
 
 
+_KIDS_MEMBER_ROWS = None
+
+
 def _kids_members(cfg):
+    """One roster read per request. Home does not call this."""
+    global _KIDS_MEMBER_ROWS
+    if _KIDS_MEMBER_ROWS is not None:
+        return _KIDS_MEMBER_ROWS
     people = _org_members(_standing_orgs(cfg), exclude_leaders=True)
-    return _stamp_grade(cfg, people)
+    people = _stamp_grade(cfg, people)
+    _KIDS_MEMBER_ROWS = people
+    return people
 
 
 def _standing_orgs(cfg):
@@ -2481,27 +2490,146 @@ def _pairs_for_orgs(pairs, org_ids):
     return out
 
 
-def _attach_window_uniques(stats, orgs, windows, hours, presence):
-    for key, start, end in windows:
-        if orgs and start is not None and end is not None:
-            stats[key] = _presence_count(presence, orgs, start, end, hours)
-        else:
-            stats[key] = 0
+def _hour_in_sql(hours):
+    """Hour literals for DATEPART. Only 0–23 from this script, never request text."""
+    parts = []
+    seen = {}
+    for h in hours or []:
+        h = _i(h, -1)
+        if h < 0 or h > 23 or h in seen:
+            continue
+        seen[h] = True
+        parts.append(str(h))
+    if not parts:
+        return ''
+    return ','.join(parts)
 
 
-def _pool_attendance(days, orgs, ctx, id_prefix, windows, presence):
+def _batch_unique_counts(groups, windows, hour_sets, range_start, range_end):
+    """Distinct present people for each group, window, and service.
+
+    One Attend query, one result row. Pulling every person-day into
+    IronPython and counting it in Python holds the TouchPoint session
+    until the gateway returns 502.
+    """
+    out = {}
+    if range_start is None or range_end is None:
+        return out
+    all_orgs = []
+    seen_org = {}
+    usable = []
+    for gid, org_ids in groups or []:
+        ids = []
+        id_seen = {}
+        for n in org_ids or []:
+            n = _i(n)
+            if n <= 0 or n in id_seen:
+                continue
+            id_seen[n] = True
+            ids.append(n)
+            if n not in seen_org:
+                seen_org[n] = True
+                all_orgs.append(n)
+        usable.append((gid, ids))
+        if not ids:
+            for wid, _wstart, _wend in windows or []:
+                for hid, _hours in hour_sets or []:
+                    out[(gid, wid, hid)] = 0
+    if not all_orgs:
+        return out
+    frag, names = _sql_in_int(all_orgs, 'oid')
+    org_param = {}
+    for nm, val in names:
+        org_param[_i(val)] = nm
+    selects = []
+    specs = []
+    ai = 0
+    for gid, ids in usable:
+        if not ids:
+            continue
+        in_parts = []
+        for n in ids:
+            in_parts.append('@' + org_param[n])
+        in_sql = ','.join(in_parts)
+        wi = 0
+        for wid, _wstart, _wend in windows or []:
+            for hid, hours in hour_sets or []:
+                hour_sql = _hour_in_sql(hours)
+                if not hour_sql:
+                    out[(gid, wid, hid)] = 0
+                    continue
+                alias = 'c' + str(ai)
+                ai += 1
+                selects.append(
+                    'COUNT(DISTINCT CASE WHEN a.OrganizationId IN (' + in_sql
+                    + ') AND a.MeetingDate >= @w' + str(wi) + 's'
+                    + ' AND a.MeetingDate < @w' + str(wi) + 'e'
+                    + ' AND DATEPART(hour, a.MeetingDate) IN (' + hour_sql + ')'
+                    + ' THEN a.PeopleId END) AS ' + alias
+                )
+                specs.append((alias, gid, wid, hid))
+            wi += 1
+    if not selects:
+        return out
+    sql = 'SELECT ' + ', '.join(selects) + """
+FROM dbo.Attend a
+INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId
+WHERE a.OrganizationId IN (""" + frag + """)
+AND a.AttendanceFlag = 1
+AND a.MeetingDate >= @d1
+AND a.MeetingDate < @d2
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND DATEPART(hour, a.MeetingDate) IN (9, 11)
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(range_start))
+    p.AddValue('d2', _ymd(range_end))
+    wi = 0
+    for _wid, wstart, wend in windows or []:
+        p.AddValue('w' + str(wi) + 's', _ymd(wstart))
+        p.AddValue('w' + str(wi) + 'e', _ymd(wend))
+        wi += 1
+    try:
+        rows = list(q.QuerySql(sql, p))
+    except Exception, ex:
+        _warn('unique counts: ' + _ex_msg(ex))
+        return out
+    if not rows:
+        return out
+    row = rows[0]
+    for alias, gid, wid, hid in specs:
+        val = 0
+        try:
+            val = getattr(row, alias)
+        except:
+            try:
+                val = row[alias]
+            except:
+                val = 0
+        out[(gid, wid, hid)] = _i(val)
+    return out
+
+
+def _attach_window_uniques(stats, uniq, group_id, hour_id):
+    stats['week_unique'] = _i((uniq or {}).get((group_id, 'week', hour_id)))
+    stats['month_unique'] = _i((uniq or {}).get((group_id, 'month', hour_id)))
+    stats['last_month_unique'] = _i((uniq or {}).get((group_id, 'last', hour_id)))
+
+
+def _pool_attendance(days, orgs, ctx, id_prefix, uniq, group_id):
     """Combined both-services stats, plus one block per service."""
     both = _att_from_days(_days_both_services(days), ctx)
     both['id'] = id_prefix + 'both'
     both['label'] = 'Both services'
-    _attach_window_uniques(both, orgs, windows, _service_hour_list(), presence)
+    _attach_window_uniques(both, uniq, group_id, 'both')
     services = []
     for sid, hour, slabel in ATT_SCHEDULES:
         stats = _att_from_days(_days_for_schedule(days, sid), ctx)
         stats['id'] = id_prefix + sid
         stats['label'] = slabel
         stats['hour'] = hour
-        _attach_window_uniques(stats, orgs, windows, [hour], presence)
+        _attach_window_uniques(stats, uniq, group_id, sid)
         services.append(stats)
     return {'combined': both, 'schedules': services, 'orgs': orgs}
 
@@ -2577,11 +2705,23 @@ def _attendance_bundle(cfg, full=False):
     this_first_b, this_next_b = _month_bounds(today.year, today.month)
     week_end = _add_days(this_ws, 7)
     class_orgs = _all_class_orgs(cfg)
+    grade_rows = _grade_rows(cfg)
     meet_by_org = _meeting_days_by_org(class_orgs, fetch_start, this_end)
     uniq_start = last_first if last_first < this_ws else this_ws
     uniq_end = week_end if week_end > this_next_b else this_next_b
-    presence = _attend_presence(class_orgs, uniq_start, uniq_end)
-    for row in _grade_rows(cfg):
+    uniq_groups = [('all', class_orgs), ('littles', _pool_orgs(cfg, 'littles')), ('kids', _pool_orgs(cfg, 'kids'))]
+    for row in grade_rows:
+        uniq_groups.append((row['key'], _class_org_ids(row)))
+    uniq_hours = [('both', _service_hour_list())]
+    for sid, hour, _slabel in ATT_SCHEDULES:
+        uniq_hours.append((sid, [hour]))
+    uniq_windows = (
+        ('week', this_ws, week_end),
+        ('month', this_first_b, this_next_b),
+        ('last', last_first, last_next),
+    )
+    uniq = _batch_unique_counts(uniq_groups, uniq_windows, uniq_hours, uniq_start, uniq_end)
+    for row in grade_rows:
         new_id = _i(row.get('org_id'))
         prior_id = _i(row.get('prior_org_id'))
         live_id = _live_org_id(row)
@@ -2601,21 +2741,15 @@ def _attendance_bundle(cfg, full=False):
         days_by_key[row['key']] = days
         if days:
             lists.append(days)
-        orgs = _class_org_ids(row)
         scheds = []
         for sid, hour, slabel in ATT_SCHEDULES:
             stats = _att_from_days(_days_for_schedule(days, sid), ctx)
             stats['id'] = sid
             stats['label'] = slabel
             stats['hour'] = hour
-            if orgs:
-                stats['week_unique'] = _presence_count(presence, orgs, this_ws, week_end, [hour])
-                stats['unique'] = _presence_count(presence, orgs, this_first_b, this_next_b, [hour])
-                stats['last_unique'] = _presence_count(presence, orgs, last_first, last_next, [hour])
-            else:
-                stats['week_unique'] = 0
-                stats['unique'] = 0
-                stats['last_unique'] = 0
+            stats['week_unique'] = _i(uniq.get((row['key'], 'week', sid)))
+            stats['unique'] = _i(uniq.get((row['key'], 'month', sid)))
+            stats['last_unique'] = _i(uniq.get((row['key'], 'last', sid)))
             scheds.append(stats)
         grade_out.append({
             'key': row['key'],
@@ -2629,11 +2763,6 @@ def _attendance_bundle(cfg, full=False):
         org_days = _merge_meeting_days(*lists)
     else:
         org_days = []
-    windows = (
-        ('week_unique', this_ws, week_end),
-        ('month_unique', this_first_b, this_next_b),
-        ('last_month_unique', last_first, last_next),
-    )
     kid_lists = []
     for key in days_by_key:
         if key != 'fl' and days_by_key[key]:
@@ -2643,10 +2772,10 @@ def _attendance_bundle(cfg, full=False):
     else:
         kids_days = []
     pools = {
-        'all': _pool_attendance(org_days, class_orgs, ctx, '', windows, presence),
+        'all': _pool_attendance(org_days, class_orgs, ctx, '', uniq, 'all'),
         'littles': _pool_attendance(
-            days_by_key.get('fl') or [], _pool_orgs(cfg, 'littles'), ctx, 'littles_', windows, presence),
-        'kids': _pool_attendance(kids_days, _pool_orgs(cfg, 'kids'), ctx, 'kids_', windows, presence),
+            days_by_key.get('fl') or [], _pool_orgs(cfg, 'littles'), ctx, 'littles_', uniq, 'littles'),
+        'kids': _pool_attendance(kids_days, _pool_orgs(cfg, 'kids'), ctx, 'kids_', uniq, 'kids'),
     }
     return {
         'week_start': this_ws,
@@ -3627,6 +3756,15 @@ def _win_section_head(title, kind, can_write):
     html += _note_add_button(kind, can_write)
     html += '</div>'
     return html
+
+
+def _note_modal_for(view):
+    """The child dropdown is a full roster query. Home attendance has no Add note button."""
+    if view == 'ministry':
+        return True
+    if view != 'home':
+        return False
+    return _s(_form_val('drill')) in ('decisions', 'stories', 'wins')
 
 
 def _note_modal_html(cfg):
@@ -7164,7 +7302,7 @@ def _page(view, cfg, msg, can_write, can_admin, can_access):
     html = '<style type="text/css">' + _css() + '</style>'
     html += '<div class="sm-root sm-view-' + _html(view) + '">'
     html += _tag_modal_html()
-    if can_write:
+    if can_write and _note_modal_for(view):
         html += _note_modal_html(cfg)
     html += '<div class="dashboard-header">'
     html += _header_hero_html(cfg)
