@@ -269,7 +269,7 @@ def _url_enc(val):
 def _refresh_href(view):
     """Reload the current view, keeping list/filter/drill query params."""
     href = _script_path() + '?view=' + _s(view or 'home')
-    for key in ('drill', 'att', 'list', 'grade', 'gender', 'school', 'q', 'group', 'full'):
+    for key in ('drill', 'att', 'list', 'grade', 'gender', 'school', 'q', 'group', 'full', 'part'):
         val = _s(_form_val(key))
         if val:
             href += '&' + key + '=' + _url_enc(val)
@@ -4903,37 +4903,78 @@ def _home_drill(cfg, can_write, drill):
     return html
 
 
+def _home_section_nav(part):
+    items = (
+        ('attendance', 'Attendance'),
+        ('milestones', 'Milestones'),
+        ('leaders', 'Leadership'),
+        ('events', 'Events'),
+    )
+    html = '<nav class="subtabs demo-subnav" aria-label="Home sections">'
+    for key, label in items:
+        href = _script_path() + '?view=home'
+        if key != 'attendance':
+            href += '&part=' + key
+        cls = 'dash-tab demo-jump'
+        if key == part:
+            cls += ' active'
+        html += '<a class="' + cls + '" href="' + href + '">' + _html(label) + '</a>'
+    html += '</nav>'
+    return html
+
+
 def _view_home(cfg, can_write):
     drill = _s(_form_val('drill'))
     if drill:
         return _home_drill(cfg, can_write, drill)
+    part = _s(_form_val('part')).lower()
+    if part not in ('milestones', 'leaders', 'events'):
+        part = 'attendance'
     fy_s, fy_e = _fy_bounds()
     detail = _s(_form_val('full')).lower() in ('1', 'true', 'yes')
-    att = _attendance_bundle(cfg, detail)
-    if detail:
-        regs = _registration_quarters(cfg)
+    att = None
+    regs = []
+    fy_unique_attends = 0
+    sun_avg, sun_n = 0.0, 0
+    decisions = []
+    baptisms = []
+    stories = []
+    wins = []
+    events = []
+    uniq, raw, engaged_uniq = 0, 0, 0
+    engaged_attends = 0
+    engaged_label = '—'
+    roster_counts = {}
+    serving_n = 0
+    leaders = {}
+    body_n = 0
+    if part == 'attendance':
+        att = _attendance_bundle(cfg, detail)
+        if detail:
+            regs = _registration_quarters(cfg)
+        fy_unique_attends, _young = _attend_unique_split(
+            _all_class_orgs(cfg), fy_s, fy_e, 13)
+        sun_oid = _cfg_i(cfg, 'sunday_attendance_orgid') or SUNDAY_ATTEND_ORGID
+        sun_avg, sun_n = _sunday_headcount_average(sun_oid, fy_s, fy_e)
+    elif part == 'milestones':
+        decisions = _people_with_keywords(_decision_kw_names(cfg), True, cfg)
+        baptisms = _baptism_people(cfg)
+        stories = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
+        wins = _org_notes_with_keywords(
+            _wins_kw_names(cfg), True, _wins_orgs(cfg))
+    elif part == 'leaders':
+        serving_n = _serving_outside_count(cfg)
+        leaders = _leaders_bundle(cfg, False)
+        body_n = _home_kid_counts(cfg)
     else:
-        regs = []
-    decisions = _people_with_keywords(_decision_kw_names(cfg), True, cfg)
-    baptisms = _baptism_people(cfg)
-    stories = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
-    wins = _org_notes_with_keywords(
-        _wins_kw_names(cfg), True, _wins_orgs(cfg))
-    events = _fy_events(cfg)
-    uniq, raw, engaged_uniq = _event_enrollment_counts(events)
-    fy_unique_attends, engaged_attends = _attend_unique_split(
-        _all_class_orgs(cfg), fy_s, fy_e, 13)
-    if engaged_attends > 0:
-        engaged_pct = int(round(100.0 * float(engaged_uniq) / float(engaged_attends)))
-        engaged_label = str(engaged_pct) + '%'
-    else:
-        engaged_label = '—'
-    sun_oid = _cfg_i(cfg, 'sunday_attendance_orgid') or SUNDAY_ATTEND_ORGID
-    sun_avg, sun_n = _sunday_headcount_average(sun_oid, fy_s, fy_e)
-    roster_counts = _event_roster_counts([ev['id'] for ev in events])
-    serving_n = _serving_outside_count(cfg)
-    leaders = _leaders_bundle(cfg, False)
-    body_n = _home_kid_counts(cfg)
+        events = _fy_events(cfg)
+        uniq, raw, engaged_uniq = _event_enrollment_counts(events)
+        _all_n, engaged_attends = _attend_unique_split(
+            _all_class_orgs(cfg), fy_s, fy_e, 13)
+        if engaged_attends > 0:
+            engaged_pct = int(round(100.0 * float(engaged_uniq) / float(engaged_attends)))
+            engaged_label = str(engaged_pct) + '%'
+        roster_counts = _event_roster_counts([ev['id'] for ev in events])
     today = _today()
     month_name = today.strftime('%B')
     prev_m = today.month - 1
@@ -4944,137 +4985,136 @@ def _view_home(cfg, can_write):
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
-    html += _demo_subnav(
-        [('sm-home-attendance', 'Attendance'), ('sm-home-milestones', 'Milestones'),
-        ('sm-home-leaders', 'Leadership'), ('sm-home-events', 'Events')],
-        'Home sections')
-    html += '<div class="home-band home-band-b" id="sm-home-attendance">'
-    html += '<div class="home-row">'
-    html += '<div class="home-pool-tabs" role="tablist" aria-label="Attendance group">'
-    html += '<button type="button" class="home-pool-tab" role="tab" data-pool="littles" aria-selected="false">Faith Littles</button>'
-    html += '<button type="button" class="home-pool-tab is-on" role="tab" data-pool="kids" aria-selected="true">Faith Kids</button>'
-    html += '</div>'
-    pools = att.get('pools') or {}
-    grades = att.get('grades') or []
-    sunday_html = _home_sunday_card(fy_unique_attends, sun_avg, sun_n)
-    html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html, detail)
-    html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html, detail)
-    if _i(att.get('other_meetings')) > 0:
-        html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
-    html += '<div id="sm-home-fq">'
-    html += '<h4 class="home-reg-title">New unique registrations</h4>'
-    if not detail:
-        html += '<p class="meta-line">Registration history is not loaded on the first open. <a href="'
-        html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
-    else:
-        html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
-        html += '<div class="stats-grid home-row-fq">'
-        for reg in (regs or []):
-            nreg = reg.get('count')
-            if nreg is None:
-                html += '<div class="stat-card">'
-                html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
-                html += '<div class="stat-value">—</div>'
-                html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · not started</div>'
-                html += '</div>'
-            else:
-                href = _script_path() + '?view=home&full=1&drill=registrations&att=' + _url_enc(_s(reg.get('id'))) + '#sm-drill-list'
-                html += '<a class="stat-card" href="' + href + '">'
-                html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
-                html += '<div class="stat-value">' + str(_i(nreg)) + '</div>'
-                html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · unique people</div>'
-                html += '</a>'
+    html += _home_section_nav(part)
+    if part != 'attendance':
+        html += '<p class="meta-line"><a href="' + _script_path() + '?view=home">Back to attendance</a></p>'
+    if part == 'attendance':
+        html += '<div class="home-band home-band-b" id="sm-home-attendance">'
+        html += '<div class="home-row">'
+        html += '<div class="home-pool-tabs" role="tablist" aria-label="Attendance group">'
+        html += '<button type="button" class="home-pool-tab" role="tab" data-pool="littles" aria-selected="false">Faith Littles</button>'
+        html += '<button type="button" class="home-pool-tab is-on" role="tab" data-pool="kids" aria-selected="true">Faith Kids</button>'
         html += '</div>'
-    html += '</div>'
-    html += '<div class="home-att-foot">'
-    html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
-    html += '</div></div></div>'
-
-    html += '<div class="home-band home-band-navy" id="sm-home-milestones">'
-    html += '<div class="home-row">'
-    html += '<div class="cover-head cover-head-center"><h2>Milestones</h2></div>'
-    html += '<div class="stats-grid home-row-hero">'
-    html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=decisions#sm-drill-list">'
-    html += '<div class="stat-value">' + str(len(decisions)) + '</div>'
-    html += '<div class="stat-label">Decisions</div></a>'
-    html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=baptisms#sm-drill-list">'
-    html += '<div class="stat-value">' + str(len(baptisms)) + '</div>'
-    html += '<div class="stat-label">Baptisms</div></a>'
-    html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=stories#sm-drill-list">'
-    html += '<div class="stat-value">' + str(len(stories)) + '</div>'
-    html += '<div class="stat-label">Stories of Transformation</div></a>'
-    html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&drill=wins#sm-drill-list">'
-    html += '<div class="stat-value">' + str(len(wins)) + '</div>'
-    html += '<div class="stat-label">Ministry Win</div></a>'
-    html += '</div></div></div>'
-
-    html += '<div class="home-band home-band-a" id="sm-home-leaders">'
-    html += '<div class="home-row">'
-    html += '<h3 class="home-row-title">Leaders</h3>'
-    html += '<div class="stats-grid home-row-leaders">'
-    for _key, _gname, label, anchor, people in (leaders.get('roles') or []):
-        html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list='
-        html += _url_enc(_key) + '#' + anchor + '">'
-        html += '<div class="stat-value">' + str(_people_n(people)) + '</div>'
-        html += '<div class="stat-label">' + _html(label) + '</div></a>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list=serving#sm-serving-beyond">'
-    html += '<div class="stat-value">' + str(_i(serving_n)) + '</div>'
-    html += '<div class="stat-label">Kids Serving Beyond Kids Ministry</div>'
-    html += '<div class="stat-sub">' + _html(_body_pct_label(serving_n, body_n)) + '</div></a>'
-    html += '</div></div></div>'
-
-    html += '<div class="home-band home-band-b" id="sm-home-events">'
-    html += '<div class="home-row">'
-    html += '<h3 class="home-row-title">Events</h3>'
-    html += '<div class="stats-grid home-row-events">'
-    html += '<div class="stat-card"><div class="stat-label">Events since July 1</div>'
-    html += '<div class="stat-value">' + str(len(events)) + '</div></div>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_unique#sm-drill-list">'
-    html += '<div class="stat-label">Unique event enrollments</div>'
-    html += '<div class="stat-value">' + str(uniq) + '</div></a>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_raw#sm-drill-list">'
-    html += '<div class="stat-label">Raw event enrollments</div>'
-    html += '<div class="stat-value">' + str(raw) + '</div></a>'
-    html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_engaged#sm-drill-list">'
-    html += '<div class="stat-label">Percent Engaged in Events</div>'
-    html += '<div class="stat-value">' + engaged_label + '</div>'
-    html += '<div class="stat-sub"><span class="unique-count">' + str(engaged_uniq) + '</span> unique enrollments / '
-    html += '<span class="unique-count">' + str(engaged_attends) + '</span> unique attends (FY) · under 13</div></a>'
-    html += '</div></div>'
-
-    dash = _s(cfg.get('involvement_dash_url')) or '/PyScriptForm/InvolvementDashboard'
-    html += '<div class="vbs-card"><h3>Ministry-year events</h3>'
-    html += '<p class="meta-line">Past events are grey. Upcoming / in-progress are Navy. When is first–last meeting date. Name opens the involvement; icon opens Involvement Dashboard.</p>'
-    html += '<div class="table-scroll"><table class="people-table sm-sortable"><thead><tr>'
-    html += '<th class="sm-sort" data-sort="text">Event</th>'
-    html += '<th class="sm-sort" data-sort="text">When</th>'
-    html += '<th class="sm-sort" data-sort="num">Leaders</th>'
-    html += '<th class="sm-sort" data-sort="num">Members</th>'
-    html += '<th></th></tr></thead><tbody>'
-    if not events:
-        html += '<tr><td colspan="5"><div class="empty-state">No events in Program 1112 for the Kids event division this ministry year. Set the division Id on Config, then Refresh.</div></td></tr>'
-    ordered = list(events or [])
-    def _ev_when_key(ev):
-        d = ev.get('start') or ev.get('last') or ev.get('created')
-        if d:
-            return d
-        return datetime.date(1, 1, 1)
-    try:
-        ordered.sort(key=_ev_when_key, reverse=True)
-    except:
-        pass
-    for ev in ordered:
-        past_cls = ' event-past' if _event_is_past(ev) else ' event-upcoming'
-        when = _when_display(ev)
-        counts = roster_counts.get(ev['id']) or {}
-        html += '<tr class="' + past_cls + '">'
-        html += '<td><a href="/Org/' + str(ev['id']) + '" target="_blank" rel="noopener">' + _html(ev['name']) + '</a></td>'
-        html += '<td>' + _html(when) + '</td>'
-        html += '<td>' + str(_i(counts.get('leaders'))) + '</td>'
-        html += '<td>' + str(_i(counts.get('members'))) + '</td>'
-        html += '<td><a class="icon-btn" title="Involvement Dashboard" href="' + _html(dash) + '?org_id=' + str(ev['id'])
-        html += '" target="_blank" rel="noopener"><i class="fa fa-bar-chart"></i></a></td></tr>'
-    html += '</tbody></table></div></div></div>'
+        pools = att.get('pools') or {}
+        grades = att.get('grades') or []
+        sunday_html = _home_sunday_card(fy_unique_attends, sun_avg, sun_n)
+        html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html, detail)
+        html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html, detail)
+        if _i(att.get('other_meetings')) > 0:
+            html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
+        html += '<div id="sm-home-fq">'
+        html += '<h4 class="home-reg-title">New unique registrations</h4>'
+        if not detail:
+            html += '<p class="meta-line">Registration history is not loaded on the first open. <a href="'
+            html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
+        else:
+            html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
+            html += '<div class="stats-grid home-row-fq">'
+            for reg in (regs or []):
+                nreg = reg.get('count')
+                if nreg is None:
+                    html += '<div class="stat-card">'
+                    html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
+                    html += '<div class="stat-value">—</div>'
+                    html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · not started</div>'
+                    html += '</div>'
+                else:
+                    href = _script_path() + '?view=home&full=1&drill=registrations&att=' + _url_enc(_s(reg.get('id'))) + '#sm-drill-list'
+                    html += '<a class="stat-card" href="' + href + '">'
+                    html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
+                    html += '<div class="stat-value">' + str(_i(nreg)) + '</div>'
+                    html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · unique people</div>'
+                    html += '</a>'
+            html += '</div>'
+        html += '</div>'
+        html += '<div class="home-att-foot">'
+        html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
+        html += '</div></div></div>'
+    elif part == 'milestones':
+        html += '<div class="home-band home-band-navy" id="sm-home-milestones">'
+        html += '<div class="home-row">'
+        html += '<div class="cover-head cover-head-center"><h2>Milestones</h2></div>'
+        html += '<div class="stats-grid home-row-hero">'
+        html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&part=milestones&drill=decisions#sm-drill-list">'
+        html += '<div class="stat-value">' + str(len(decisions)) + '</div>'
+        html += '<div class="stat-label">Decisions</div></a>'
+        html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&part=milestones&drill=baptisms#sm-drill-list">'
+        html += '<div class="stat-value">' + str(len(baptisms)) + '</div>'
+        html += '<div class="stat-label">Baptisms</div></a>'
+        html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&part=milestones&drill=stories#sm-drill-list">'
+        html += '<div class="stat-value">' + str(len(stories)) + '</div>'
+        html += '<div class="stat-label">Stories of Transformation</div></a>'
+        html += '<a class="stat-card stat-hero" href="' + _script_path() + '?view=home&part=milestones&drill=wins#sm-drill-list">'
+        html += '<div class="stat-value">' + str(len(wins)) + '</div>'
+        html += '<div class="stat-label">Ministry Win</div></a>'
+        html += '</div></div></div>'
+    elif part == 'leaders':
+        html += '<div class="home-band home-band-a" id="sm-home-leaders">'
+        html += '<div class="home-row">'
+        html += '<h3 class="home-row-title">Leaders</h3>'
+        html += '<div class="stats-grid home-row-leaders">'
+        for _key, _gname, label, anchor, people in (leaders.get('roles') or []):
+            html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list='
+            html += _url_enc(_key) + '#' + anchor + '">'
+            html += '<div class="stat-value">' + str(_people_n(people)) + '</div>'
+            html += '<div class="stat-label">' + _html(label) + '</div></a>'
+        html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list=serving#sm-serving-beyond">'
+        html += '<div class="stat-value">' + str(_i(serving_n)) + '</div>'
+        html += '<div class="stat-label">Kids Serving Beyond Kids Ministry</div>'
+        html += '<div class="stat-sub">' + _html(_body_pct_label(serving_n, body_n)) + '</div></a>'
+        html += '</div></div></div>'
+    elif part == 'events':
+        html += '<div class="home-band home-band-b" id="sm-home-events">'
+        html += '<div class="home-row">'
+        html += '<h3 class="home-row-title">Events</h3>'
+        html += '<div class="stats-grid home-row-events">'
+        html += '<div class="stat-card"><div class="stat-label">Events since July 1</div>'
+        html += '<div class="stat-value">' + str(len(events)) + '</div></div>'
+        html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_unique#sm-drill-list">'
+        html += '<div class="stat-label">Unique event enrollments</div>'
+        html += '<div class="stat-value">' + str(uniq) + '</div></a>'
+        html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_raw#sm-drill-list">'
+        html += '<div class="stat-label">Raw event enrollments</div>'
+        html += '<div class="stat-value">' + str(raw) + '</div></a>'
+        html += '<a class="stat-card" href="' + _script_path() + '?view=home&drill=enroll_engaged#sm-drill-list">'
+        html += '<div class="stat-label">Percent Engaged in Events</div>'
+        html += '<div class="stat-value">' + engaged_label + '</div>'
+        html += '<div class="stat-sub"><span class="unique-count">' + str(engaged_uniq) + '</span> unique enrollments / '
+        html += '<span class="unique-count">' + str(engaged_attends) + '</span> unique attends (FY) · under 13</div></a>'
+        html += '</div></div>'
+        dash = _s(cfg.get('involvement_dash_url')) or '/PyScriptForm/InvolvementDashboard'
+        html += '<div class="vbs-card"><h3>Ministry-year events</h3>'
+        html += '<p class="meta-line">Past events are grey. Upcoming / in-progress are Navy. When is first–last meeting date. Name opens the involvement; icon opens Involvement Dashboard.</p>'
+        html += '<div class="table-scroll"><table class="people-table sm-sortable"><thead><tr>'
+        html += '<th class="sm-sort" data-sort="text">Event</th>'
+        html += '<th class="sm-sort" data-sort="text">When</th>'
+        html += '<th class="sm-sort" data-sort="num">Leaders</th>'
+        html += '<th class="sm-sort" data-sort="num">Members</th>'
+        html += '<th></th></tr></thead><tbody>'
+        if not events:
+            html += '<tr><td colspan="5"><div class="empty-state">No events in Program 1112 for the Kids event division this ministry year. Set the division Id on Config, then Refresh.</div></td></tr>'
+        ordered = list(events or [])
+        def _ev_when_key(ev):
+            d = ev.get('start') or ev.get('last') or ev.get('created')
+            if d:
+                return d
+            return datetime.date(1, 1, 1)
+        try:
+            ordered.sort(key=_ev_when_key, reverse=True)
+        except:
+            pass
+        for ev in ordered:
+            past_cls = ' event-past' if _event_is_past(ev) else ' event-upcoming'
+            when = _when_display(ev)
+            counts = roster_counts.get(ev['id']) or {}
+            html += '<tr class="' + past_cls + '">'
+            html += '<td><a href="/Org/' + str(ev['id']) + '" target="_blank" rel="noopener">' + _html(ev['name']) + '</a></td>'
+            html += '<td>' + _html(when) + '</td>'
+            html += '<td>' + str(_i(counts.get('leaders'))) + '</td>'
+            html += '<td>' + str(_i(counts.get('members'))) + '</td>'
+            html += '<td><a class="icon-btn" title="Involvement Dashboard" href="' + _html(dash) + '?org_id=' + str(ev['id'])
+            html += '" target="_blank" rel="noopener"><i class="fa fa-bar-chart"></i></a></td></tr>'
+        html += '</tbody></table></div></div></div>'
     return html
 
 
