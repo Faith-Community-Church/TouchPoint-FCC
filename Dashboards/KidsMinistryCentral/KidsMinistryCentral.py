@@ -269,7 +269,7 @@ def _url_enc(val):
 def _refresh_href(view):
     """Reload the current view, keeping list/filter/drill query params."""
     href = _script_path() + '?view=' + _s(view or 'home')
-    for key in ('drill', 'att', 'list', 'grade', 'gender', 'school', 'q', 'group'):
+    for key in ('drill', 'att', 'list', 'grade', 'gender', 'school', 'q', 'group', 'full'):
         val = _s(_form_val(key))
         if val:
             href += '&' + key + '=' + _url_enc(val)
@@ -2506,7 +2506,7 @@ def _pool_attendance(days, orgs, ctx, id_prefix, windows, presence):
     return {'combined': both, 'schedules': services, 'orgs': orgs}
 
 
-def _attendance_bundle(cfg):
+def _attendance_bundle(cfg, full=False):
     """Per-class attendance, split into the 9:00 AM and 11:00 AM meetings.
 
     Three years of comparison shift the date. When a class has a previous Org#,
@@ -2533,14 +2533,22 @@ def _attendance_bundle(cfg):
     ay_start = _academic_year_start(today)
     fq_specs = _academic_fq_specs(today)
     ly2_ws = _add_days(this_ws, -728)
-    fetch_start = _add_years(ay_start, -2)
-    for d in (ly2_ws, prev2_first, _add_years(last_first, -2)):
-        if d is not None and d < fetch_start:
-            fetch_start = d
-    if fq_specs:
-        fq0 = _add_years(fq_specs[0][3], -2)
-        if fq0 is not None and fq0 < fetch_start:
-            fetch_start = fq0
+    if full:
+        fetch_start = _add_years(ay_start, -2)
+        for d in (ly2_ws, prev2_first, _add_years(last_first, -2)):
+            if d is not None and d < fetch_start:
+                fetch_start = d
+        if fq_specs:
+            fq0 = _add_years(fq_specs[0][3], -2)
+            if fq0 is not None and fq0 < fetch_start:
+                fetch_start = fq0
+    else:
+        # The open page only needs this week, this month, and last month.
+        # A multi-year Meetings read holds the TouchPoint session until it finishes.
+        fetch_start = last_first
+        if last_ws < fetch_start:
+            fetch_start = last_ws
+        fq_specs = []
     ctx = {
         'this_ws': this_ws,
         'last_ws': last_ws,
@@ -2812,20 +2820,10 @@ SELECT o.OrganizationId, o.OrganizationName,
     ISNULL(o.MemberCount, 0) AS MemberCount,
     ISNULL(o.OrganizationStatusId, 0) AS OrganizationStatusId,
     ISNULL(d.Name, '') AS DivisionName,
-    ISNULL(p.Name, '') AS ProgramName,
-    CONVERT(varchar(10), mf.MeetFirst, 23) AS MeetFirst,
-    CONVERT(varchar(10), mf.MeetLast, 23) AS MeetLast
+    ISNULL(p.Name, '') AS ProgramName
 FROM dbo.Organizations o
 LEFT JOIN dbo.Division d ON o.DivisionId = d.Id
 LEFT JOIN dbo.Program p ON d.ProgId = p.Id
-LEFT JOIN (
-    SELECT m.OrganizationId,
-        MIN(m.MeetingDate) AS MeetFirst,
-        MAX(m.MeetingDate) AS MeetLast
-    FROM dbo.Meetings m
-    WHERE ISNULL(m.DidNotMeet, 0) = 0
-    GROUP BY m.OrganizationId
-) mf ON mf.OrganizationId = o.OrganizationId
 WHERE (
     EXISTS (
         SELECT 1
@@ -2872,10 +2870,8 @@ AND (
         oid = _i(r.OrganizationId)
         if oid in skip:
             continue
-        meet_first = _parse_date_loose(r.MeetFirst) if hasattr(r, 'MeetFirst') else None
-        meet_last = _parse_date_loose(r.MeetLast) if hasattr(r, 'MeetLast') else None
-        first = meet_first or _parse_date_loose(r.FirstMeetingDate)
-        last = meet_last or _parse_date_loose(r.LastMeetingDate)
+        first = _parse_date_loose(r.FirstMeetingDate)
+        last = _parse_date_loose(r.LastMeetingDate)
         created = _parse_date_loose(r.CreatedDate)
         out.append({
             'id': oid,
@@ -3013,6 +3009,34 @@ ORDER BY PersonName, o.OrganizationName
         people.append(rec)
         seen[_i(r.PeopleId)] = True
     return len(seen), len(people), people
+
+
+def _event_enrollment_counts(events):
+    """Unique people, raw rows, and unique people under 13. No person list."""
+    ids = [ev['id'] for ev in (events or [])]
+    if not ids:
+        return 0, 0, 0
+    frag, names = _sql_in_int(ids, 'oid')
+    sql = """
+SELECT COUNT(*) AS RawCnt,
+    COUNT(DISTINCT om.PeopleId) AS UniqCnt,
+    COUNT(DISTINCT CASE
+        WHEN pe.Age IS NOT NULL AND pe.Age < 13 THEN om.PeopleId
+        ELSE NULL END) AS YoungCnt
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+WHERE om.OrganizationId IN (""" + frag + """)
+AND ISNULL(pe.IsDeceased, 0) = 0
+"""
+    p = _dd()
+    _bind_ids(p, names)
+    try:
+        rows = list(q.QuerySql(sql, p))
+        if rows:
+            return _i(rows[0].UniqCnt), _i(rows[0].RawCnt), _i(rows[0].YoungCnt)
+    except Exception, ex:
+        _warn('event enroll counts: ' + _ex_msg(ex))
+    return 0, 0, 0
 
 
 def _enrollments_under_age(people, max_age):
@@ -3237,6 +3261,53 @@ ORDER BY PersonName
         _warn('serving outside: ' + _ex_msg(ex))
         return []
     return [_person_row(r) for r in rows]
+
+
+def _serving_outside_count(cfg):
+    """How many standing kids serve outside Kids. Count only, no name list."""
+    standing = _standing_orgs(cfg)
+    if not standing:
+        return 0
+    vol_prog = _cfg_i(cfg, 'volunteer_program_id') or VOLUNTEER_PROGRAM_ID
+    extra = _parse_id_list(cfg.get('volunteer_extra_orgids'))
+    if vol_prog <= 0 and not extra:
+        return 0
+    st_frag, st_names = _sql_in_int(standing, 'st')
+    extra_sql = ''
+    p = _dd()
+    _bind_ids(p, st_names)
+    if extra:
+        ex_frag, ex_names = _sql_in_int(extra, 'ex')
+        extra_sql = ' OR o2.OrganizationId IN (' + ex_frag + ') '
+        _bind_ids(p, ex_names)
+    prog_sql = '1=0'
+    if vol_prog > 0:
+        prog_sql = _sql_org_in_program('o2', 'd2', '@vprog')
+        p.AddValue('vprog', vol_prog)
+    match_sql = '(' + prog_sql + extra_sql + ')'
+    sql = """
+SELECT COUNT(DISTINCT pe.PeopleId) AS Cnt
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+WHERE om.OrganizationId IN (""" + st_frag + """)
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND EXISTS (
+    SELECT 1
+    FROM dbo.OrganizationMembers om2
+    INNER JOIN dbo.Organizations o2 ON o2.OrganizationId = om2.OrganizationId
+    LEFT JOIN dbo.Division d2 ON o2.DivisionId = d2.Id
+    WHERE om2.PeopleId = om.PeopleId
+        AND om2.OrganizationId NOT IN (""" + st_frag + """)
+        AND """ + match_sql + """
+)
+"""
+    try:
+        rows = list(q.QuerySql(sql, p))
+        if rows:
+            return _i(rows[0].Cnt)
+    except Exception, ex:
+        _warn('serving outside count: ' + _ex_msg(ex))
+    return 0
 
 
 def _discover_subgroups(org_ids):
@@ -4721,7 +4792,7 @@ def _home_grade_block(grades, month_name, last_month_name, pool_key):
     return html
 
 
-def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday_html):
+def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday_html, detail):
     title = 'Faith Littles' if pool_key == 'littles' else 'Faith Kids'
     panel_cls = 'home-pool-panel'
     if pool_key == 'kids':
@@ -4733,8 +4804,12 @@ def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday
     html += '</div>'
     html += _home_att_grid(pool, month_name, last_month_name, sunday_html)
     html += '<div class="home-pool-fq">'
-    html += '<h4 class="home-sched-title">Both services</h4>'
-    html += _home_fq_cards(pool.get('combined') or {}, False)
+    if detail:
+        html += '<h4 class="home-sched-title">Both services</h4>'
+        html += _home_fq_cards(pool.get('combined') or {}, False)
+    else:
+        html += '<p class="meta-line">Fiscal-quarter averages and year-over-year comparisons stay off this first load so TouchPoint is not held open. <a href="'
+        html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
     html += '</div>'
     html += _home_grade_block(grades, month_name, last_month_name, pool_key)
     html += '</div>'
@@ -4743,18 +4818,28 @@ def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday
 
 def _view_home(cfg, can_write):
     fy_s, fy_e = _fy_bounds()
-    att = _attendance_bundle(cfg)
-    regs = _registration_quarters(cfg)
+    drill = _s(_form_val('drill'))
+    detail = _s(_form_val('full')).lower() in ('1', 'true', 'yes')
+    att = _attendance_bundle(cfg, detail)
+    if detail or drill == 'registrations':
+        regs = _registration_quarters(cfg)
+    else:
+        regs = []
     decisions = _people_with_keywords(_decision_kw_names(cfg), True, cfg)
     baptisms = _baptism_people(cfg)
     stories = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
     wins = _org_notes_with_keywords(
         _wins_kw_names(cfg), True, _wins_orgs(cfg))
     events = _fy_events(cfg)
-    uniq, raw, enroll_people = _event_enrollments(cfg, events)
+    enroll_people = []
+    engaged_people = []
+    if drill in ('enroll_unique', 'enroll_raw', 'enroll_engaged'):
+        uniq, raw, enroll_people = _event_enrollments(cfg, events)
+        engaged_uniq, _engaged_raw, engaged_people = _enrollments_under_age(enroll_people, 13)
+    else:
+        uniq, raw, engaged_uniq = _event_enrollment_counts(events)
     fy_unique_attends, engaged_attends = _attend_unique_split(
         _all_class_orgs(cfg), fy_s, fy_e, 13)
-    engaged_uniq, _engaged_raw, engaged_people = _enrollments_under_age(enroll_people, 13)
     if engaged_attends > 0:
         engaged_pct = int(round(100.0 * float(engaged_uniq) / float(engaged_attends)))
         engaged_label = str(engaged_pct) + '%'
@@ -4763,10 +4848,9 @@ def _view_home(cfg, can_write):
     sun_oid = _cfg_i(cfg, 'sunday_attendance_orgid') or SUNDAY_ATTEND_ORGID
     sun_avg, sun_n = _sunday_headcount_average(sun_oid, fy_s, fy_e)
     roster_counts = _event_roster_counts([ev['id'] for ev in events])
-    serving = _serving_outside(cfg)
-    leaders = _leaders_bundle(cfg)
-    kids = _kids_members(cfg)
-    body_n = _unique_people_count(kids)
+    serving_n = _serving_outside_count(cfg)
+    leaders = _leaders_bundle(cfg, False)
+    body_n, low_n = _home_kid_counts(cfg, 2)
     today = _today()
     month_name = today.strftime('%B')
     prev_m = today.month - 1
@@ -4775,7 +4859,6 @@ def _view_home(cfg, can_write):
         prev_m = 12
         prev_y -= 1
     last_month_name = datetime.date(prev_y, prev_m, 1).strftime('%B')
-    low_att = _students_low_attends(cfg, 2, kids)
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
     html += _demo_subnav(
@@ -4791,37 +4874,42 @@ def _view_home(cfg, can_write):
     pools = att.get('pools') or {}
     grades = att.get('grades') or []
     sunday_html = _home_sunday_card(fy_unique_attends, sun_avg, sun_n)
-    html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html)
-    html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html)
+    html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html, detail)
+    html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html, detail)
     if _i(att.get('other_meetings')) > 0:
         html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
     html += '<div id="sm-home-fq">'
     html += '<h4 class="home-reg-title">New unique registrations</h4>'
-    html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
-    html += '<div class="stats-grid home-row-fq">'
-    for reg in (regs or []):
-        nreg = reg.get('count')
-        if nreg is None:
-            html += '<div class="stat-card">'
-            html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
-            html += '<div class="stat-value">—</div>'
-            html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · not started</div>'
-            html += '</div>'
-        else:
-            href = _script_path() + '?view=home&drill=registrations&att=' + _url_enc(_s(reg.get('id'))) + '#sm-drill-list'
-            html += '<a class="stat-card" href="' + href + '">'
-            html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
-            html += '<div class="stat-value">' + str(_i(nreg)) + '</div>'
-            html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · unique people</div>'
-            html += '</a>'
-    html += '</div></div>'
+    if not detail and drill != 'registrations':
+        html += '<p class="meta-line">Registration history is not loaded on the first open. <a href="'
+        html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
+    else:
+        html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
+        html += '<div class="stats-grid home-row-fq">'
+        for reg in (regs or []):
+            nreg = reg.get('count')
+            if nreg is None:
+                html += '<div class="stat-card">'
+                html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
+                html += '<div class="stat-value">—</div>'
+                html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · not started</div>'
+                html += '</div>'
+            else:
+                href = _script_path() + '?view=home&full=1&drill=registrations&att=' + _url_enc(_s(reg.get('id'))) + '#sm-drill-list'
+                html += '<a class="stat-card" href="' + href + '">'
+                html += '<div class="stat-label">' + _html(reg.get('key')) + '</div>'
+                html += '<div class="stat-value">' + str(_i(nreg)) + '</div>'
+                html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · unique people</div>'
+                html += '</a>'
+        html += '</div>'
+    html += '</div>'
     html += '<div class="home-att-foot">'
     html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
     html += '<div class="home-opp">'
     html += '<div class="home-opp-label">Opportunities</div>'
     html += '<div class="home-opp-tiles">'
     html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-low">'
-    html += '<span class="vol-prospect-n">' + str(_people_n(low_att)) + '</span>'
+    html += '<span class="vol-prospect-n">' + str(_i(low_n)) + '</span>'
     html += '<span class="vol-prospect-l">2/Less</span></a>'
     html += '</div></div></div>'
     html += '</div></div>'
@@ -4854,9 +4942,9 @@ def _view_home(cfg, can_write):
         html += '<div class="stat-value">' + str(_people_n(people)) + '</div>'
         html += '<div class="stat-label">' + _html(label) + '</div></a>'
     html += '<a class="stat-card" href="' + _script_path() + '?view=volunteers&panel=subgroups&list=serving#sm-serving-beyond">'
-    html += '<div class="stat-value">' + str(len(serving)) + '</div>'
+    html += '<div class="stat-value">' + str(_i(serving_n)) + '</div>'
     html += '<div class="stat-label">Kids Serving Beyond Kids Ministry</div>'
-    html += '<div class="stat-sub">' + _html(_body_pct_label(len(serving), body_n)) + '</div></a>'
+    html += '<div class="stat-sub">' + _html(_body_pct_label(serving_n, body_n)) + '</div></a>'
     html += '</div></div></div>'
 
     html += '<div class="home-band home-band-b" id="sm-home-events">'
@@ -5249,6 +5337,93 @@ def _students_missing_wednesdays(cfg, n=2):
         if _i(p.get('people_id')) not in present:
             missing.append(p)
     return missing, days
+
+
+def _home_kid_counts(cfg, max_n=2):
+    """Enrolled kids, and how many of them have max_n or fewer attends this year."""
+    standing = _standing_orgs(cfg)
+    if not standing:
+        return 0, 0
+    frag, names = _sql_in_int(standing, 'oid')
+    leader_sql = """
+AND ISNULL(pe.IsDeceased, 0) = 0
+AND ISNULL(lmt.AttendanceTypeId, 0) <> 10
+AND UPPER(LTRIM(RTRIM(ISNULL(lmt.Description,'')))) NOT LIKE '%LEAD%'
+AND UPPER(LTRIM(RTRIM(ISNULL(lmt.Code,'')))) NOT LIKE '%LEAD%'
+AND NOT EXISTS (
+    SELECT 1
+    FROM dbo.OrganizationMembers omL
+    LEFT JOIN lookup.MemberType mtL ON mtL.Id = omL.MemberTypeId
+    WHERE omL.PeopleId = om.PeopleId
+    AND omL.OrganizationId IN (""" + frag + """)
+    AND (
+        ISNULL(mtL.AttendanceTypeId, 0) = 10
+        OR UPPER(LTRIM(RTRIM(ISNULL(mtL.Description,'')))) LIKE '%LEAD%'
+        OR UPPER(LTRIM(RTRIM(ISNULL(mtL.Code,'')))) LIKE '%LEAD%'
+    )
+)
+"""
+    sql_body = """
+SELECT COUNT(DISTINCT om.PeopleId) AS Cnt
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+LEFT JOIN lookup.MemberType lmt ON lmt.Id = om.MemberTypeId
+WHERE om.OrganizationId IN (""" + frag + """)
+""" + leader_sql
+    p = _dd()
+    _bind_ids(p, names)
+    body_n = 0
+    try:
+        rows = list(q.QuerySql(sql_body, p))
+        if rows:
+            body_n = _i(rows[0].Cnt)
+    except Exception, ex:
+        _warn('kid count: ' + _ex_msg(ex))
+    class_orgs = _all_class_orgs(cfg)
+    if not class_orgs:
+        return body_n, body_n
+    cfrag, cnames = _sql_in_int(class_orgs, 'cid')
+    fy_s, fy_e = _fy_bounds()
+    today = _today()
+    end = fy_e
+    if end > _add_days(today, 1):
+        end = _add_days(today, 1)
+    sql_low = """
+SELECT COUNT(*) AS Cnt
+FROM (
+    SELECT pid.PeopleId
+    FROM (
+        SELECT DISTINCT om.PeopleId
+        FROM dbo.OrganizationMembers om
+        INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+        LEFT JOIN lookup.MemberType lmt ON lmt.Id = om.MemberTypeId
+        WHERE om.OrganizationId IN (""" + frag + """)
+""" + leader_sql + """
+    ) pid
+    LEFT JOIN dbo.Attend a
+        ON a.PeopleId = pid.PeopleId
+        AND a.OrganizationId IN (""" + cfrag + """)
+        AND a.AttendanceFlag = 1
+        AND a.MeetingDate >= @d1
+        AND a.MeetingDate < @d2
+    GROUP BY pid.PeopleId
+    HAVING COUNT(a.PeopleId) <= @maxN
+) lowkids
+"""
+    p2 = _dd()
+    _bind_ids(p2, names)
+    _bind_ids(p2, cnames)
+    p2.AddValue('d1', _ymd(fy_s))
+    p2.AddValue('d2', _ymd(end))
+    p2.AddValue('maxN', _i(max_n))
+    low_n = 0
+    try:
+        rows = list(q.QuerySql(sql_low, p2))
+        if rows:
+            low_n = _i(rows[0].Cnt)
+    except Exception, ex:
+        _warn('low attend count: ' + _ex_msg(ex))
+    return body_n, low_n
 
 
 def _students_low_attends(cfg, max_n=2, standing=None):
@@ -5788,7 +5963,7 @@ def _serves_label(pid, leader_orgs, class_labels, pools):
     return ', '.join(names)
 
 
-def _leaders_bundle(cfg):
+def _leaders_bundle(cfg, with_classes=True):
     """Role lists from both leader involvements. One person can be in several roles."""
     pools = _leader_pools(cfg)
     org_ids = []
@@ -5813,7 +5988,7 @@ def _leaders_bundle(cfg):
         if oid > 0 and oid not in rec['leader_orgs']:
             rec['leader_orgs'].append(oid)
         rec['groups'] = _merge_group_text(rec.get('groups'), p.get('groups'))
-    class_labels = _class_labels_by_person(cfg)
+    class_labels = _class_labels_by_person(cfg) if with_classes else {}
     role_names = []
     for key, cfg_key, fallback, anchor in ROLE_SPECS:
         role_names.append((key, _subgroup_name(cfg, cfg_key, fallback), fallback, anchor))
