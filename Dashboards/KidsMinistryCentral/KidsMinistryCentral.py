@@ -4816,12 +4816,101 @@ def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday
     return html
 
 
+def _home_back_link():
+    href = _script_path() + '?view=home'
+    if _s(_form_val('full')).lower() in ('1', 'true', 'yes'):
+        href += '&full=1'
+    return '<p class="meta-line"><a href="' + href + '">Back to Home</a></p>'
+
+
+def _home_drill(cfg, can_write, drill):
+    """One list. Does not build the Home tiles."""
+    html = _home_back_link()
+    html += '<div class="vbs-card" id="sm-drill-list">'
+    if drill == 'decisions':
+        people = _people_with_keywords(_decision_kw_names(cfg), True, cfg)
+        html += _win_section_head('Decisions', 'decision', can_write)
+        html += _roster_table(people, 'Note date', can_write, 'SM Decisions', False, True)
+    elif drill == 'baptisms':
+        people = _baptism_people(cfg)
+        html += '<h3>Baptisms</h3>'
+        html += _roster_table(people, 'Baptism date', can_write, 'SM Baptisms', False, True)
+    elif drill == 'stories':
+        people = _people_with_keywords(_stories_kw_names(cfg), True, cfg)
+        html += _win_section_head('Stories of Transformation', 'story', can_write)
+        html += _roster_table(people, 'Note date', can_write, 'SM Stories', False, True)
+    elif drill == 'wins':
+        wins = _org_notes_with_keywords(
+            _wins_kw_names(cfg), True, _wins_orgs(cfg))
+        html += _win_section_head('Ministry Win', 'win', can_write)
+        html += '<p class="meta-line">All Ministry Win notes on ' + _html(_wins_org_label(cfg))
+        html += ' that have both ' + _html(_s(cfg.get('kw_wins'))) + ' and ' + _html(_refuge_kw_name(cfg))
+        html += '. One involvement for the whole ministry. The note must have both keywords.</p>'
+        html += _win_notes_table(wins)
+    elif drill == 'attendance' or drill == 'meetings':
+        att_key = _s(_form_val('att')) or 'week'
+        spec = _att_drill_spec(cfg, att_key)
+        title = spec[0] if spec else 'Attendance meetings'
+        html += '<h3>' + _html(title) + '</h3>'
+        html += _meetings_drill_html(cfg, att_key)
+    elif drill == 'registrations':
+        att_key = _s(_form_val('att')).lower()
+        picked = None
+        for reg in (_registration_quarters(cfg) or []):
+            if _s(reg.get('id')).lower() == att_key:
+                picked = reg
+                break
+        title = 'New unique registrations'
+        people = []
+        if picked:
+            title = _s(picked.get('key')) + ' · ' + _s(picked.get('sub')) + ' new registrations'
+            people = picked.get('people') or []
+        html += '<h3>' + _html(title) + '</h3>'
+        html += '<p class="meta-line">First join onto Faith Littles, or the first time a child joins any grade from Kindergarten through Refuge 6. A later grade promotion is not included. Leaders are excluded. One row per person.</p>'
+        html += _roster_table(people, 'Registered', can_write, 'Kids Registrations', False, True)
+    elif drill == 'fy_unique':
+        fy_s, fy_e = _fy_bounds()
+        html += '<h3>Unique attends (ministry year)</h3>'
+        html += _roster_table(
+            _attend_people(_all_class_orgs(cfg), fy_s, fy_e), '', can_write, 'SM FY Unique', False, False)
+    elif drill in ('enroll_unique', 'enroll_raw', 'enroll_engaged'):
+        events = _fy_events(cfg)
+        _uniq, _raw, enroll_people = _event_enrollments(cfg, events)
+        if drill == 'enroll_engaged':
+            _engaged_n, _engaged_raw, enroll_people = _enrollments_under_age(enroll_people, 13)
+            title = 'Percent Engaged · unique enrollments under 13'
+            tag = 'SM Engaged Under 19'
+        elif drill == 'enroll_raw':
+            title = 'Raw event enrollments'
+            tag = 'SM Event Raw'
+        else:
+            title = 'Unique event enrollments'
+            tag = 'SM Event Unique'
+            seen = {}
+            uniq_people = []
+            for p in enroll_people:
+                pid = _i(p.get('people_id'))
+                if pid not in seen:
+                    seen[pid] = True
+                    uniq_people.append(p)
+            enroll_people = uniq_people
+        html += '<h3>' + title + '</h3>'
+        html += _roster_table(enroll_people, 'Event', can_write, tag, False, True)
+    else:
+        html += '<h3>Unknown list</h3>'
+        html += '<div class="empty-state">That list is not on this dashboard.</div>'
+    html += '</div>'
+    return html
+
+
 def _view_home(cfg, can_write):
-    fy_s, fy_e = _fy_bounds()
     drill = _s(_form_val('drill'))
+    if drill:
+        return _home_drill(cfg, can_write, drill)
+    fy_s, fy_e = _fy_bounds()
     detail = _s(_form_val('full')).lower() in ('1', 'true', 'yes')
     att = _attendance_bundle(cfg, detail)
-    if detail or drill == 'registrations':
+    if detail:
         regs = _registration_quarters(cfg)
     else:
         regs = []
@@ -4831,13 +4920,7 @@ def _view_home(cfg, can_write):
     wins = _org_notes_with_keywords(
         _wins_kw_names(cfg), True, _wins_orgs(cfg))
     events = _fy_events(cfg)
-    enroll_people = []
-    engaged_people = []
-    if drill in ('enroll_unique', 'enroll_raw', 'enroll_engaged'):
-        uniq, raw, enroll_people = _event_enrollments(cfg, events)
-        engaged_uniq, _engaged_raw, engaged_people = _enrollments_under_age(enroll_people, 13)
-    else:
-        uniq, raw, engaged_uniq = _event_enrollment_counts(events)
+    uniq, raw, engaged_uniq = _event_enrollment_counts(events)
     fy_unique_attends, engaged_attends = _attend_unique_split(
         _all_class_orgs(cfg), fy_s, fy_e, 13)
     if engaged_attends > 0:
@@ -4850,7 +4933,7 @@ def _view_home(cfg, can_write):
     roster_counts = _event_roster_counts([ev['id'] for ev in events])
     serving_n = _serving_outside_count(cfg)
     leaders = _leaders_bundle(cfg, False)
-    body_n, low_n = _home_kid_counts(cfg, 2)
+    body_n = _home_kid_counts(cfg)
     today = _today()
     month_name = today.strftime('%B')
     prev_m = today.month - 1
@@ -4880,7 +4963,7 @@ def _view_home(cfg, can_write):
         html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
     html += '<div id="sm-home-fq">'
     html += '<h4 class="home-reg-title">New unique registrations</h4>'
-    if not detail and drill != 'registrations':
+    if not detail:
         html += '<p class="meta-line">Registration history is not loaded on the first open. <a href="'
         html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
     else:
@@ -4905,14 +4988,7 @@ def _view_home(cfg, can_write):
     html += '</div>'
     html += '<div class="home-att-foot">'
     html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
-    html += '<div class="home-opp">'
-    html += '<div class="home-opp-label">Opportunities</div>'
-    html += '<div class="home-opp-tiles">'
-    html += '<a class="vol-prospect-tile home-opp-tile" href="' + _script_path() + '?view=ministry#sm-min-low">'
-    html += '<span class="vol-prospect-n">' + str(_i(low_n)) + '</span>'
-    html += '<span class="vol-prospect-l">2/Less</span></a>'
     html += '</div></div></div>'
-    html += '</div></div>'
 
     html += '<div class="home-band home-band-navy" id="sm-home-milestones">'
     html += '<div class="home-row">'
@@ -4999,84 +5075,6 @@ def _view_home(cfg, can_write):
         html += '<td><a class="icon-btn" title="Involvement Dashboard" href="' + _html(dash) + '?org_id=' + str(ev['id'])
         html += '" target="_blank" rel="noopener"><i class="fa fa-bar-chart"></i></a></td></tr>'
     html += '</tbody></table></div></div></div>'
-
-    drill = _s(_form_val('drill'))
-    if drill == 'decisions':
-        html += '<div class="vbs-card" id="sm-drill-list">'
-        html += _win_section_head('Decisions', 'decision', can_write)
-        html += _roster_table(decisions, 'Note date', can_write, 'SM Decisions', False, True)
-        html += '</div>'
-    elif drill == 'baptisms':
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Baptisms</h3>'
-        html += _roster_table(baptisms, 'Baptism date', can_write, 'SM Baptisms', False, True)
-        html += '</div>'
-    elif drill == 'stories':
-        html += '<div class="vbs-card" id="sm-drill-list">'
-        html += _win_section_head('Stories of Transformation', 'story', can_write)
-        html += _roster_table(stories, 'Note date', can_write, 'SM Stories', False, True)
-        html += '</div>'
-    elif drill == 'wins':
-        html += '<div class="vbs-card" id="sm-drill-list">'
-        html += _win_section_head('Ministry Win', 'win', can_write)
-        html += '<p class="meta-line">All Ministry Win notes on ' + _html(_wins_org_label(cfg))
-        html += ' that have both ' + _html(_s(cfg.get('kw_wins'))) + ' and ' + _html(_refuge_kw_name(cfg))
-        html += '. One involvement for the whole ministry. The note must have both keywords.</p>'
-        html += _win_notes_table(wins)
-        html += '</div>'
-    elif drill == 'attendance' or drill == 'meetings':
-        att_key = _s(_form_val('att')) or 'week'
-        spec = _att_drill_spec(cfg, att_key)
-        title = spec[0] if spec else 'Attendance meetings'
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>' + _html(title) + '</h3>'
-        html += _meetings_drill_html(cfg, att_key)
-        html += '</div>'
-    elif drill == 'registrations':
-        att_key = _s(_form_val('att')).lower()
-        picked = None
-        for reg in (regs or []):
-            if _s(reg.get('id')).lower() == att_key:
-                picked = reg
-                break
-        title = 'New unique registrations'
-        people = []
-        if picked:
-            title = _s(picked.get('key')) + ' · ' + _s(picked.get('sub')) + ' new registrations'
-            people = picked.get('people') or []
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>' + _html(title) + '</h3>'
-        html += '<p class="meta-line">First join onto Faith Littles, or the first time a child joins any grade from Kindergarten through Refuge 6. A later grade promotion is not included. Leaders are excluded. One row per person.</p>'
-        html += _roster_table(people, 'Registered', can_write, 'Kids Registrations', False, True)
-        html += '</div>'
-    elif drill == 'fy_unique':
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Unique attends (ministry year)</h3>'
-        html += _roster_table(
-            _attend_people(_all_class_orgs(cfg), fy_s, fy_e), '', can_write, 'SM FY Unique', False, False)
-        html += '</div>'
-    elif drill == 'enroll_unique':
-        seen = {}
-        uniq_people = []
-        for p in enroll_people:
-            pid = _i(p.get('people_id'))
-            if pid not in seen:
-                seen[pid] = True
-                uniq_people.append(p)
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Unique event enrollments</h3>'
-        html += _roster_table(uniq_people, 'Event', can_write, 'SM Event Unique', False, True)
-        html += '</div>'
-    elif drill == 'enroll_engaged':
-        seen = {}
-        uniq_people = []
-        for p in engaged_people:
-            pid = _i(p.get('people_id'))
-            if pid not in seen:
-                seen[pid] = True
-                uniq_people.append(p)
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Percent Engaged · unique enrollments under 13</h3>'
-        html += _roster_table(uniq_people, 'Event', can_write, 'SM Engaged Under 19', False, True)
-        html += '</div>'
-    elif drill == 'enroll_raw':
-        html += '<div class="vbs-card" id="sm-drill-list"><h3>Raw event enrollments</h3>'
-        html += _roster_table(enroll_people, 'Event', can_write, 'SM Event Raw', False, True)
-        html += '</div>'
     return html
 
 
@@ -5339,8 +5337,8 @@ def _students_missing_wednesdays(cfg, n=2):
     return missing, days
 
 
-def _home_kid_counts(cfg, max_n=2):
-    """Enrolled kids, and how many of them have max_n or fewer attends this year."""
+def _home_kid_counts(cfg):
+    """Enrolled kids on the class rosters, excluding leaders."""
     standing = _standing_orgs(cfg)
     if not standing:
         return 0, 0
@@ -5379,51 +5377,7 @@ WHERE om.OrganizationId IN (""" + frag + """)
             body_n = _i(rows[0].Cnt)
     except Exception, ex:
         _warn('kid count: ' + _ex_msg(ex))
-    class_orgs = _all_class_orgs(cfg)
-    if not class_orgs:
-        return body_n, body_n
-    cfrag, cnames = _sql_in_int(class_orgs, 'cid')
-    fy_s, fy_e = _fy_bounds()
-    today = _today()
-    end = fy_e
-    if end > _add_days(today, 1):
-        end = _add_days(today, 1)
-    sql_low = """
-SELECT COUNT(*) AS Cnt
-FROM (
-    SELECT pid.PeopleId
-    FROM (
-        SELECT DISTINCT om.PeopleId
-        FROM dbo.OrganizationMembers om
-        INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
-        LEFT JOIN lookup.MemberType lmt ON lmt.Id = om.MemberTypeId
-        WHERE om.OrganizationId IN (""" + frag + """)
-""" + leader_sql + """
-    ) pid
-    LEFT JOIN dbo.Attend a
-        ON a.PeopleId = pid.PeopleId
-        AND a.OrganizationId IN (""" + cfrag + """)
-        AND a.AttendanceFlag = 1
-        AND a.MeetingDate >= @d1
-        AND a.MeetingDate < @d2
-    GROUP BY pid.PeopleId
-    HAVING COUNT(a.PeopleId) <= @maxN
-) lowkids
-"""
-    p2 = _dd()
-    _bind_ids(p2, names)
-    _bind_ids(p2, cnames)
-    p2.AddValue('d1', _ymd(fy_s))
-    p2.AddValue('d2', _ymd(end))
-    p2.AddValue('maxN', _i(max_n))
-    low_n = 0
-    try:
-        rows = list(q.QuerySql(sql_low, p2))
-        if rows:
-            low_n = _i(rows[0].Cnt)
-    except Exception, ex:
-        _warn('low attend count: ' + _ex_msg(ex))
-    return body_n, low_n
+    return body_n
 
 
 def _students_low_attends(cfg, max_n=2, standing=None):
