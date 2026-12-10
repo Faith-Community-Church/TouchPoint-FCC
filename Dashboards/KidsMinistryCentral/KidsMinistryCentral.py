@@ -2651,7 +2651,7 @@ def _pool_attendance(days, orgs, ctx, id_prefix, uniq, group_id):
     return {'combined': both, 'schedules': services, 'orgs': orgs}
 
 
-def _attendance_bundle(cfg, full=False):
+def _attendance_bundle(cfg, full=False, with_uniques=True):
     """Per-class attendance, split into the 9:00 AM and 11:00 AM meetings.
 
     Three years of comparison shift the date. When a class has a previous Org#,
@@ -2737,7 +2737,10 @@ def _attendance_bundle(cfg, full=False):
         ('month', this_first_b, this_next_b),
         ('last', last_first, last_next),
     )
-    uniq = _batch_unique_counts(uniq_groups, uniq_windows, uniq_hours, uniq_start, uniq_end)
+    if with_uniques:
+        uniq = _batch_unique_counts(uniq_groups, uniq_windows, uniq_hours, uniq_start, uniq_end)
+    else:
+        uniq = {}
     for row in grade_rows:
         new_id = _i(row.get('org_id'))
         prior_id = _i(row.get('prior_org_id'))
@@ -4815,6 +4818,25 @@ def _home_fq_cards(sched, slim=False):
     return html
 
 
+def _fq_block(pool):
+    """Both-services fiscal quarters for one attendance group."""
+    combined = (pool or {}).get('combined') or {}
+    html = '<h4 class="home-sched-title">Both services</h4>'
+    html += _home_fq_cards(combined, False)
+    return html
+
+
+def _fq_averages_payload(cfg):
+    """Quarter tiles only. The open page does not run this."""
+    att = _attendance_bundle(cfg, True, False)
+    pools = att.get('pools') or {}
+    return {
+        'ok': True,
+        'littles': _fq_block(pools.get('littles')),
+        'kids': _fq_block(pools.get('kids')),
+    }
+
+
 def _pool_sched(pool, suffix):
     """combined ('both') or one service ('am9', 'am11') inside a pool."""
     if not pool:
@@ -4947,7 +4969,7 @@ def _home_grade_block(grades, month_name, last_month_name, pool_key):
     return html
 
 
-def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday_html, detail):
+def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday_html, fq_html=''):
     title = 'Faith Littles' if pool_key == 'littles' else 'Faith Kids'
     panel_cls = 'home-pool-panel'
     if pool_key == 'kids':
@@ -4958,13 +4980,11 @@ def _home_pool_panel(pool_key, pool, grades, month_name, last_month_name, sunday
     html += _home_secondary_toggles()
     html += '</div>'
     html += _home_att_grid(pool, month_name, last_month_name, sunday_html)
-    html += '<div class="home-pool-fq">'
-    if detail:
-        html += '<h4 class="home-sched-title">Both services</h4>'
-        html += _home_fq_cards(pool.get('combined') or {}, False)
+    html += '<div class="home-pool-fq"'
+    if fq_html:
+        html += ' data-loaded="1">' + fq_html
     else:
-        html += '<p class="meta-line">Fiscal-quarter averages and year-over-year comparisons stay off this first load so TouchPoint is not held open. <a href="'
-        html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
+        html += ' data-loaded="0">'
     html += '</div>'
     html += _home_grade_block(grades, month_name, last_month_name, pool_key)
     html += '</div>'
@@ -5070,7 +5090,7 @@ def _home_section_nav(part):
         href = _script_path() + '?view=home'
         if key != 'attendance':
             href += '&part=' + key
-        cls = 'dash-tab demo-jump'
+        cls = 'dash-tab'
         if key == part:
             cls += ' active'
         html += '<a class="' + cls + '" href="' + href + '">' + _html(label) + '</a>'
@@ -5141,8 +5161,6 @@ def _view_home(cfg, can_write):
     html = '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>'
     html += '<p class="meta-line">Ministry year ' + _html(_date_display(fy_s)) + ' – ' + _html(_date_display(_add_days(fy_e, -1))) + '</p></div>'
     html += _home_section_nav(part)
-    if part != 'attendance':
-        html += '<p class="meta-line"><a href="' + _script_path() + '?view=home">Back to attendance</a></p>'
     if part == 'attendance':
         html += '<div class="home-band home-band-b" id="sm-home-attendance">'
         html += '<div class="home-row">'
@@ -5153,16 +5171,15 @@ def _view_home(cfg, can_write):
         pools = att.get('pools') or {}
         grades = att.get('grades') or []
         sunday_html = _home_sunday_card(fy_unique_attends, sun_avg, sun_n)
-        html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html, detail)
-        html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html, detail)
+        fq_littles = _fq_block(pools.get('littles')) if detail else ''
+        fq_kids = _fq_block(pools.get('kids')) if detail else ''
+        html += _home_pool_panel('littles', pools.get('littles'), grades, month_name, last_month_name, sunday_html, fq_littles)
+        html += _home_pool_panel('kids', pools.get('kids'), grades, month_name, last_month_name, sunday_html, fq_kids)
         if _i(att.get('other_meetings')) > 0:
             html += '<p class="meta-line">Meetings that are not at 9:00 AM or 11:00 AM are left out of these averages.</p>'
-        html += '<div id="sm-home-fq">'
-        html += '<h4 class="home-reg-title">New unique registrations</h4>'
-        if not detail:
-            html += '<p class="meta-line">Registration history is not loaded on the first open. <a href="'
-            html += _script_path() + '?view=home&amp;full=1">Load history</a>.</p>'
-        else:
+        if detail:
+            html += '<div id="sm-home-fq">'
+            html += '<h4 class="home-reg-title">New unique registrations</h4>'
             html += '<p class="meta-line">Faith Littles counts the first time a child joins Faith Littles. Kindergarten through Refuge 6 share one history: a later grade is not a new registration if that child was ever enrolled in any of those grades. Moving from the previous Org# to the roster Org# does not count. One person counts once per quarter. A quarter that has not started shows —.</p>'
             html += '<div class="stats-grid home-row-fq">'
             for reg in (regs or []):
@@ -5180,8 +5197,7 @@ def _view_home(cfg, can_write):
                     html += '<div class="stat-value">' + str(_i(nreg)) + '</div>'
                     html += '<div class="stat-sub">' + _html(reg.get('sub')) + ' · unique people</div>'
                     html += '</a>'
-            html += '</div>'
-        html += '</div>'
+            html += '</div></div>'
         html += '<div class="home-att-foot">'
         html += '<p class="meta-line">Week of ' + _html(_date_display(att['week_start'])) + ' – ' + _html(_date_display(att['week_end'])) + '</p>'
         html += '</div></div></div>'
@@ -6713,8 +6729,7 @@ def _css():
         '.home-att-toggles .btn-col-toggle:hover,.home-att-toggles .btn-col-toggle.is-on{border-color:' + ar + '}'
         '#sm-home-attendance:not(.show-cmp) .cmp-delta{display:none!important}'
         '#sm-home-attendance:not(.show-level) .home-pool-grades{display:none!important}'
-        '#sm-home-attendance:not(.show-fq) .home-pool-fq,'
-        '#sm-home-attendance:not(.show-fq) #sm-home-fq{display:none!important}'
+        '#sm-home-attendance:not(.show-fq) .home-pool-fq{display:none!important}'
         '.home-pool-tabs{display:inline-flex;margin:0 0 14px;border:1px solid ' + ny + ';border-radius:8px;overflow:hidden}'
         '.home-pool-tab{border:none;background:' + wt + ';color:' + ny + ';padding:8px 18px;font-size:14px;font-weight:700;cursor:pointer}'
         '.home-pool-tab + .home-pool-tab{border-left:1px solid ' + ny + '}'
@@ -7102,12 +7117,43 @@ def _page_script():
         "for(var b=0;b<btns.length;b++){if(btns[b].getAttribute('data-att')!==spec.att)continue;"
         "if(on)addClass(btns[b],'is-on');else removeClass(btns[b],'is-on');"
         "btns[b].setAttribute('aria-pressed',on?'true':'false');}}"
-        "for(var i=0;i<specs.length;i++){(function(spec){applyOne(spec,read(spec.key)==='1');})(specs[i]);}"
+        "for(var i=0;i<specs.length;i++){(function(spec){"
+        "if(spec.att==='fq')return;"
+        "applyOne(spec,read(spec.key)==='1');})(specs[i]);}"
+        "function fqSpec(){for(var i=0;i<specs.length;i++){if(specs[i].att==='fq')return specs[i];}return null;}"
+        "function fqBoxes(){return band.querySelectorAll('.home-pool-fq');}"
+        "function fqReady(){var boxes=fqBoxes();if(!boxes.length)return false;"
+        "for(var i=0;i<boxes.length;i++){if(boxes[i].getAttribute('data-loaded')!=='1')return false;}return true;}"
+        "function fqNote(text){var boxes=fqBoxes();"
+        "for(var i=0;i<boxes.length;i++){boxes[i].innerHTML='';"
+        "var p=document.createElement('p');p.className='meta-line';"
+        "p.appendChild(document.createTextNode(text));boxes[i].appendChild(p);}}"
+        "function loadFq(done){if(fqReady()){done(true);return;}"
+        "if(band.getAttribute('data-fq-loading')==='1')return;"
+        "band.setAttribute('data-fq-loading','1');"
+        "fqNote('Loading fiscal quarters…');"
+        "var x=new XMLHttpRequest();x.open('POST',scriptUrl,true);"
+        "x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');"
+        "x.onreadystatechange=function(){if(x.readyState!==4)return;"
+        "band.setAttribute('data-fq-loading','0');"
+        "var d=null;try{d=JSON.parse(x.responseText);}catch(e){d=null;}"
+        "if(!d||d.error){fqNote((d&&d.error)?d.error:'Fiscal quarters did not load.');done(false);return;}"
+        "var boxes=fqBoxes();"
+        "for(var i=0;i<boxes.length;i++){var pool=boxes[i].parentNode?boxes[i].parentNode.getAttribute('data-pool'):'';"
+        "boxes[i].innerHTML=(pool==='littles'?(d.littles||''):(d.kids||''));"
+        "boxes[i].setAttribute('data-loaded','1');}"
+        "done(true);};"
+        "x.send('ajax=true&action=fq_averages');}"
         "var toggles=band.querySelectorAll('.js-att-toggle');"
         "for(var t=0;t<toggles.length;t++){toggles[t].addEventListener('click',function(e){"
         "e.preventDefault();e.stopPropagation();var att=this.getAttribute('data-att')||'';"
         "for(var s=0;s<specs.length;s++){if(specs[s].att!==att)continue;"
-        "var on=!hasClass(band,specs[s].cls);applyOne(specs[s],on);write(specs[s].key,on?'1':'0');}});}"
+        "var on=!hasClass(band,specs[s].cls);"
+        "if(att==='fq'){var spec=fqSpec();if(!spec)return;"
+        "if(!on){applyOne(spec,false);return;}"
+        "applyOne(spec,true);"
+        "loadFq(function(){});return;}"
+        "applyOne(specs[s],on);write(specs[s].key,on?'1':'0');}});}"
         "function applyPool(pool){if(pool!=='littles'&&pool!=='kids')pool='kids';"
         "var tabs=band.querySelectorAll('.home-pool-tab');"
         "for(var i=0;i<tabs.length;i++){var on=tabs[i].getAttribute('data-pool')===pool;"
@@ -7223,8 +7269,9 @@ def _page_script():
         "if(t.className&&((' '+t.className+' ').indexOf(' demo-row-caret ')>=0||(' '+t.className+' ').indexOf(' sg-block-header ')>=0||(' '+t.className+' ').indexOf(' sg-stat ')>=0||(' '+t.className+' ').indexOf(' sg-title ')>=0)){e.preventDefault();var row=t;"
         "while(row&&row!==document){if(row.className&&(' '+row.className+' ').indexOf(' demo-row ')>=0){if((' '+row.className+' ').indexOf(' is-collapsed ')>=0)removeClass(row,'is-collapsed');else addClass(row,'is-collapsed');"
         "var exp=(' '+row.className+' ').indexOf(' is-collapsed ')<0;var caret=row.querySelector?row.querySelector('.demo-row-caret'):null;if(caret)caret.setAttribute('aria-expanded',exp?'true':'false');return;}row=row.parentNode;}return;}"
-        "if(t.className&&(' '+t.className+' ').indexOf(' demo-jump ')>=0){e.preventDefault();"
-        "var hid=String(t.getAttribute('href')||'').replace(/^#/,'');"
+        "if(t.className&&(' '+t.className+' ').indexOf(' demo-jump ')>=0){"
+        "var href0=String(t.getAttribute('href')||'');if(href0.charAt(0)!=='#')return;"
+        "e.preventDefault();var hid=href0.replace(/^#/,'');"
         "var el=document.getElementById(hid);if(el){var row=el;"
         "while(row&&row!==document){if(row.className&&(' '+row.className+' ').indexOf(' demo-row ')>=0){removeClass(row,'is-collapsed');break;}row=row.parentNode;}"
         "var nested=el.querySelectorAll?el.querySelectorAll('.demo-row'):[];"
@@ -7362,6 +7409,14 @@ def main():
                         _form_val('tag_name'),
                         _form_val('clear_first'),
                     ))
+                except Exception, ex:
+                    _json_out({'error': _ex_msg(ex)})
+        elif action == 'fq_averages':
+            if not can_access:
+                _json_out({'error': 'No access.'})
+            else:
+                try:
+                    _json_out(_fq_averages_payload(cfg))
                 except Exception, ex:
                     _json_out({'error': _ex_msg(ex)})
         elif action == 'add_win_note':
