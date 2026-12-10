@@ -2490,37 +2490,56 @@ def _pairs_for_orgs(pairs, org_ids):
     return out
 
 
-def _hour_in_sql(hours):
-    """Hour literals for DATEPART. Only 0–23 from this script, never request text."""
-    parts = []
-    seen = {}
-    for h in hours or []:
-        h = _i(h, -1)
-        if h < 0 or h > 23 or h in seen:
-            continue
-        seen[h] = True
-        parts.append(str(h))
-    if not parts:
-        return ''
-    return ','.join(parts)
+def _unique_hour_id(hr):
+    """0 is both services. 9 and 11 match ATT_SCHEDULES."""
+    hr = _i(hr, -1)
+    if hr == 0:
+        return 'both'
+    for sid, hour, _label in ATT_SCHEDULES:
+        if hour == hr:
+            return sid
+    return ''
+
+
+def _sql_token(val):
+    """Letters and digits only, for a SQL string literal this script builds."""
+    out = []
+    for ch in _s(val).lower():
+        if ('a' <= ch <= 'z') or ('0' <= ch <= '9'):
+            out.append(ch)
+    return ''.join(out)
+
+
+def _attend_window_from(in_sql):
+    """Same Attend filter Student Ministry uses, plus the 9:00 / 11:00 services."""
+    return (
+        'FROM dbo.Attend a '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId '
+        'WHERE a.OrganizationId IN (' + in_sql + ') '
+        'AND a.AttendanceFlag = 1 '
+        'AND a.MeetingDate >= @d1 AND a.MeetingDate < @d2 '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND DATEPART(hour, a.MeetingDate) IN (9, 11) '
+    )
 
 
 def _batch_unique_counts(groups, windows, hour_sets, range_start, range_end):
-    """Distinct present people for each group, window, and service.
+    """Distinct present people, Student Ministry shape.
 
-    One Attend query, one result row. Pulling every person-day into
-    IronPython and counting it in Python holds the TouchPoint session
-    until the gateway returns 502.
+    Headcount tiles come from Meetings. Unique counts are COUNT(DISTINCT)
+    grouped by class and service, a few dozen rows, not one row per child.
     """
     out = {}
     if range_start is None or range_end is None:
         return out
     all_orgs = []
     seen_org = {}
-    usable = []
+    pools = {}
+    org_grade = {}
     for gid, org_ids in groups or []:
         ids = []
         id_seen = {}
+        token = _sql_token(gid)
         for n in org_ids or []:
             n = _i(n)
             if n <= 0 or n in id_seen:
@@ -2530,84 +2549,82 @@ def _batch_unique_counts(groups, windows, hour_sets, range_start, range_end):
             if n not in seen_org:
                 seen_org[n] = True
                 all_orgs.append(n)
-        usable.append((gid, ids))
-        if not ids:
-            for wid, _wstart, _wend in windows or []:
-                for hid, _hours in hour_sets or []:
-                    out[(gid, wid, hid)] = 0
+        for wid, _wstart, _wend in windows or []:
+            for hid, _hours in hour_sets or []:
+                out[(gid, wid, hid)] = 0
+        if not ids or not token:
+            continue
+        if token in ('all', 'littles', 'kids'):
+            pools[token] = ids
+        else:
+            for n in ids:
+                org_grade[n] = token
     if not all_orgs:
         return out
     frag, names = _sql_in_int(all_orgs, 'oid')
     org_param = {}
     for nm, val in names:
         org_param[_i(val)] = nm
-    selects = []
-    specs = []
-    ai = 0
-    for gid, ids in usable:
-        if not ids:
+
+    def _in_sql(ids):
+        parts = []
+        for n in ids or []:
+            nm = org_param.get(_i(n))
+            if nm:
+                parts.append('@' + nm)
+        return ','.join(parts)
+
+    case_parts = []
+    for oid in org_grade:
+        nm = org_param.get(oid)
+        if not nm:
             continue
-        in_parts = []
-        for n in ids:
-            in_parts.append('@' + org_param[n])
-        in_sql = ','.join(in_parts)
-        wi = 0
-        for wid, _wstart, _wend in windows or []:
-            for hid, hours in hour_sets or []:
-                hour_sql = _hour_in_sql(hours)
-                if not hour_sql:
-                    out[(gid, wid, hid)] = 0
-                    continue
-                alias = 'c' + str(ai)
-                ai += 1
-                selects.append(
-                    'COUNT(DISTINCT CASE WHEN a.OrganizationId IN (' + in_sql
-                    + ') AND a.MeetingDate >= @w' + str(wi) + 's'
-                    + ' AND a.MeetingDate < @w' + str(wi) + 'e'
-                    + ' AND DATEPART(hour, a.MeetingDate) IN (' + hour_sql + ')'
-                    + ' THEN a.PeopleId END) AS ' + alias
-                )
-                specs.append((alias, gid, wid, hid))
-            wi += 1
-    if not selects:
-        return out
-    sql = 'SELECT ' + ', '.join(selects) + """
-FROM dbo.Attend a
-INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId
-WHERE a.OrganizationId IN (""" + frag + """)
-AND a.AttendanceFlag = 1
-AND a.MeetingDate >= @d1
-AND a.MeetingDate < @d2
-AND ISNULL(pe.IsDeceased, 0) = 0
-AND DATEPART(hour, a.MeetingDate) IN (9, 11)
-"""
-    p = _dd()
-    _bind_ids(p, names)
-    p.AddValue('d1', _ymd(range_start))
-    p.AddValue('d2', _ymd(range_end))
-    wi = 0
-    for _wid, wstart, wend in windows or []:
-        p.AddValue('w' + str(wi) + 's', _ymd(wstart))
-        p.AddValue('w' + str(wi) + 'e', _ymd(wend))
-        wi += 1
-    try:
-        rows = list(q.QuerySql(sql, p))
-    except Exception, ex:
-        _warn('unique counts: ' + _ex_msg(ex))
-        return out
-    if not rows:
-        return out
-    row = rows[0]
-    for alias, gid, wid, hid in specs:
-        val = 0
+        case_parts.append('WHEN @' + nm + " THEN '" + org_grade[oid] + "'")
+    for wid, wstart, wend in windows or []:
+        if wstart is None or wend is None:
+            continue
+        branches = []
+        if case_parts:
+            case_sql = 'CASE a.OrganizationId ' + ' '.join(case_parts) + " ELSE '' END"
+            branches.append(
+                'SELECT GradeKey, Hr, COUNT(DISTINCT PeopleId) AS Cnt FROM ('
+                'SELECT ' + case_sql + ' AS GradeKey, '
+                'DATEPART(hour, a.MeetingDate) AS Hr, a.PeopleId '
+                + _attend_window_from(frag)
+                + ") g WHERE GradeKey <> '' GROUP BY GradeKey, Hr"
+            )
+        for pool_id in ('littles', 'kids', 'all'):
+            pins = _in_sql(pools.get(pool_id))
+            if not pins:
+                continue
+            src = _attend_window_from(pins)
+            branches.append(
+                "SELECT '" + pool_id + "' AS GradeKey, "
+                'DATEPART(hour, a.MeetingDate) AS Hr, '
+                'COUNT(DISTINCT a.PeopleId) AS Cnt ' + src
+                + 'GROUP BY DATEPART(hour, a.MeetingDate)'
+            )
+            branches.append(
+                "SELECT '" + pool_id + "' AS GradeKey, 0 AS Hr, "
+                'COUNT(DISTINCT a.PeopleId) AS Cnt ' + src
+            )
+        if not branches:
+            continue
+        p = _dd()
+        _bind_ids(p, names)
+        p.AddValue('d1', _ymd(wstart))
+        p.AddValue('d2', _ymd(wend))
         try:
-            val = getattr(row, alias)
-        except:
-            try:
-                val = row[alias]
-            except:
-                val = 0
-        out[(gid, wid, hid)] = _i(val)
+            rows = list(q.QuerySql(' UNION ALL '.join(branches), p))
+        except Exception, ex:
+            _warn('unique counts: ' + _ex_msg(ex))
+            continue
+        for r in rows:
+            gid = _s(r.GradeKey)
+            hid = _unique_hour_id(r.Hr)
+            if not gid or not hid:
+                continue
+            out[(gid, wid, hid)] = _i(r.Cnt)
     return out
 
 
