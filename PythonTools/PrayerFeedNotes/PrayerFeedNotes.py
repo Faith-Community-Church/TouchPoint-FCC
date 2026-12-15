@@ -881,75 +881,137 @@ def _save(user_id, person, note, in_feed, keywords):
 
 def _styles():
     b = BRAND
+    # Desktop is the default. Container queries follow the TouchPoint content
+    # well, not the browser window, so a side menu does not crush the columns.
     return """
 <style>
 .pf-root, .pf-root * { box-sizing: border-box; }
 .pf-root {
+  container-type: inline-size;
+  container-name: prayerfeed;
   width: 100%;
-  max-width: 72rem;
+  max-width: 76rem;
   margin: 0 auto;
-  padding: 4px 12px 32px;
+  padding: 20px 20px 28px;
   color: """ + b['black-pearl'] + """;
+  background: """ + b['linen'] + """;
+  border-radius: 16px;
   font-size: 16px;
-  line-height: 1.4;
+  line-height: 1.45;
+}
+.pf-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin: 0 0 16px;
 }
 .pf-root h1 {
-  margin: 0 0 6px;
-  font-size: 1.5rem;
-  line-height: 1.2;
+  margin: 0 0 4px;
+  font-size: 1.85rem;
+  line-height: 1.15;
   color: """ + b['downriver'] + """;
 }
-.pf-lead { margin: 0 0 14px; max-width: 40rem; }
-.pf-layout { display: block; }
+.pf-lead { margin: 0; max-width: 40rem; }
+.pf-stats {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.pf-stats span {
+  display: block;
+  min-width: 7.5rem;
+  padding: 8px 12px;
+  background: #fff;
+  border-radius: 10px;
+  color: """ + b['black-pearl'] + """;
+  line-height: 1.2;
+}
+.pf-stats b {
+  display: block;
+  color: """ + b['downriver'] + """;
+  font-size: 1.35rem;
+}
+.pf-layout {
+  display: grid;
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
 .pf-compose, .pf-queues { min-width: 0; }
+.pf-queues {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
 .pf-card {
   background: #fff;
   border: 1px solid """ + b['hawkes'] + """;
   border-radius: 12px;
   padding: 16px;
-  margin: 0 0 12px;
+  margin: 0 0 16px;
 }
+.pf-compose .pf-card:last-child { margin-bottom: 0; }
+.pf-queues .pf-card { margin: 0; }
 .pf-card h2 {
-  margin: 0 0 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
   font-size: 1.05rem;
   color: """ + b['downriver'] + """;
+}
+.pf-num {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: """ + b['hawkes'] + """;
+  color: """ + b['downriver'] + """;
+  font-size: 0.85rem;
 }
 .pf-field { display: block; margin: 0 0 10px; font-weight: 600; }
 .pf-root input[type="text"], .pf-root textarea {
   display: block;
   width: 100%;
   margin-top: 6px;
-  padding: 12px;
+  padding: 10px 12px;
   font: inherit;
   color: """ + b['black-pearl'] + """;
   background: #fff;
   border: 1px solid """ + b['downriver'] + """;
   border-radius: 10px;
 }
-.pf-root textarea { min-height: 140px; resize: vertical; }
-.pf-actions { display: flex; gap: 8px; }
-.pf-actions .pf-grow { flex: 1 1 auto; }
+.pf-root textarea { min-height: 160px; resize: vertical; }
 .pf-btn {
-  display: block;
-  width: 100%;
-  min-height: 48px;
+  display: inline-block;
+  width: auto;
+  min-height: 40px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 8px 14px;
   font: inherit;
   font-weight: 700;
+  line-height: 1.2;
   text-align: center;
+  text-decoration: none;
   color: #fff;
   background: """ + b['downriver'] + """;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 10px;
   cursor: pointer;
+  white-space: nowrap;
 }
-.pf-btn.pf-inline { width: auto; min-width: 7rem; }
+.pf-compose .pf-btn:not(.pf-quiet) { display: block; width: 100%; }
 .pf-btn.pf-azure { background: """ + b['azure'] + """; color: """ + b['black-pearl'] + """; }
+.pf-btn.pf-danger {
+  color: """ + b['deep-copper'] + """;
+  background: #fff;
+  border-color: """ + b['deep-copper'] + """;
+}
 .pf-btn.pf-quiet {
-  width: auto;
-  min-height: 44px;
-  padding: 10px 0;
+  min-height: 0;
+  padding: 8px 0 0;
   color: """ + b['deep-copper'] + """;
   background: transparent;
   font-weight: 600;
@@ -958,7 +1020,7 @@ def _styles():
   display: block;
   width: 100%;
   margin: 0 0 8px;
-  padding: 12px;
+  padding: 10px 12px;
   text-align: left;
   font: inherit;
   color: """ + b['black-pearl'] + """;
@@ -974,8 +1036,11 @@ def _styles():
 }
 .pf-person-name { display: block; font-weight: 700; }
 .pf-person-meta, .pf-meta { display: block; margin-top: 2px; font-size: 0.9rem; font-weight: 400; }
+.pf-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+.pf-meta-row .pf-meta { display: inline; margin: 0; }
+.pf-matches { margin-top: 12px; }
 .pf-chip {
-  margin: 0 0 10px;
+  margin: 12px 0 0;
   padding: 12px;
   background: """ + b['hawkes'] + """;
   border-radius: 10px;
@@ -995,38 +1060,79 @@ def _styles():
 .pf-help { margin: 0 0 12px; font-size: 0.95rem; }
 .pf-note {
   margin: 0 0 12px;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: 10px;
 }
-.pf-note.ok { background: """ + b['hawkes'] + """; color: """ + b['forest'] + """; }
+.pf-note.ok { background: #fff; color: """ + b['forest'] + """; border: 1px solid """ + b['hawkes'] + """; }
 .pf-note.bad { background: #fff; color: """ + b['deep-copper'] + """; border: 1px solid """ + b['vermillion'] + """; }
-.pf-item { padding: 12px 0; border-top: 1px solid """ + b['hawkes'] + """; overflow-wrap: anywhere; }
-.pf-item:first-of-type { border-top: 0; }
-.pf-item p { margin: 8px 0; }
+.pf-empty { margin: 0; }
+.pf-item {
+  padding: 14px 0;
+  border-top: 1px solid """ + b['hawkes'] + """;
+  overflow-wrap: anywhere;
+}
+.pf-item:first-of-type { border-top: 0; padding-top: 0; }
+.pf-item p { margin: 8px 0 0; }
+.pf-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
 .pf-badge {
   display: inline-block;
-  margin-top: 4px;
   padding: 2px 8px;
   border-radius: 999px;
   background: """ + b['hawkes'] + """;
   color: """ + b['downriver'] + """;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 700;
 }
 .pf-badge.off { background: """ + b['linen'] + """; color: """ + b['black-pearl'] + """; }
-.pf-link { color: """ + b['azure'] + """; font-weight: 700; }
+.pf-badge.pf-status { display: none; }
+.pf-link { color: """ + b['azure'] + """; font-weight: 700; text-decoration: none; }
+.pf-link:hover { text-decoration: underline; }
 .pf-count { margin: 4px 0 0; text-align: right; font-size: 0.85rem; }
-@media (min-width: 800px) {
-  .pf-root { padding: 8px 8px 40px; }
-  .pf-root h1 { font-size: 1.75rem; }
-  .pf-layout { display: flex; align-items: flex-start; gap: 16px; }
-  .pf-compose { flex: 1 1 22rem; max-width: 24rem; position: sticky; top: 12px; }
-  .pf-queues { flex: 2 1 0; }
-  .pf-compose .pf-card:last-child { margin-bottom: 0; }
+@container prayerfeed (max-width: 980px) {
+  .pf-layout { grid-template-columns: 1fr; }
+  .pf-compose {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .pf-compose .pf-card { margin: 0; }
 }
-@media (min-width: 1180px) {
-  .pf-queues { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
-  .pf-queues .pf-card { margin: 0; }
+@container prayerfeed (max-width: 680px) {
+  .pf-root { padding: 12px 10px 24px; border-radius: 12px; }
+  .pf-root h1 { font-size: 1.45rem; }
+  .pf-head { display: block; }
+  .pf-stats { margin-top: 12px; }
+  .pf-stats span { flex: 1 1 0; min-width: 0; }
+  .pf-compose, .pf-queues { display: block; }
+  .pf-queues { order: 1; }
+  .pf-compose { order: 2; }
+  .pf-compose .pf-card, .pf-queues .pf-card { margin: 0 0 12px; }
+  .pf-root textarea { min-height: 120px; }
+  .pf-item-actions { flex-direction: column; align-items: stretch; }
+  .pf-item-actions .pf-badge { align-self: flex-start; }
+  .pf-root .pf-btn { display: block; width: 100%; min-height: 48px; white-space: normal; }
+  .pf-btn.pf-quiet { min-height: 44px; }
+  .pf-person { min-height: 48px; }
+  .pf-badge.pf-status { display: inline-block; }
+  .pf-link { display: inline-block; padding: 4px 0; }
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 720px) {
+    .pf-root { padding: 12px 10px 24px; }
+    .pf-head, .pf-compose, .pf-queues, .pf-layout { display: block; }
+    .pf-stats { margin-top: 12px; }
+    .pf-compose { display: block; }
+    .pf-compose .pf-card, .pf-queues .pf-card { margin: 0 0 12px; }
+    .pf-item-actions { display: block; }
+    .pf-root .pf-btn { display: block; width: 100%; min-height: 48px; white-space: normal; }
+    .pf-badge.pf-status { display: inline-block; }
+  }
 }
 </style>
 """
@@ -1092,31 +1198,34 @@ def _item_html(row, can_include, approval_required):
     kind = 'Note' if _i(_row(row, 'IsNote'), 0) == 1 else 'Task'
     html = '<article class="pf-item">'
     html += '<strong>' + _html(name) + '</strong>'
-    html += '<span class="pf-meta">' + _html(kind) + ' · ' + _html(_when(_row(row, 'CreatedDate'))) + '</span>'
+    html += '<div class="pf-meta-row"><span class="pf-meta">' + _html(kind) + ' · ' + _html(_when(_row(row, 'CreatedDate'))) + '</span>'
+    if _i(_row(row, 'IsAnonymous'), 0) == 1:
+        html += '<span class="pf-badge off">Anonymous in the app</span>'
+    html += '</div>'
     preview = _preview(_body(row))
     if preview:
         html += '<p>' + _html(preview) + '</p>'
-    if _i(_row(row, 'IsAnonymous'), 0) == 1:
-        html += '<span class="pf-badge off">Anonymous in the app</span> '
+    html += '<div class="pf-item-actions">'
     if _in_feed(row, approval_required):
-        html += '<span class="pf-badge">In the feed</span>'
+        html += '<span class="pf-badge pf-status">In the feed</span>'
         if can_include:
-            html += '<div><button type="submit" class="pf-btn pf-quiet" name="removeid" value="' + str(tid) + '" '
-            html += 'onclick="return confirm(\'Take this prayer request out of the prayer feed?\');">Take out of the feed</button></div>'
+            html += '<button type="submit" class="pf-btn pf-danger" name="removeid" value="' + str(tid) + '" '
+            html += 'onclick="return confirm(\'Take this prayer request out of the prayer feed?\');">Take out of the feed</button>'
     else:
-        html += '<span class="pf-badge off">Waiting</span>'
+        html += '<span class="pf-badge off pf-status">Waiting</span>'
         if can_include:
-            html += '<div style="margin-top:8px"><button type="submit" class="pf-btn pf-azure" name="includeid" value="' + str(tid) + '">Approve for the feed</button></div>'
+            html += '<button type="submit" class="pf-btn pf-azure" name="includeid" value="' + str(tid) + '">Approve for the feed</button>'
     if about > 0:
-        html += '<div style="margin-top:6px"><a class="pf-link" href="/Person2/' + str(about) + '">Open person</a></div>'
-    html += '</article>'
+        html += '<a class="pf-link" href="/Person2/' + str(about) + '">Open person</a>'
+    html += '</div></article>'
     return html
 
 
 def _queue_section(title, rows, empty, can_include, approval_required, cap):
-    html = '<section class="pf-card"><h2>' + _html(title) + '</h2>'
+    html = '<section class="pf-card"><h2><span>' + _html(title) + '</span>'
+    html += '<span class="pf-num">' + str(len(rows)) + '</span></h2>'
     if not rows:
-        html += '<p class="pf-meta">' + _html(empty) + '</p></section>'
+        html += '<p class="pf-meta pf-empty">' + _html(empty) + '</p></section>'
         return html
     shown = rows
     if cap and len(rows) > cap:
@@ -1147,8 +1256,13 @@ def _page(notice, error, missing, person, matches, find, note, in_feed, waiting,
         selected_id = person['id']
     html = _styles()
     html += '<div class="pf-root">'
+    html += '<div class="pf-head"><div>'
     html += '<h1>Prayer feed</h1>'
     html += '<p class="pf-lead">Approve prayer requests from the app, or write a new one.</p>'
+    html += '</div><p class="pf-stats">'
+    html += '<span><b>' + str(len(waiting)) + '</b> waiting</span>'
+    html += '<span><b>' + str(len(posted)) + '</b> in the feed</span>'
+    html += '</p></div>'
     if error or notice:
         html += '<div id="pf-notice">'
         if error:
@@ -1177,7 +1291,7 @@ def _page(notice, error, missing, person, matches, find, note, in_feed, waiting,
     html += '</label>'
     html += '<button type="submit" class="pf-btn" id="pf-search" name="action" value="search">Search</button>'
     if person is not None:
-        html += '<div class="pf-chip" style="margin-top:12px"><strong>' + _html(person['name']) + '</strong>'
+        html += '<div class="pf-chip"><strong>' + _html(person['name']) + '</strong>'
         if person['meta']:
             html += '<span class="pf-meta">' + _html(person['meta']) + '</span>'
         html += '<button type="submit" class="pf-btn pf-quiet" name="action" value="clear">Choose someone else</button></div>'
@@ -1186,7 +1300,7 @@ def _page(notice, error, missing, person, matches, find, note, in_feed, waiting,
     elif searched and not matches:
         html += '<p class="pf-meta">No one matched that search.</p>'
     elif matches:
-        html += '<div style="margin-top:12px">'
+        html += '<div class="pf-matches">'
         for row in matches:
             html += _person_button(row, selected_id)
         if len(matches) >= SEARCH_CAP:
