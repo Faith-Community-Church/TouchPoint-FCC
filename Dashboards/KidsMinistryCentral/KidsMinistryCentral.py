@@ -10,7 +10,9 @@
 #   Event detail launches Involvement Dashboard; volunteer intake launches
 #   Onboarding.
 # Author: Jake Pierson
-# Date: 2026-12-10
+# Date: 2026-12-15
+#   Volunteers, Demographics, Ministry, Grades, and the Home sections
+#   Milestones, Leadership, and Events are parked. Only Home and Config run.
 #
 # Install: Special Content -> Python Scripts -> name KidsMinistryCentral
 # Run: /PyScriptForm/KidsMinistryCentral
@@ -99,12 +101,8 @@ NAV_TABS_TOP = [
     ('home', 'Home'),
     ('config', 'Config'),
 ]
-NAV_TABS_MAIN = [
-    ('volunteers', 'Volunteers'),
-    ('demographics', 'Demographics'),
-    ('ministry', 'Ministry'),
-    ('grades', 'Grades'),
-]
+# Parked until Home is stable: volunteers, demographics, ministry, grades.
+NAV_TABS_MAIN = []
 
 TITLE_MAP = {
     'home': 'Home',
@@ -997,7 +995,7 @@ def _can_write(cfg):
 
 def _resolve_view(cfg):
     view = _s(_form_val('view', '')).lower()
-    if view not in TITLE_MAP:
+    if view not in ('home', 'config'):
         view = 'home'
     if view == 'config' and not _is_admin():
         view = 'home'
@@ -4774,9 +4772,10 @@ def _nav(view, is_admin):
     html += '<div class="dash-nav-segment"><div class="dash-tabs">'
     html += _nav_tabs_html(view, NAV_TABS_TOP, is_admin)
     html += '</div></div>'
-    html += '<div class="dash-nav-segment"><div class="dash-tabs">'
-    html += _nav_tabs_html(view, NAV_TABS_MAIN, is_admin)
-    html += '</div></div>'
+    if NAV_TABS_MAIN:
+        html += '<div class="dash-nav-segment"><div class="dash-tabs">'
+        html += _nav_tabs_html(view, NAV_TABS_MAIN, is_admin)
+        html += '</div></div>'
     html += '</div></nav>'
     return html
 
@@ -4874,7 +4873,11 @@ def _fq_block(pool):
 
 
 def _fq_sql_rows(cfg):
-    """Quarter averages for both services. SQL returns a few rows, not every meeting."""
+    """Quarter averages for both services. SQL returns a few rows, not every meeting.
+
+    Hour is applied after the date seek. DATEPART in the WHERE makes SQL Server
+    read Meetings for the whole date range before it can keep 9:00 and 11:00.
+    """
     today = _today()
     this_end = _add_days(today, 1)
     specs = _academic_fq_specs(today)
@@ -4946,15 +4949,18 @@ def _fq_sql_rows(cfg):
         'ELSE ISNULL(m.MaxCount, 0) END'
     )
     sql = (
-        'WITH daily AS ('
-        'SELECT m.OrganizationId, CAST(m.MeetingDate AS date) AS MeetDay, '
-        'DATEPART(hour, m.MeetingDate) AS Hr, SUM(' + present + ') AS Cnt '
+        'SET NOCOUNT ON; '
+        'DECLARE @meet TABLE (OrganizationId int NOT NULL, MeetDay date NOT NULL, Hr int NOT NULL, Cnt int NOT NULL); '
+        'INSERT INTO @meet (OrganizationId, MeetDay, Hr, Cnt) '
+        'SELECT m.OrganizationId, CAST(m.MeetingDate AS date), DATEPART(hour, m.MeetingDate), '
+        'SUM(' + present + ') '
         'FROM dbo.Meetings m '
         'WHERE m.OrganizationId IN (' + frag + ') '
         'AND ISNULL(m.DidNotMeet, 0) = 0 '
         'AND m.MeetingDate >= @d1 AND m.MeetingDate < @d2 '
-        'AND DATEPART(hour, m.MeetingDate) IN (9, 11) '
-        'GROUP BY m.OrganizationId, CAST(m.MeetingDate AS date), DATEPART(hour, m.MeetingDate)'
+        'GROUP BY m.OrganizationId, CAST(m.MeetingDate AS date), DATEPART(hour, m.MeetingDate); '
+        'WITH daily AS ('
+        'SELECT OrganizationId, MeetDay, Hr, Cnt FROM @meet WHERE Hr IN (9, 11)'
         '), grades AS (' + ' UNION ALL '.join(grade_parts) + '), pref AS ('
         'SELECT g.GradeKey, d.MeetDay, d.Hr, '
         'CASE WHEN SUM(CASE WHEN d.OrganizationId = g.PrimaryId AND g.PrimaryId > 0 THEN d.Cnt ELSE 0 END) > 0 '
@@ -5316,34 +5322,17 @@ def _home_drill(cfg, can_write, drill):
 
 
 def _home_section_nav(part):
-    items = (
-        ('attendance', 'Attendance'),
-        ('milestones', 'Milestones'),
-        ('leaders', 'Leadership'),
-        ('events', 'Events'),
-    )
-    html = '<nav class="subtabs demo-subnav" aria-label="Home sections">'
-    for key, label in items:
-        href = _script_path() + '?view=home'
-        if key != 'attendance':
-            href += '&part=' + key
-        cls = 'dash-tab'
-        if key == part:
-            cls += ' active'
-        html += '<a class="' + cls + '" href="' + href + '">' + _html(label) + '</a>'
-    html += '</nav>'
-    return html
+    """Milestones, Leadership, and Events stay off until Home is stable."""
+    return ''
 
 
 def _view_home(cfg, can_write):
     drill = _s(_form_val('drill'))
-    if drill:
+    if drill in ('attendance', 'meetings', 'fy_unique'):
         return _home_drill(cfg, can_write, drill)
-    part = _s(_form_val('part')).lower()
-    if part not in ('milestones', 'leaders', 'events'):
-        part = 'attendance'
+    part = 'attendance'
     fy_s, fy_e = _fy_bounds()
-    detail = _s(_form_val('full')).lower() in ('1', 'true', 'yes')
+    detail = False
     att = None
     regs = []
     fy_unique_attends = 0
@@ -6881,19 +6870,9 @@ def _view_denied():
 
 
 def _view_body(view, cfg, can_write):
-    if view == 'home':
-        return _view_home(cfg, can_write)
-    if view == 'volunteers':
-        return _view_volunteers(cfg, can_write)
-    if view == 'demographics':
-        return _view_demographics(cfg, can_write)
-    if view == 'ministry':
-        return _view_ministry(cfg, can_write)
-    if view == 'grades':
-        return _view_grades(cfg, can_write)
     if view == 'config':
         return _view_config(cfg)
-    return '<div class="empty-state">Unknown view</div>'
+    return _view_home(cfg, can_write)
 
 
 def _css():
