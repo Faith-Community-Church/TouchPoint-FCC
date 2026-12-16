@@ -4,7 +4,7 @@ Every PyScriptForm page is one of three kinds. Pick the kind before writing layo
 
 | Category | Folder | Root class |
 |---|---|---|
-| Metric Dashboard | `PythonTools/MetricDashboards/` | `fcc fcc-dash` |
+| Metric Dashboard | `PythonTools/MetricsDashboards/` | `fcc fcc-dash` |
 | User Tool | `PythonTools/UserTools/` | `fcc fcc-user` |
 | Admin Tool | `PythonTools/AdminTools/` | `fcc fcc-admin` |
 
@@ -111,7 +111,7 @@ Buttons are 8px corners on every category. Status chips stay pills. User-tool bu
 
 ## Metric Dashboards
 
-A staff page whose job is the numbers: attendance, giving, involvement, a ministry week. Folder: `PythonTools/MetricDashboards/`. Root: `fcc fcc-dash`. Width 1200px, white page.
+A staff page whose job is the numbers: attendance, giving, involvement, a ministry week. Folder: `PythonTools/MetricsDashboards/`. Root: `fcc fcc-dash`. Width 1200px, white page.
 
 Who may open it goes on the `#Roles=` line (Access, Staff, Admin, or a named ministry role). A Config view inside the same script checks Admin in code. The first line stays the broadest role that may see the numbers.
 

@@ -9,15 +9,17 @@ Context:
 - Small writes/updates occur occasionally but majority of scripts are read-only
 
 Structure:
-- Reports/          — Python + SQL scripts for data reports
-- Dashboards/       — HTML/CSS for UX/UI visuals
+- PythonTools/MetricsDashboards/ — staff pages whose job is the numbers
+- PythonTools/UserTools/         — pages about the signed-in person
+- PythonTools/AdminTools/        — staff pages that find people and change those records
 - SQLqueries/       — Standalone SQL queries
 - Widgets/          — Embeddable HTML/CSS widgets
 - HTMLsnippets/     — Small HTML components for emails and registration forms
 - OnEnrollScripts/  — Actions triggered automatically during registration/enrollment
-- _templates/       — Always copy from here when starting something ons:
-- Top level folders: Capitalized words (Reports/, Dashboards/, etc.)
-- Subfolders and script folders: camelCase (monthlyGivingReport/)
+- StyleGuide/       — Application style guide, performance standard, FccBrandStyle
+- _templates/       — Always copy from here when starting something new
+- PyScriptForm pages live under PythonTools/ in one of the three category folders
+- Script folders: camelCase (monthlyGivingReport/)
 - Script files: camelCase matching folder name (monthlyGivingReport.py)
 
 Rules:
