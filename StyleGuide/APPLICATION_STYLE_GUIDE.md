@@ -1,6 +1,16 @@
 # TouchPoint Application Style Guide
 
-Every PyScriptForm page is one of three kinds. Pick the kind before writing layout. Brand color lives in one Special Content text record, `FccBrandStyle`, not in the script.
+Every PyScriptForm page is one of three kinds. Pick the kind before writing layout, and put the script in that category's folder under `PythonTools/`.
+
+| Category | Folder | Root class |
+|---|---|---|
+| Metric Dashboard | `PythonTools/MetricDashboards/` | `fcc fcc-dash` |
+| User Tool | `PythonTools/UserTools/` | `fcc fcc-user` |
+| Admin Tool | `PythonTools/AdminTools/` | `fcc fcc-admin` |
+
+`Reports/`, `SQLqueries/`, `Widgets/`, `HTMLsnippets/`, and `OnEnrollScripts/` stay as they are. They are not these three page kinds.
+
+Brand color lives in one Special Content text record, `FccBrandStyle`, not in the script.
 
 Paste `StyleGuide/FccBrandStyle.txt` into **Special Content → Text** and name it `FccBrandStyle`. Do that once. Every later deploy injects that record. A color change is an edit to that record, then a refresh. It is not a redeploy of each script.
 
@@ -101,7 +111,7 @@ Buttons are 8px corners on every category. Status chips stay pills. User-tool bu
 
 ## Metric Dashboards
 
-A staff page whose job is the numbers: attendance, giving, involvement, a ministry week. Folder: `Dashboards/`. Root: `fcc fcc-dash`. Width 1200px, white page.
+A staff page whose job is the numbers: attendance, giving, involvement, a ministry week. Folder: `PythonTools/MetricDashboards/`. Root: `fcc fcc-dash`. Width 1200px, white page.
 
 Who may open it goes on the `#Roles=` line (Access, Staff, Admin, or a named ministry role). A Config view inside the same script checks Admin in code. The first line stays the broadest role that may see the numbers.
 
@@ -118,7 +128,7 @@ Say what each row is counting in the script header (involvement, division, or pr
 
 ## User Tools
 
-A page about the signed-in person: their giving, their registration, their own note. Folder: `PythonTools/`. Root: `fcc fcc-user`. Width 720px. Build the narrow screen first.
+A page about the signed-in person: their giving, their registration, their own note. Folder: `PythonTools/UserTools/`. Root: `fcc fcc-user`. Width 720px. Build the narrow screen first.
 
 Omit `#Roles=` when a My Data login has an account and no roles. TouchPoint still requires a sign-in. Read `model.UserPeopleId` only. Do not take a people id from the query string.
 
@@ -130,7 +140,7 @@ Inputs use 16px type so a phone does not zoom the field. Actions stack full widt
 
 ## Admin Tools
 
-A staff page that finds people or involvements and changes those records: roles, security review, waivers, approval queues. Folder: `PythonTools/`. Root: `fcc fcc-admin`. Width 1100px, Linen page, white cards.
+A staff page that finds people or involvements and changes those records: roles, security review, waivers, approval queues. Folder: `PythonTools/AdminTools/`. Root: `fcc fcc-admin`. Width 1100px, Linen page, white cards.
 
 `#Roles=Admin` unless the header names a narrower role and says why. A mobile layout does not make it a user tool. If the page approves, grants, or edits someone other than the signed-in person, it is an admin tool. Use `fcc-user` width only when that admin work is done on a phone, and keep `fcc-btn-danger` plus a confirm step.
 

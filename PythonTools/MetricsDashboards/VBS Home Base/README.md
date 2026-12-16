@@ -133,6 +133,6 @@ Nav: Master Lists → secondary blue · VBS Ops → green · Admin → tangerine
 
 ## Related
 
-- Church packaging (optional): `TouchPoint-FCC/PythonTools/VBSHomeBase/`  
+- Church packaging (optional): `TouchPoint-FCC/PythonTools/AdminTools/VBSHomeBase/`  
 - Detailed v1 requirements: `VBS_Group_Tool_Requirements.md`
 

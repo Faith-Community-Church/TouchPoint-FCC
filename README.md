@@ -23,7 +23,9 @@ If you are looking for a specific report or dashboard and are not sure where to 
 | Folder | What it contains |
 |--------|-----------------|
 | `Reports/` | Scripts that pull and export data from TouchPoint |
-| `Dashboards/` | Visual dashboards and charts for staff use |
+| `PythonTools/MetricDashboards/` | Staff pages whose job is the numbers |
+| `PythonTools/UserTools/` | Pages about the signed-in person |
+| `PythonTools/AdminTools/` | Staff pages that find people and change those records |
 | `SQLqueries/` | Standalone SQL queries for data lookups |
 | `Widgets/` | Embeddable UI components used inside TouchPoint pages |
 | `HTMLsnippets/` | Small HTML components used in email templates and registration forms |
@@ -68,7 +70,7 @@ PyScriptForm pages follow [StyleGuide/APPLICATION_STYLE_GUIDE.md](StyleGuide/APP
 1. Copy the appropriate template from `_templates/`
 2. Rename the folder using `camelCase` (e.g. `monthlyGivingReport/`)
 3. Name script files to match the folder (e.g. `monthlyGivingReport.py`)
-4. Place it in the correct parent folder (`Reports/`, `Dashboards/`, `SQLqueries/`, `Widgets/`, `HTMLsnippets/`, or `OnEnrollScripts/`)
+4. Place a PyScriptForm page in `PythonTools/MetricDashboards/`, `PythonTools/UserTools/`, or `PythonTools/AdminTools/`. Other work goes in `Reports/`, `SQLqueries/`, `Widgets/`, `HTMLsnippets/`, or `OnEnrollScripts/`.
 3. Update the header comment in the script file
 4. Fill in the `README.md` inside the folder
 5. Commit using Conventional Commits format (see below)
