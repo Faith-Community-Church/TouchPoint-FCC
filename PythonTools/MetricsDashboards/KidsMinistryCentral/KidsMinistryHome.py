@@ -1,20 +1,23 @@
 #Roles=Access
+# Category: Metric Dashboard
 # Script: KidsMinistryHome.py
-# Purpose: Small Faith Kids home page. Attendance for Faith Littles and
-#   Faith Kids from Meetings: recorded attends, or head count when that
-#   number is entered. This week, this month, and last month,
-#   split into 9:00 AM and 11:00 AM. Config edits the class Org#s.
-#   Replaces the long KidsMinistryCentral script on the server so opening
-#   the page does not scan Attend or hold the TouchPoint session.
+# Purpose: Faith Kids home page. Attendance for Faith Littles and Faith
+#   Kids from Meetings: recorded attends, or head count when that number
+#   is entered. This week, this month, and last month, at 9:00 AM and
+#   11:00 AM. Config edits the class Org#s and the header logo.
 # Author: Jake Pierson
 # Date: 2026-12-16
 #
+# Perf: not measured on fcchudson yet. GET runs no SQL. The attendance
+#   tile is one Meetings read from the start of last month through tomorrow.
+#
 # Install: Special Content -> Python Scripts.
 #   Paste over KidsMinistryCentral so /PyScriptForm/KidsMinistryCentral
-#   runs this file. Or save it as KidsMinistryHome and open that name.
+#   runs this file.
 # Config: Special Content -> Text -> KidsMinistryCentralConfig
 #   Saving updates class Org#s, week start, and the header logo URL.
 #   Other saved settings stay.
+# Brand: Special Content -> Text -> FccBrandStyle
 #
 # IronPython 2.7: print without parentheses; except Exception, ex
 #   model.Form on GET. No f-strings. No Attend reads.
@@ -35,18 +38,30 @@ SCRIPT_FALLBACK = 'KidsMinistryHome'
 HEADER_LOGO_URL = (
     'https://irp.cdn-website.com/395ab2a8/dms3rep/multi/White+Kids+Ministries+Logo.png'
 )
+ROLES = ['Access']
 
-BRAND = {
-    'black-pearl': '#001429',
-    'downriver': '#012B58',
-    'azure': '#019CFF',
-    'hawkes': '#CCEBFF',
-    'gray': '#F0F0F0',
-    'forest': '#005C3B',
-    'vermillion': '#E52300',
-    'crusta': '#FF7941',
-    'white': '#FFFFFF',
-}
+# Used only when Special Content text FccBrandStyle cannot be read.
+_BRAND_FALLBACK = (
+    '--fcc-black-pearl:#001429;'
+    '--fcc-downriver:#012B58;'
+    '--fcc-azure:#019CFF;'
+    '--fcc-hawkes:#CCEBFF;'
+    '--fcc-linen:#F5F4E8;'
+    '--fcc-light-gray:#F5F5F5;'
+    '--fcc-forest:#005C3B;'
+    '--fcc-deep-copper:#801D13;'
+    '--fcc-vermillion:#E52300;'
+    '--fcc-crusta:#FF7941;'
+    '--fcc-white:#ffffff;'
+    '--fcc-ink:var(--fcc-black-pearl);'
+    '--fcc-header:var(--fcc-downriver);'
+    '--fcc-link:var(--fcc-azure);'
+    '--fcc-fill:var(--fcc-light-gray);'
+    '--fcc-chip:var(--fcc-hawkes);'
+    '--fcc-ok:var(--fcc-forest);'
+    '--fcc-alert:var(--fcc-vermillion);'
+    '--fcc-warm:var(--fcc-crusta);'
+)
 
 # key, roster Org# field, previous Org# field, label
 GRADE_SPECS = (
@@ -236,10 +251,11 @@ def _in_role(name):
 
 
 def _can_access():
-    if _is_admin():
-        return True
-    staff = _in_role('Staff') or _in_role('Elders')
-    return staff and _in_role('Next Gen')
+    """Same any-of set as the #Roles= line. Config is Admin inside the script."""
+    for name in ROLES:
+        if _in_role(name):
+            return True
+    return False
 
 
 def _content_text(name):
@@ -530,42 +546,62 @@ def _service_metrics(slots, windows, dow, hour):
     return _metrics(filtered, windows, dow)
 
 
-def _card(value, label, sub):
-    html = '<div class="tile"><div class="val">' + _html(value) + '</div>'
-    html += '<div class="lbl">' + _html(label) + '</div>'
-    html += '<div class="sub">' + _html(sub) + '</div></div>'
-    return html
+def _stat(el_id, label, note):
+    return (
+        '<div class="stat-card" id="' + el_id + '">'
+        '<div class="stat-value">...</div>'
+        '<div class="stat-label">' + _html(label) + '</div>'
+        '<div class="stat-label km-note">' + _html(note) + '</div></div>'
+    )
 
 
-def _pool_html(title, pool_key, slots, windows, dow, on):
-    week, month_avg, month_n, last_avg, last_n = _metrics(slots, windows, dow)
-    month_val, month_sub = _fmt_avg(month_avg, month_n)
-    last_val, last_sub = _fmt_avg(last_avg, last_n)
-    cls = 'pool'
+def _pool_shell(pool_key, on):
+    prefix = 'km-' + pool_key
+    parts = []
+    cls = 'km-pool'
     if on:
         cls += ' is-on'
-    html = '<div class="' + cls + '" data-pool="' + pool_key + '">'
-    html += '<h2>' + _html(title) + '</h2>'
-    html += '<div class="tiles">'
-    html += _card(_fmt_count(week), 'This week', 'Both services')
-    html += _card(month_val, windows['month_name'], month_sub + ' weekly avg')
-    html += _card(last_val, windows['last_name'], last_sub + ' weekly avg')
-    html += '</div>'
+    parts.append('<div class="' + cls + '" data-pool="' + pool_key + '">')
+    parts.append('<div class="stats-grid">')
+    parts.append(_stat(prefix + '-week', 'This week', 'Both services'))
+    parts.append(_stat(prefix + '-month', 'This month', 'Weekly avg'))
+    parts.append(_stat(prefix + '-last', 'Last month', 'Weekly avg'))
+    parts.append('</div>')
     for hour, label in ((9, '9:00 AM'), (11, '11:00 AM')):
-        w, ma, mn, la, ln = _service_metrics(slots, windows, dow, hour)
-        mv, ms = _fmt_avg(ma, mn)
-        lv, ls = _fmt_avg(la, ln)
-        html += '<div class="svc"><div class="svc-name">' + label + '</div><div class="tiles">'
-        html += _card(_fmt_count(w), 'This week', 'Attendance')
-        html += _card(mv, windows['month_name'], ms)
-        html += _card(lv, windows['last_name'], ls)
-        html += '</div></div>'
-    html += '</div>'
-    return html
+        hp = prefix + '-' + str(hour)
+        parts.append('<h3 class="home-row-title">' + label + '</h3>')
+        parts.append('<div class="stats-grid">')
+        parts.append(_stat(hp + '-week', 'This week', 'Attendance'))
+        parts.append(_stat(hp + '-month', 'This month', 'Weekly avg'))
+        parts.append(_stat(hp + '-last', 'Last month', 'Weekly avg'))
+        parts.append('</div>')
+    parts.append('</div>')
+    return ''.join(parts)
 
 
-def _home(cfg):
-    grades = _grade_rows(cfg)
+def _home_shell():
+    parts = [
+        '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>',
+        '<p class="meta-line">Ministry year ' + _html(_fy_range_label()) + '</p></div>',
+        _dead_nav(
+            (('Attendance', True), ('Milestones', False), ('Leadership', False), ('Events', False)),
+            'Home sections',
+            True,
+        ),
+        '<div class="home-band home-band-b">',
+        '<div class="km-pool-tabs">',
+        '<button type="button" class="btn-col-toggle" data-pool="littles">Faith Littles</button>',
+        '<button type="button" class="btn-col-toggle is-on" data-pool="kids">Faith Kids</button>',
+        '</div>',
+        '<div class="info-banner" id="km-att-note" style="display:none"></div>',
+        _pool_shell('littles', False),
+        _pool_shell('kids', True),
+        '</div>',
+    ]
+    return ''.join(parts)
+
+
+def _org_ids(grades):
     org_ids = []
     seen = {}
     for g in grades:
@@ -573,211 +609,298 @@ def _home(cfg):
             if n > 0 and n not in seen:
                 seen[n] = True
                 org_ids.append(n)
+    return org_ids
+
+
+def _pool_payload(slots, windows, dow):
+    week, month_avg, month_n, last_avg, last_n = _metrics(slots, windows, dow)
+    month_val, month_sub = _fmt_avg(month_avg, month_n)
+    last_val, last_sub = _fmt_avg(last_avg, last_n)
+    services = {}
+    for hour in (9, 11):
+        w, ma, mn, la, ln = _service_metrics(slots, windows, dow, hour)
+        mv, ms = _fmt_avg(ma, mn)
+        lv, ls = _fmt_avg(la, ln)
+        services[str(hour)] = {
+            'week': _fmt_count(w),
+            'month': mv,
+            'month_sub': ms,
+            'last': lv,
+            'last_sub': ls,
+        }
+    return {
+        'week': _fmt_count(week),
+        'month': month_val,
+        'month_sub': month_sub + ' weekly avg',
+        'last': last_val,
+        'last_sub': last_sub + ' weekly avg',
+        'month_name': _s(windows.get('month_name')),
+        'last_name': _s(windows.get('last_name')),
+        'services': services,
+    }
+
+
+def _attendance_payload(cfg):
+    """One Meetings read for every attendance card. No Attend scan."""
+    grades = _grade_rows(cfg)
+    org_ids = _org_ids(grades)
     dow = _cfg_i(cfg, 'week_start_dow')
     if dow < 0 or dow > 6:
         dow = 6
     windows = _windows(_today(), dow)
-    warn = ''
-    raw = {}
     if not org_ids:
-        warn = 'Set the class Org#s on Config.'
-    else:
-        try:
-            raw = _index_meetings(_meeting_rows(org_ids, windows['fetch'], windows['end']))
-        except Exception, ex:
-            warn = 'Meetings did not load. ' + _ex_msg(ex)
+        return {'warn': 'Set the class Org#s on Config.'}
+    raw = _index_meetings(_meeting_rows(org_ids, windows['fetch'], windows['end']))
     slots = _grade_slots(grades, raw)
-    littles = _pool_slots(slots, ('fl',))
     kid_keys = []
     for g in grades:
         if g['key'] != 'fl':
             kid_keys.append(g['key'])
-    kids = _pool_slots(slots, kid_keys)
-    html = '<div class="cover-head"><h2>Metrics &amp; Performance</h2>'
-    html += '<p class="meta-line">Ministry year ' + _html(_fy_range_label()) + '</p></div>'
-    html += _dead_nav(
-        (('Attendance', True), ('Milestones', False), ('Leadership', False), ('Events', False)),
-        'Home sections',
-        True,
+    return {
+        'warn': '',
+        'littles': _pool_payload(_pool_slots(slots, ('fl',)), windows, dow),
+        'kids': _pool_payload(_pool_slots(slots, kid_keys), windows, dow),
+    }
+
+
+def _cfg_field(cfg, key, label, hint, wide=False):
+    cls = 'km-field'
+    if wide:
+        cls += ' km-field-wide'
+    return (
+        '<label class="' + cls + '">' + _html(label)
+        + '<input type="text" name="' + _html(key) + '" value="' + _html(_s(cfg.get(key))) + '" />'
+        + '<span>' + _html(hint) + '</span></label>'
     )
-    html += '<div class="band">'
-    html += '<div class="tabs" role="tablist">'
-    html += '<button type="button" class="tab" data-pool="littles">Faith Littles</button>'
-    html += '<button type="button" class="tab is-on" data-pool="kids">Faith Kids</button>'
-    html += '</div>'
-    if warn:
-        html += '<p class="warn">' + _html(warn) + '</p>'
-    html += _pool_html('Faith Littles', 'littles', littles, windows, dow, False)
-    html += _pool_html('Faith Kids', 'kids', kids, windows, dow, True)
-    html += '</div>'
-    return html
-
-
-def _cfg_field(cfg, key, label, hint):
-    html = '<label class="field">' + _html(label)
-    html += '<input type="text" name="' + _html(key) + '" value="' + _html(_s(cfg.get(key))) + '" />'
-    html += '<span>' + _html(hint) + '</span></label>'
-    return html
 
 
 def _config_form(cfg):
-    html = '<form method="post" action="' + _script_path() + '" class="cfg">'
-    html += '<input type="hidden" name="view" value="config" />'
-    html += '<input type="hidden" name="action" value="save_config" />'
     logo = _logo_url(cfg)
-    html += '<div class="card"><h2>Header logo</h2>'
-    html += '<label class="field field-wide">Header logo URL'
-    html += '<input type="text" name="header_logo_url" value="' + _html(logo) + '" />'
-    html += '<span>Image address on the header. Clear it and save to use the Kids Ministries logo.</span></label>'
+    parts = [
+        '<form method="post" action="' + _script_path() + '">',
+        '<input type="hidden" name="view" value="config" />',
+        '<input type="hidden" name="action" value="save_config" />',
+        '<div class="vbs-card"><h3>Header logo</h3>',
+        '<label class="km-field km-field-wide">Header logo URL',
+        '<input type="text" name="header_logo_url" value="' + _html(logo) + '" />',
+        '<span>Image address on the header. Clear it and save to use the Kids Ministries logo.</span></label>',
+    ]
     if logo:
-        html += '<div class="logo-preview"><img src="' + _html(logo) + '" alt="Header logo" /></div>'
-    html += '<h2>Class involvements</h2>'
-    html += '<p class="note">Org# is the roster. Previous Org# is the older involvement. '
-    html += 'Leave previous at 0 when there is not one. A date uses the roster org when that org met.</p>'
+        parts.append('<div class="km-logo-preview"><img src="' + _html(logo) + '" alt="Header logo" /></div>')
+    parts.append('<h3>Class involvements</h3>')
+    parts.append(
+        '<p class="meta-line">Org# is the roster. Previous Org# is the older involvement. '
+        'Leave previous at 0 when there is not one. A date uses the roster org when that org met.</p>'
+    )
+    rows = []
     for _key, org_key, prior_key, label in GRADE_SPECS:
-        html += '<div class="grade-row">'
-        html += '<div class="grade-name">' + _html(label) + '</div>'
-        html += _cfg_field(cfg, org_key, 'Org#', 'Roster involvement')
-        html += _cfg_field(cfg, prior_key, 'Previous Org#', 'Older involvement, or 0')
-        html += '</div>'
-    html += _cfg_field(
+        rows.append(
+            '<div class="km-grade-row"><div class="km-grade-name">' + _html(label) + '</div>'
+            + _cfg_field(cfg, org_key, 'Org#', 'Roster involvement')
+            + _cfg_field(cfg, prior_key, 'Previous Org#', 'Older involvement, or 0')
+            + '</div>'
+        )
+    parts.append(''.join(rows))
+    parts.append(_cfg_field(
         cfg, 'week_start_dow', 'Week starts on',
-        '0 = Monday through 6 = Sunday. FCC default is 6.')
-    html += '<button type="submit" class="btn">Save config</button>'
-    html += '</div></form>'
-    return html
+        '0 = Monday through 6 = Sunday. FCC default is 6.',
+    ))
+    parts.append('<button type="submit" class="btn-primary">Save config</button>')
+    parts.append('</div></form>')
+    return ''.join(parts)
+
+
+def _brand_decls(css):
+    """Pull --fcc-* declarations out of FccBrandStyle. Skip anything that is not a token."""
+    decls = []
+    i = 0
+    n = len(css)
+    while i < n:
+        j = css.find('--fcc-', i)
+        if j < 0:
+            break
+        k = css.find(';', j)
+        if k < 0:
+            break
+        piece = css[j:k + 1]
+        name, _, value = piece.partition(':')
+        name = name.strip()
+        if (not value) or ('<' in piece) or ('{' in piece) or ('}' in piece) or ('\n' in piece) or ('\r' in piece) or (' ' in name) or ('(' in name):
+            i = j + 6
+            continue
+        decls.append(piece.strip())
+        i = k + 1
+    return decls
+
+
+def _brand_css():
+    css = ''
+    try:
+        css = model.TextContent('FccBrandStyle') or ''
+    except:
+        css = ''
+    css = _s(css)
+    extracted = ''.join(_brand_decls(css))
+    tokens = ':root,.fcc{' + _BRAND_FALLBACK + extracted + '}'
+    raw = ''
+    if css and '<' not in css:
+        raw = css
+    return '<style type="text/css">' + tokens + raw + '</style>'
 
 
 def _css():
-    c = BRAND
+    # Metrics Dashboard palette. Navy and Artisan are that standard, not a second FCC navy.
     return (
-        '.km,.km *{box-sizing:border-box}'
-        '.km{display:block!important;visibility:visible!important;min-height:240px;'
-        'max-width:1400px;margin:0 auto;padding:20px;'
+        '.sm-root{display:block!important;visibility:visible!important;max-width:1400px;margin:0 auto;'
+        'padding:20px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
+        'background:#FFFFFF!important;color:#14283C!important;min-height:240px;'
         'padding-left:max(20px, env(safe-area-inset-left));'
-        'padding-right:max(20px, env(safe-area-inset-right));'
-        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
-        'background:' + c['white'] + ';color:' + c['black-pearl'] + ';'
-        '-webkit-text-size-adjust:100%}'
-        '.dashboard-header{background:' + c['downriver'] + ';color:' + c['white'] + ';'
-        'padding:18px 24px 16px;border-radius:12px;margin:0 auto 12px;text-align:center;max-width:960px}'
+        'padding-right:max(20px, env(safe-area-inset-right))}'
+        '.sm-root .dashboard-header{background:#14283C;color:#FFFFFF!important;padding:18px 24px 16px;'
+        'border-radius:12px;margin:0 auto 12px;box-shadow:0 4px 15px rgba(20,40,60,.25);'
+        'text-align:center;max-width:960px}'
         '.sm-header-hero{text-align:center;margin:0 0 8px;line-height:0}'
         '.sm-header-hero img{display:block;margin:0 auto;max-height:110px;max-width:min(92%,720px);'
         'width:auto;height:auto;object-fit:contain}'
-        '.dashboard-header h1{margin:0;font-size:18px;font-weight:600;color:' + c['white'] + '}'
+        '.sm-root h2,.sm-root h3{color:#14283C}'
+        '.sm-root .dashboard-header h1{margin:0;font-size:18px;font-weight:600;color:#FFFFFF!important}'
         '.hdr-actions{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap}'
         '.role-pill{display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;'
-        'background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.35)}'
-        '.btn-refresh{display:inline-flex;align-items:center;min-height:28px;padding:4px 12px;border-radius:12px;'
-        'font-size:12px;font-weight:700;background:' + c['white'] + ';color:' + c['downriver'] + ';'
-        'text-decoration:none;border:1px solid rgba(255,255,255,.55)}'
-        '.dash-nav{text-align:center;margin:0 0 14px;background:' + c['white'] + ';'
-        'border:1px solid rgba(0,20,41,.12);border-radius:10px;padding:8px 10px;position:relative}'
-        '.dash-nav-caret{position:absolute;top:4px;right:6px;width:28px;height:28px;padding:0;'
-        'display:inline-flex;align-items:center;justify-content:center;border:1px solid ' + c['downriver'] + ';'
-        'background:' + c['white'] + ';border-radius:4px;color:' + c['downriver'] + ';cursor:pointer}'
-        '.dash-nav.is-collapsed .dash-nav-body{display:none}'
+        'background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.35);color:#FFFFFF}'
+        '.btn-refresh{display:inline-block;padding:4px 12px;border-radius:12px;font-size:12px;font-weight:700;'
+        'background:#FFFFFF;color:#14283C!important;text-decoration:none!important;'
+        'border:1px solid rgba(255,255,255,.55)}'
+        '.dash-nav{text-align:center;margin:0 0 14px;background:#FFFFFF;border:1px solid #EEF0F2;'
+        'border-radius:10px;padding:8px 10px;box-shadow:0 1px 4px rgba(20,40,60,.06);position:relative}'
+        '.dash-nav-caret{position:absolute;top:4px;right:6px;width:24px;height:24px;padding:0;'
+        'display:inline-flex;align-items:center;justify-content:center;border:1px solid #14283C;'
+        'background:#FFFFFF;border-radius:4px;color:#14283C;cursor:pointer}'
+        '.dash-nav.is-collapsed .dash-nav-body{display:none!important}'
         '.dash-nav-segment{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 6px;margin:0 0 4px}'
-        '.dash-tab{display:inline-block;border:1px solid rgba(0,20,41,.15);background:' + c['white'] + ';'
-        'color:' + c['downriver'] + ';padding:6px 12px;min-height:32px;border-radius:6px;font-weight:600;'
-        'font-size:12px;text-decoration:none;margin:1px 2px;cursor:default;font-family:inherit}'
-        'a.dash-tab{cursor:pointer}'
-        '.dash-tab.active{border-color:' + c['downriver'] + ';background:' + c['downriver'] + ';color:' + c['white'] + '}'
-        '.cover-head{text-align:center}'
-        '.cover-head h2{margin:8px 0 4px;color:' + c['downriver'] + ';font-weight:500;font-size:28px}'
-        '.meta-line{color:' + c['black-pearl'] + ';opacity:.7;font-size:13px;margin:4px 0 10px}'
+        '.sm-root .dash-tab{display:inline-block;border:1px solid #EEF0F2;background:#FFFFFF;'
+        'color:#14283C!important;padding:4px 10px;border-radius:6px;font-weight:600;font-size:12px;'
+        'text-decoration:none!important;margin:1px 2px;font-family:inherit;cursor:default}'
+        '.sm-root a.dash-tab{cursor:pointer}'
+        '.sm-root .dash-tab.active{border-color:#14283C;background:#14283C;color:#FFFFFF!important}'
+        '.cover-head-center,.cover-head-center h2,.cover-head-center .meta-line{text-align:center}'
+        '.cover-head h2{margin:8px 0 4px;color:#14283C;font-weight:500;font-size:28px}'
+        '.meta-line{color:#14283C;opacity:.7;font-size:13px;margin:4px 0 10px}'
         '.demo-subnav{text-align:center;padding:8px 10px 10px;margin:0 0 14px;'
-        'border:1px solid ' + c['crusta'] + ';border-radius:10px}'
-        '.demo-subnav .dash-tab{margin:3px;border-color:' + c['crusta'] + '}'
-        '.demo-subnav .dash-tab.active{border-color:' + c['downriver'] + ';background:' + c['downriver'] + ';'
-        'color:' + c['white'] + '}'
-        '.msg{margin:14px 0;padding:10px 12px;background:' + c['hawkes'] + ';border-radius:8px}'
-        '.warn{margin:0 0 12px;padding:10px 12px;background:#fff;color:' + c['vermillion'] + ';border-radius:8px}'
-        '.tabs{display:flex;width:100%;max-width:420px;border:1px solid ' + c['downriver'] + ';'
-        'border-radius:8px;overflow:hidden;margin:16px 0}'
-        '.tab{flex:1;border:0;background:' + c['white'] + ';color:' + c['downriver'] + ';'
-        'padding:10px 12px;min-height:44px;font-weight:700;font-size:16px;cursor:pointer}'
-        '.tab + .tab{border-left:1px solid ' + c['downriver'] + '}'
-        '.tab.is-on{background:' + c['downriver'] + ';color:' + c['white'] + '}'
-        '.pool{display:none}'
-        '.pool.is-on{display:block}'
-        '.pool h2{margin:0 0 10px;color:' + c['crusta'] + ';font-size:18px}'
-        '.tiles{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:10px}'
-        '.tile{background:' + c['gray'] + ';border-radius:10px;padding:14px;min-height:92px}'
-        '.val{font-size:32px;font-weight:700;color:' + c['downriver'] + ';line-height:1.1}'
-        '.lbl{font-weight:700;margin-top:4px;overflow-wrap:anywhere}'
-        '.sub{font-size:13px;opacity:.8;margin-top:2px;overflow-wrap:anywhere}'
-        '.svc{display:grid;grid-template-columns:88px minmax(0, 1fr);gap:10px;align-items:stretch;margin-top:8px}'
-        '.svc-name{display:flex;align-items:center;font-weight:700;color:' + c['downriver'] + '}'
-        '.svc .tile{min-height:72px;padding:10px 12px}'
-        '.svc .val{font-size:24px}'
-        '.note{color:' + c['black-pearl'] + ';font-size:13px;margin-top:14px}'
-        '.card{background:' + c['gray'] + ';border-radius:12px;padding:16px;margin-top:16px}'
-        '.grade-row{display:grid;grid-template-columns:190px minmax(0, 1fr) minmax(0, 1fr);'
+        'border:1px solid #DD5B58;border-radius:10px}'
+        '.demo-subnav .dash-tab{margin:3px;border-color:#DD5B58}'
+        '.home-band{padding:16px 16px 10px;border-radius:12px;margin:0 0 14px}'
+        '.home-band-b{background:#EEF0F2}'
+        '.home-row-title{margin:8px 0;color:#14283C;font-size:16px}'
+        '.stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
+        '.sm-root .stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;padding:12px 14px;'
+        'box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;color:inherit!important}'
+        '.sm-root .stat-card:hover{border-color:#DD5B58;box-shadow:0 0 0 3px #DD5B58}'
+        '.stat-value{font-size:28px;font-weight:700;color:#14283C;line-height:1.1}'
+        '.stat-label{font-size:12px;font-weight:600;color:#14283C;margin-top:4px}'
+        '.km-note{font-weight:600;opacity:.7}'
+        '.km-pool{display:none}'
+        '.km-pool.is-on{display:block}'
+        '.km-pool-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}'
+        '.sm-root .btn-col-toggle{border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:13px;'
+        'background:#FFFFFF;color:#14283C!important;border:1px solid #E2E5E8}'
+        '.sm-root .btn-col-toggle.is-on{background:#14283C;color:#FFFFFF!important;border-color:#14283C}'
+        '.info-banner{background:#EEF0F2;border:1px solid #E2E5E8;color:#14283C;padding:10px 12px;'
+        'border-radius:8px;margin:0 0 12px}'
+        '.info-banner.danger{background:#FFFFFF;border-color:#DD5B58;color:#DD5B58}'
+        '.vbs-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:12px;padding:16px;margin:0 0 16px;'
+        'box-shadow:0 1px 4px rgba(20,40,60,.04)}'
+        '.vbs-card h3{margin:0 0 8px;color:#14283C;font-size:18px}'
+        '.sm-root .btn-primary{border:none;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;'
+        'font-size:13px;background:#14283C;color:#FFFFFF!important}'
+        '.km-field{display:block;margin:0 0 12px;min-width:0;font-size:13px;font-weight:700;color:#14283C}'
+        '.km-field input{display:block;width:100%;max-width:220px;margin-top:4px;padding:8px 10px;'
+        'font:inherit;font-weight:400;font-size:13px;color:#14283C;background:#FFFFFF;'
+        'border:1px solid #E2E5E8;border-radius:8px}'
+        '.km-field-wide input{max-width:none}'
+        '.km-field span{display:block;margin-top:2px;font-weight:400;font-size:12px;color:#565E66}'
+        '.km-grade-row{display:grid;grid-template-columns:190px minmax(0,1fr) minmax(0,1fr);'
         'gap:12px;align-items:start;margin:0 0 14px}'
-        '.grade-name{font-weight:700;color:' + c['downriver'] + ';padding-top:28px}'
-        '.field{display:block;margin:0 0 12px;min-width:0}'
-        '.grade-row .field{margin:0}'
-        '.field input{display:block;margin-top:4px;padding:10px 8px;width:100%;max-width:220px;'
-        'font-size:16px;border:1px solid ' + c['downriver'] + ';border-radius:6px}'
-        '.field-wide input{max-width:none}'
-        '.logo-preview{background:' + c['downriver'] + ';border-radius:8px;padding:12px;margin:0 0 16px;text-align:center}'
-        '.logo-preview img{max-height:80px;max-width:100%;width:auto;height:auto}'
-        '.field span{display:block;font-size:12px;margin-top:2px}'
-        '.btn{background:' + c['downriver'] + ';color:' + c['white'] + ';border:0;border-radius:8px;'
-        'padding:10px 16px;min-height:44px;font-size:16px;font-weight:700;cursor:pointer}'
+        '.km-grade-name{font-weight:700;color:#14283C;padding-top:28px}'
+        '.km-grade-row .km-field{margin:0}'
+        '.km-logo-preview{background:#14283C;border-radius:8px;padding:12px;margin:0 0 16px;text-align:center}'
+        '.km-logo-preview img{max-height:80px;max-width:100%;width:auto;height:auto}'
         '@media (max-width:720px){'
-        '.km{padding:12px;padding-left:max(12px, env(safe-area-inset-left));'
-        'padding-right:max(12px, env(safe-area-inset-right))}'
-        '.dashboard-header{padding:14px 12px 12px;max-width:100%}'
+        '.sm-root{padding:10px;padding-left:max(10px, env(safe-area-inset-left));'
+        'padding-right:max(10px, env(safe-area-inset-right))}'
         '.sm-header-hero img{max-height:72px}'
         '.dashboard-header h1{font-size:15px}'
         '.dash-nav{padding:36px 8px 10px}'
         '.dash-nav-caret{left:50%;right:auto;transform:translateX(-50%)}'
         '.cover-head h2{font-size:22px}'
-        '.tabs{max-width:none}'
-        '.tiles{gap:6px}'
-        '.tile{padding:8px;min-height:0}'
-        '.val{font-size:22px}'
-        '.lbl,.sub{font-size:12px}'
-        '.svc{grid-template-columns:minmax(0, 1fr);gap:4px}'
-        '.svc-name{padding-top:8px}'
-        '.svc .tile{min-height:0;padding:8px}'
-        '.svc .val{font-size:20px}'
-        '.grade-row{grid-template-columns:minmax(0, 1fr) minmax(0, 1fr)}'
-        '.grade-name{grid-column:1 / -1;padding-top:0}'
-        '.field input{max-width:none}'
-        '.btn{width:100%}'
+        '.stats-grid{grid-template-columns:1fr}'
+        '.km-grade-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}'
+        '.km-grade-name{grid-column:1 / -1;padding-top:0}'
+        '.km-field input{max-width:none;font-size:16px}'
+        '.sm-root .btn-primary{width:100%}'
         '}'
     )
 
 
 def _page_script():
-    # PyScriptForm wraps model.Script in its own script tag. Do not add another.
+    # Starts with <script> so PyScriptForm emits it as-is. jQuery is already on the page.
     return (
-        '(function(){'
-        'var vp=document.querySelector("meta[name=viewport]");'
-        'if(!vp){vp=document.createElement("meta");vp.name="viewport";'
-        'vp.content="width=device-width, initial-scale=1";document.head.appendChild(vp);}'
+        '<script>'
+        '$(function(){'
         'var caret=document.getElementById("km-nav-caret");'
-        'if(caret){caret.onclick=function(){var nav=document.getElementById("km-nav");if(!nav)return;'
+        'if(caret){caret.onclick=function(){'
+        'var nav=document.getElementById("km-dash-nav");if(!nav)return;'
         'var collapsed=nav.className.indexOf("is-collapsed")>=0;'
         'nav.className=collapsed?"dash-nav":"dash-nav is-collapsed";'
         'caret.setAttribute("aria-expanded",collapsed?"true":"false");'
         'var icon=caret.getElementsByTagName("i")[0];'
-        'if(icon){icon.className=collapsed?"fa fa-caret-up":"fa fa-caret-down";}};}'
-        'var root=document.querySelector(".km");'
-        'var tabs=root?root.querySelectorAll(".tab"):[];'
+        'if(icon){icon.className=collapsed?"fa fa-caret-up":"fa fa-caret-down";}'
+        '};}'
+        'var root=document.querySelector(".sm-root");'
+        'var tabs=root?root.querySelectorAll(".btn-col-toggle"):[];'
         'function show(pool){'
-        'for(var i=0;i<tabs.length;i++){'
-        'var on=tabs[i].getAttribute("data-pool")===pool;'
-        'if(on)tabs[i].className="tab is-on";else tabs[i].className="tab";}'
-        'var panels=root?root.querySelectorAll(".pool"):[];'
-        'for(var p=0;p<panels.length;p++){'
-        'if(panels[p].getAttribute("data-pool")===pool)panels[p].className="pool is-on";'
-        'else panels[p].className="pool";}}'
-        'for(var t=0;t<tabs.length;t++){tabs[t].onclick=function(){show(this.getAttribute("data-pool"));};}'
-        '})();'
+        'var i,p,panels,on;'
+        'for(i=0;i<tabs.length;i++){'
+        'on=tabs[i].getAttribute("data-pool")===pool;'
+        'tabs[i].className=on?"btn-col-toggle is-on":"btn-col-toggle";}'
+        'panels=root?root.querySelectorAll(".km-pool"):[];'
+        'for(p=0;p<panels.length;p++){'
+        'panels[p].className=panels[p].getAttribute("data-pool")===pool?"km-pool is-on":"km-pool";}}'
+        'for(i=0;i<tabs.length;i++){tabs[i].onclick=function(){show(this.getAttribute("data-pool"));};}'
+        'var note=document.getElementById("km-att-note");'
+        'if(!note)return;'
+        'function setText(el, sel, text){var n=el?el.querySelector(sel):null;if(n)n.textContent=text;}'
+        'function setCard(id, value, label, sub){'
+        'var el=document.getElementById(id);if(!el)return;'
+        'setText(el,".stat-value",value);'
+        'if(label)setText(el,".stat-label",label);'
+        'if(sub)setText(el,".km-note",sub);}'
+        'function fill(prefix, block){'
+        'if(!block)return;'
+        'setCard(prefix+"-week",block.week,"This week","Both services");'
+        'setCard(prefix+"-month",block.month,block.month_name,block.month_sub);'
+        'setCard(prefix+"-last",block.last,block.last_name,block.last_sub);'
+        'var hours=block.services||{};'
+        'var list=["9","11"];'
+        'for(var h=0;h<list.length;h++){'
+        'var row=hours[list[h]];if(!row)continue;'
+        'var hp=prefix+"-"+list[h];'
+        'setCard(hp+"-week",row.week,"This week",row.week==="-"?"No meetings":"Attendance");'
+        'setCard(hp+"-month",row.month,block.month_name,row.month_sub);'
+        'setCard(hp+"-last",row.last,block.last_name,row.last_sub);}}'
+        'function unavailable(){'
+        'var vals=root?root.querySelectorAll(".km-pool .stat-value"):[];'
+        'for(var i=0;i<vals.length;i++)vals[i].textContent="Unavailable";}'
+        '$.post(window.location.pathname,{tile:"attendance"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return unavailable();}'
+        'if(!r||r.error)return unavailable();'
+        'if(r.warn){note.style.display="block";note.textContent=r.warn;}'
+        'if(!r.littles&&!r.kids){'
+        'var blanks=root?root.querySelectorAll(".km-pool .stat-value"):[];'
+        'for(var b=0;b<blanks.length;b++)blanks[b].textContent="-";return;}'
+        'fill("km-littles",r.littles);fill("km-kids",r.kids);})'
+        '.fail(function(){unavailable();});'
+        '});'
+        '</script>'
     )
 
 
@@ -788,7 +911,6 @@ def _fy_range_label():
     end = datetime.date(year + 1, 6, 30)
 
     def _fmt_day(d):
-        # strftime can return unicode on IronPython. Keep the join ASCII.
         return _safe_text(d.strftime('%B')) + u' ' + _safe_text(d.day) + u', ' + _safe_text(d.year)
 
     return _fmt_day(start) + u' - ' + _fmt_day(end)
@@ -805,80 +927,119 @@ def _dead_nav(items, aria, section):
     cls = 'demo-subnav'
     if not section:
         cls = 'dash-nav-segment'
-    html = '<div class="' + cls + '" aria-label="' + _html(aria) + '">'
+    parts = ['<div class="' + cls + '" aria-label="' + _html(aria) + '">']
     for label, active in items:
-        html += _dead_tab(label, active)
-    html += '</div>'
-    return html
+        parts.append(_dead_tab(label, active))
+    parts.append('</div>')
+    return ''.join(parts)
+
+
+def _posted(name):
+    """Form or query value. Data is untrusted and is never concatenated into SQL."""
+    try:
+        v = _s(getattr(Data, name))
+    except:
+        v = ''
+    if v:
+        return v
+    return _form_val(name)
 
 
 def _shell(view, body, msg, is_admin, cfg):
     path = _script_path()
     logo = _logo_url(cfg)
-    role = 'Admin' if is_admin else 'Staff'
+    role = 'Admin' if is_admin else 'Access'
     refresh = path if view != 'config' else path + '?view=config'
-    html = '<style>' + _css() + '</style><div class="km">'
-    html += '<div class="dashboard-header">'
+    parts = [
+        _brand_css(),
+        '<style type="text/css">' + _css() + '</style>',
+        '<div class="fcc fcc-dash sm-root">',
+        '<div class="dashboard-header">',
+    ]
     if logo:
-        html += '<div class="sm-header-hero"><img src="' + _html(logo) + '" alt="" /></div>'
-    html += '<h1>' + _html(APP_TITLE) + '</h1>'
-    html += '<div class="hdr-actions"><span class="role-pill">' + role + '</span>'
-    html += '<a class="btn-refresh" href="' + refresh + '"><i class="fa fa-refresh" aria-hidden="true"></i> Refresh</a>'
-    html += '</div></div>'
-    html += '<nav class="dash-nav" id="km-nav" aria-label="' + _html(APP_TITLE) + '">'
-    html += '<button type="button" class="dash-nav-caret" id="km-nav-caret" aria-expanded="true" title="Collapse menu">'
-    html += '<i class="fa fa-caret-up" aria-hidden="true"></i></button>'
-    html += '<div class="dash-nav-body"><div class="dash-nav-segment">'
+        parts.append('<div class="sm-header-hero"><img src="' + _html(logo) + '" alt="" /></div>')
+    parts.append('<h1>' + _html(APP_TITLE) + '</h1>')
+    parts.append(
+        '<div class="hdr-actions"><span class="role-pill">' + role + '</span>'
+        '<a class="btn-refresh" href="' + refresh + '"><i class="fa fa-refresh" aria-hidden="true"></i> Refresh</a>'
+        '</div></div>'
+    )
+    parts.append('<nav class="dash-nav" id="km-dash-nav" aria-label="' + _html(APP_TITLE) + '">')
+    parts.append(
+        '<button type="button" class="dash-nav-caret" id="km-nav-caret" aria-expanded="true" title="Collapse menu">'
+        '<i class="fa fa-caret-up" aria-hidden="true"></i></button>'
+    )
+    parts.append('<div class="dash-nav-body"><div class="dash-nav-segment">')
     home_cls = 'dash-tab' + (' active' if view == 'home' else '')
-    html += '<a class="' + home_cls + '" href="' + path + '">Home</a>'
+    parts.append('<a class="' + home_cls + '" href="' + path + '">Home</a>')
     if is_admin:
         cfg_cls = 'dash-tab' + (' active' if view == 'config' else '')
-        html += '<a class="' + cfg_cls + '" href="' + path + '?view=config">Config</a>'
-    html += '</div>'
-    html += _dead_nav(
+        parts.append('<a class="' + cfg_cls + '" href="' + path + '?view=config">Config</a>')
+    parts.append('</div>')
+    parts.append(_dead_nav(
         (('Volunteers', False), ('Demographics', False), ('Ministry', False), ('Small Groups', False)),
         'More sections',
         False,
-    )
-    html += '</div></nav>'
+    ))
+    parts.append('</div></nav>')
     if msg:
-        html += '<div class="msg">' + _html(msg) + '</div>'
-    html += body
-    html += '</div>'
+        parts.append('<div class="info-banner">' + _html(msg) + '</div>')
+    parts.append(body)
+    parts.append('</div>')
     try:
         model.Script = _page_script()
     except:
         pass
-    return html
+    return ''.join(parts)
+
+
+def _json_error(msg):
+    print json.dumps({'error': msg})
+
+
+def tile_attendance():
+    raw = _content_text(CONFIG_NAME)
+    cfg = _parse_config(raw)
+    if cfg is None:
+        cfg = {}
+    try:
+        print json.dumps(_attendance_payload(cfg))
+    except Exception, ex:
+        if _posted('debug') == '1' and _is_admin():
+            print json.dumps({'error': 'tile failed', 'detail': _s(_ex_msg(ex))})
+        else:
+            print '{"error": "tile failed"}'
+
+
+TILES = {'attendance': tile_attendance}
 
 
 def main():
     model.Title = APP_TITLE
     model.Header = APP_TITLE
     model.Styles = ''
+    is_post = model.HttpMethod == 'post'
     if not _can_access():
-        _show(_shell('home', '<p class="warn">Need (Staff or Elders) and Next Gen, or Admin.</p>', '', False, None))
+        if is_post:
+            _json_error('not authorized')
+        else:
+            _show(_shell(
+                'home',
+                '<div class="info-banner danger">Not authorized.</div>',
+                '', False, None,
+            ))
         return
-    raw = _content_text(CONFIG_NAME)
-    cfg = _parse_config(raw)
-    if cfg is None:
-        cfg = {}
-        bad_config = True
-    else:
-        bad_config = False
-    is_admin = _is_admin()
-    view = _s(_form_val('view')).lower()
-    if view != 'config':
-        view = 'home'
-    if view == 'config' and not is_admin:
-        view = 'home'
-    if model.HttpMethod == 'post' and _form_val('action') == 'save_config':
-        if not is_admin:
-            _redirect('Admin only.', 'home')
+    if is_post and _posted('action') == 'save_config':
+        if not _is_admin():
+            _json_error('not authorized')
             return
-        if bad_config and raw:
+        raw = _content_text(CONFIG_NAME)
+        cfg = _parse_config(raw)
+        if cfg is None and raw:
             _redirect('Config text could not be read, so it was not overwritten.', 'config')
             return
+        if cfg is None:
+            cfg = {}
         try:
             _save_owned(cfg)
         except Exception, ex:
@@ -886,11 +1047,26 @@ def main():
             return
         _redirect('Config saved.', 'config')
         return
-    msg = _form_val('msg')
+    if is_post:
+        fn = TILES.get(_posted('tile'))
+        if not fn:
+            _json_error('unknown tile')
+            return
+        fn()
+        return
+    raw = _content_text(CONFIG_NAME)
+    cfg = _parse_config(raw)
+    if cfg is None:
+        cfg = {}
+    is_admin = _is_admin()
+    view = _posted('view').lower()
+    if view != 'config' or not is_admin:
+        view = 'home'
+    msg = _posted('msg')
     if view == 'config':
         body = _config_form(cfg)
     else:
-        body = _home(cfg)
+        body = _home_shell()
     _show(_shell(view, body, msg, is_admin, cfg))
 
 
