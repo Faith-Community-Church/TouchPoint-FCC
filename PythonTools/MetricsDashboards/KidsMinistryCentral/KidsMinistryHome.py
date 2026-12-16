@@ -4,7 +4,8 @@
 # Purpose: Faith Kids home page. Attendance for Faith Littles and Faith
 #   Kids from Meetings: recorded attends, or head count when that number
 #   is entered. This week, this month, and last month, at 9:00 AM and
-#   11:00 AM. Config edits the class Org#s and the header logo.
+#   11:00 AM. Each number opens the meetings behind it. Config edits the
+#   class Org#s and the header logo.
 # Author: Jake Pierson
 # Date: 2026-12-16
 #
@@ -547,11 +548,14 @@ def _service_metrics(slots, windows, dow, hour):
 
 
 def _stat(el_id, label, note):
+    """A count or average is a link to the meetings that make that number."""
+    drill = el_id[3:] if el_id.startswith('km-') else el_id
+    href = _script_path() + '?view=home&drill=' + drill + '#drill-list'
     return (
-        '<div class="stat-card" id="' + el_id + '">'
+        '<a class="stat-card" id="' + el_id + '" href="' + href + '">'
         '<div class="stat-value">...</div>'
         '<div class="stat-label">' + _html(label) + '</div>'
-        '<div class="stat-label km-note">' + _html(note) + '</div></div>'
+        '<div class="stat-label km-note">' + _html(note) + '</div></a>'
     )
 
 
@@ -579,7 +583,34 @@ def _pool_shell(pool_key, on):
     return ''.join(parts)
 
 
-def _home_shell():
+def _parse_drill(key):
+    """(pool, hour or None, window) for an allow-listed attendance card. None if unknown."""
+    key = _s(key).lower()
+    pool = ''
+    rest = ''
+    if key.startswith('littles-'):
+        pool = 'littles'
+        rest = key[8:]
+    elif key.startswith('kids-'):
+        pool = 'kids'
+        rest = key[5:]
+    else:
+        return None
+    hour = None
+    if rest.startswith('9-'):
+        hour = 9
+        rest = rest[2:]
+    elif rest.startswith('11-'):
+        hour = 11
+        rest = rest[3:]
+    if rest not in ('week', 'month', 'last'):
+        return None
+    return pool, hour, rest
+
+
+def _home_shell(drill_key=''):
+    spec = _parse_drill(drill_key)
+    littles_on = bool(spec and spec[0] == 'littles')
     parts = [
         '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>',
         '<p class="meta-line">Ministry year ' + _html(_fy_range_label()) + '</p></div>',
@@ -590,14 +621,18 @@ def _home_shell():
         ),
         '<div class="home-band home-band-b">',
         '<div class="km-pool-tabs">',
-        '<button type="button" class="btn-col-toggle" data-pool="littles">Faith Littles</button>',
-        '<button type="button" class="btn-col-toggle is-on" data-pool="kids">Faith Kids</button>',
+        '<button type="button" class="btn-col-toggle' + (' is-on' if littles_on else '') + '" data-pool="littles">Faith Littles</button>',
+        '<button type="button" class="btn-col-toggle' + ('' if littles_on else ' is-on') + '" data-pool="kids">Faith Kids</button>',
         '</div>',
         '<div class="info-banner" id="km-att-note" style="display:none"></div>',
-        _pool_shell('littles', False),
-        _pool_shell('kids', True),
+        _pool_shell('littles', littles_on),
+        _pool_shell('kids', not littles_on),
         '</div>',
     ]
+    if spec:
+        parts.append('<div class="vbs-card" id="drill-list"><h3>Loading...</h3></div>')
+    else:
+        parts.append('<div class="vbs-card" id="drill-list" style="display:none"></div>')
     return ''.join(parts)
 
 
