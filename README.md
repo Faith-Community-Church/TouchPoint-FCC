@@ -65,7 +65,7 @@ TouchPoint has a built-in shell that allows authorized administrators to run Pyt
 
 ### Adding a new script
 
-PyScriptForm pages follow [StyleGuide/APPLICATION_STYLE_GUIDE.md](StyleGuide/APPLICATION_STYLE_GUIDE.md). Reports, dashboards, and homepage widgets also follow [StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md](StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md). Brand color loads from Special Content text `FccBrandStyle` (`StyleGuide/FccBrandStyle.txt`). Do not copy the palette into the script.
+PyScriptForm pages follow [StyleGuide/APPLICATION_STYLE_GUIDE.md](StyleGuide/APPLICATION_STYLE_GUIDE.md). The look is [Metrics Dashboard Standard](StyleGuide/METRICS_DASHBOARD_STANDARD.md), [User Tool Standard](StyleGuide/USER_TOOL_STANDARD.md), or [Admin Tool Standard](StyleGuide/ADMIN_TOOL_STANDARD.md). Reports, dashboards, and homepage widgets also follow [StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md](StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md).
 
 1. Copy the appropriate template from `_templates/`
 2. Rename the folder using `camelCase` (e.g. `monthlyGivingReport/`)

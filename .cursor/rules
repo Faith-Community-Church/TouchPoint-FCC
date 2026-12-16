@@ -16,7 +16,7 @@ Structure:
 - Widgets/          — Embeddable HTML/CSS widgets
 - HTMLsnippets/     — Small HTML components for emails and registration forms
 - OnEnrollScripts/  — Actions triggered automatically during registration/enrollment
-- StyleGuide/       — Application style guide, performance standard, FccBrandStyle
+- StyleGuide/       — Application guide plus Metrics, User Tool, and Admin Tool standards
 - _templates/       — Always copy from here when starting something new
 - PyScriptForm pages live under PythonTools/ in one of the three category folders
 - Script folders: camelCase (monthlyGivingReport/)
