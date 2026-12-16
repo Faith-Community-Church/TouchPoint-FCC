@@ -11,7 +11,51 @@
 # Placeholder content. Nothing is saved.
 # Brand colors load from Special Content text FccBrandStyle.
 
-def _brand_css():
+# Built-in palette. Declarations read from Special Content override these.
+_BRAND_FALLBACK = (
+    '--fcc-black-pearl:#001429;'
+    '--fcc-downriver:#012B58;'
+    '--fcc-azure:#019CFF;'
+    '--fcc-hawkes:#CCEBFF;'
+    '--fcc-linen:#F5F4E8;'
+    '--fcc-light-gray:#F5F5F5;'
+    '--fcc-forest:#005C3B;'
+    '--fcc-deep-copper:#801D13;'
+    '--fcc-vermillion:#E52300;'
+    '--fcc-crusta:#FF7941;'
+    '--fcc-white:#ffffff;'
+    '--fcc-ink:var(--fcc-black-pearl);'
+    '--fcc-header:var(--fcc-downriver);'
+    '--fcc-link:var(--fcc-azure);'
+    '--fcc-fill:var(--fcc-light-gray);'
+    '--fcc-chip:var(--fcc-hawkes);'
+    '--fcc-ok:var(--fcc-forest, #005C3B);'
+    '--fcc-alert:var(--fcc-vermillion, #E52300);'
+    '--fcc-warm:var(--fcc-crusta);'
+)
+
+def _brand_decls(css):
+    decls = []
+    i = 0
+    n = len(css)
+    while i < n:
+        j = css.find('--fcc-', i)
+        if j < 0:
+            break
+        k = css.find(';', j)
+        if k < 0:
+            break
+        piece = css[j:k + 1]
+        name, _, value = piece.partition(':')
+        name = name.strip()
+        if (not value) or ('<' in piece) or ('{' in piece) or ('}' in piece) or ('\n' in piece) or ('\r' in piece) or (' ' in name) or ('(' in name):
+            i = j + 6
+            continue
+        decls.append(piece.strip())
+        i = k + 1
+    return decls
+
+def _brand_css(scope):
     css = ''
     try:
         css = model.TextContent('FccBrandStyle') or ''
@@ -21,12 +65,18 @@ def _brand_css():
         css = unicode(css).strip()
     except:
         css = str(css).strip()
-    if not css:
-        return '<p>Brand style FccBrandStyle is missing from Special Content.</p>'
-    return '<style type="text/css">' + css + '</style>'
+    extracted = ''.join(_brand_decls(css))
+    note = ''
+    if not extracted:
+        note = '<p class="preview-note">FccBrandStyle was not read from Special Content. This preview is using the built-in palette.</p>'
+    tokens = ':root,' + scope + '{' + _BRAND_FALLBACK + extracted + '}'
+    raw = ''
+    if css and '<' not in css:
+        raw = css
+    return note + '<style type="text/css">' + tokens + raw + '</style>'
 
 model.Header = 'Metrics Dashboard Preview'
-model.Form = _brand_css() + r'''
+model.Form = _brand_css('.sm-root') + r'''
 <style>
 .preview-note { font: 13px/1.4 -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; background: #fff8e8; color: #14283C; padding: 8px 16px; border-bottom: 1px solid #e2e5e8; margin: 0 0 12px; }
 .preview-note a { color: #14283C; }
@@ -57,8 +107,8 @@ model.Form = _brand_css() + r'''
 .stat-label { font-size: 12px; font-weight: 600; color: #14283C; margin-top: 4px; }
 .delta-up { color: #14283C; font-weight: 700; }
 .delta-down { color: #DD5B58; font-weight: 700; }
-.census-pct-up { color: var(--fcc-forest); font-weight: 700; }
-.census-pct-down { color: var(--fcc-vermillion); font-weight: 700; }
+.census-pct-up { color: var(--fcc-forest, #005C3B); font-weight: 700; }
+.census-pct-down { color: var(--fcc-vermillion, #E52300); font-weight: 700; }
 .vbs-card { background: #FFFFFF; border: 1px solid #E2E5E8; border-radius: 12px; padding: 16px; margin: 0 0 16px; box-shadow: 0 1px 4px rgba(20,40,60,.04); }
 .vbs-card h3 { margin: 0 0 8px; color: #14283C; font-size: 18px; }
 .table-scroll { overflow-x: auto; }

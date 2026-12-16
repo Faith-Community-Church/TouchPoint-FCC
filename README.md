@@ -30,7 +30,7 @@ If you are looking for a specific report or dashboard and are not sure where to 
 | `Widgets/` | Embeddable UI components used inside TouchPoint pages |
 | `HTMLsnippets/` | Small HTML components used in email templates and registration forms |
 | `OnEnrollScripts/` | Actions that bolt on to registration processes — triggered automatically during enrollment |
-| `StyleGuide/` | Application style guide, dashboard performance standard, and the `FccBrandStyle` text record every page loads |
+| `Standards/` | Runtime standard for every PyScriptForm page, SQL report, and widget. Look guides and `FccBrandStyle` are in `Standards/StyleGuides/`. |
 | `_templates/` | Starting points for building new scripts — not for direct use |
 
 Each script folder contains a `README.md` that explains in plain English what the script does, how to run it, and anything important to know before using it.
@@ -65,7 +65,7 @@ TouchPoint has a built-in shell that allows authorized administrators to run Pyt
 
 ### Adding a new script
 
-PyScriptForm pages follow [StyleGuide/APPLICATION_STYLE_GUIDE.md](StyleGuide/APPLICATION_STYLE_GUIDE.md). The look is [Metrics Dashboard Standard](StyleGuide/METRICS_DASHBOARD_STANDARD.md), [User Tool Standard](StyleGuide/USER_TOOL_STANDARD.md), or [Admin Tool Standard](StyleGuide/ADMIN_TOOL_STANDARD.md). Reports, dashboards, and homepage widgets also follow [StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md](StyleGuide/DASHBOARD_PERFORMANCE_STANDARD.md).
+PyScriptForm pages follow [Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md](Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md). The look is [Metrics Dashboard Standard](Standards/StyleGuides/METRICS_DASHBOARD_STANDARD.md), [User Tool Standard](Standards/StyleGuides/USER_TOOL_STANDARD.md), or [Admin Tool Standard](Standards/StyleGuides/ADMIN_TOOL_STANDARD.md). How the page runs, and who it is safe for, is [Standards/RUNTIME_STANDARD.md](Standards/RUNTIME_STANDARD.md). That file covers Metric Dashboards, User Tools, Admin Tools, SQL reports, and homepage widgets. Brand color loads from Special Content text `FccBrandStyle` (`Standards/StyleGuides/FccBrandStyle.txt`). Do not copy the palette into the script.
 
 1. Copy the appropriate template from `_templates/`
 2. Rename the folder using `camelCase` (e.g. `monthlyGivingReport/`)

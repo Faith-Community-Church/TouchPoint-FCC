@@ -24,7 +24,8 @@
    Crusta       #FF7941  warm note
 */
 
-:root {
+:root,
+.fcc {
   --fcc-black-pearl: #001429;
   --fcc-downriver: #012B58;
   --fcc-azure: #019CFF;

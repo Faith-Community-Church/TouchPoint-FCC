@@ -11,7 +11,54 @@
 # Placeholder content. Nothing is searched or saved.
 # Brand colors load from Special Content text FccBrandStyle.
 
-def _brand_css():
+# Built-in palette. Declarations read from Special Content override these.
+_BRAND_FALLBACK = (
+    '--fcc-black-pearl:#001429;'
+    '--fcc-downriver:#012B58;'
+    '--fcc-azure:#019CFF;'
+    '--fcc-hawkes:#CCEBFF;'
+    '--fcc-linen:#F5F4E8;'
+    '--fcc-light-gray:#F5F5F5;'
+    '--fcc-forest:#005C3B;'
+    '--fcc-deep-copper:#801D13;'
+    '--fcc-vermillion:#E52300;'
+    '--fcc-crusta:#FF7941;'
+    '--fcc-white:#ffffff;'
+    '--fcc-ink:var(--fcc-black-pearl);'
+    '--fcc-header:var(--fcc-downriver, #012B58);'
+    '--fcc-link:var(--fcc-azure, #019CFF);'
+    '--fcc-fill:var(--fcc-light-gray);'
+    '--fcc-chip:var(--fcc-hawkes, #CCEBFF);'
+    '--fcc-ok:var(--fcc-forest);'
+    '--fcc-alert:var(--fcc-vermillion);'
+    '--fcc-warm:var(--fcc-crusta, #FF7941);'
+)
+
+def _brand_decls(css):
+    decls = []
+    i = 0
+    n = len(css)
+    while i < n:
+        j = css.find('--fcc-', i)
+        if j < 0:
+            break
+        k = css.find(';', j)
+        if k < 0:
+            break
+        piece = css[j:k + 1]
+        name, _, value = piece.partition(':')
+        name = name.strip()
+        if (not value) or ('<' in piece) or ('{' in piece) or ('}' in piece) or ('\n' in piece) or ('\r' in piece) or (' ' in name) or ('(' in name):
+            i = j + 6
+            continue
+        decls.append(piece.strip())
+        i = k + 1
+    return decls
+
+def _brand_css(scope):
+    # TouchPoint only applies these variables when they are set on an element
+    # the preview actually uses. Reading the text record and re-emitting the
+    # declarations on :root and that element is what makes the injection show up.
     css = ''
     try:
         css = model.TextContent('FccBrandStyle') or ''
@@ -21,12 +68,18 @@ def _brand_css():
         css = unicode(css).strip()
     except:
         css = str(css).strip()
-    if not css:
-        return '<p>Brand style FccBrandStyle is missing from Special Content.</p>'
-    return '<style type="text/css">' + css + '</style>'
+    extracted = ''.join(_brand_decls(css))
+    note = ''
+    if not extracted:
+        note = '<p class="preview-note">FccBrandStyle was not read from Special Content. This preview is using the built-in palette.</p>'
+    tokens = ':root,' + scope + '{' + _BRAND_FALLBACK + extracted + '}'
+    raw = ''
+    if css and '<' not in css:
+        raw = css
+    return note + '<style type="text/css">' + tokens + raw + '</style>'
 
 model.Header = 'User Tool Preview'
-model.Form = _brand_css() + r'''
+model.Form = _brand_css('.dashboard-container') + r'''
 <style>
 .preview-note { font: 13px/1.4 -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; background: #fff8e8; color: #1e293b; padding: 8px 16px; border-bottom: 1px solid #e2e8f0; margin: 0 0 12px; }
 .preview-note a { color: #1e293b; }
@@ -38,8 +91,8 @@ model.Form = _brand_css() + r'''
 .search-wrap { position: relative; }
 .search-row { display: flex; gap: 10px; align-items: stretch; }
 .search-row input[type="text"] { flex: 1; min-width: 0; margin: 0; width: 100%; padding: 12px 14px; font-size: 16px; border: 2px solid #e2e8f0; border-radius: 8px; box-sizing: border-box; }
-.search-row input[type="text"]:focus { outline: none; border-color: var(--fcc-azure); }
-.btn-search { flex-shrink: 0; background: var(--fcc-downriver); color: #fff; border: none; border-radius: 8px; padding: 12px 22px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.search-row input[type="text"]:focus { outline: none; border-color: var(--fcc-azure, #019CFF); }
+.btn-search { flex-shrink: 0; background: var(--fcc-downriver, #012B58); color: #fff; border: none; border-radius: 8px; padding: 12px 22px; font-size: 16px; font-weight: 600; cursor: pointer; }
 .search-results { position: relative; background: white; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); margin-top: 4px; }
 .search-result-item { padding: 12px 14px; border-bottom: 1px solid #f1f5f9; }
 .search-result-item:last-child { border-bottom: none; }
@@ -47,22 +100,22 @@ model.Form = _brand_css() + r'''
 .search-result-name { font-weight: 600; color: #1e293b; }
 .search-result-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
 .search-hint { font-size: 13px; color: #64748b; margin-top: 8px; }
-.dashboard-container .dashboard-header { background: linear-gradient(135deg, var(--fcc-downriver) 0%, var(--fcc-downriver) 25%, var(--fcc-azure) 100%); color: white; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(1, 43, 88, 0.35); overflow: hidden; }
+.dashboard-container .dashboard-header { background: linear-gradient(135deg, var(--fcc-downriver, #012B58) 0%, var(--fcc-downriver, #012B58) 25%, var(--fcc-azure, #019CFF) 100%); color: white; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(1, 43, 88, 0.35); overflow: hidden; }
 .dashboard-header-graphic { background: #ffffff; text-align: center; padding: 16px 20px; }
-.logo-slot { display: inline-block; color: var(--fcc-downriver); font-weight: 700; letter-spacing: .12em; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 28px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+.logo-slot { display: inline-block; color: var(--fcc-downriver, #012B58); font-weight: 700; letter-spacing: .12em; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 28px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
 .dashboard-header-body { padding: 24px 30px 30px; display: flex; align-items: center; gap: 18px; }
 .dashboard-header-badge { flex-shrink: 0; width: 64px; height: 64px; border-radius: 12px; background: rgba(255,255,255,.15); border: 2px solid rgba(255,255,255,.35); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .dashboard-container .dashboard-header h1 { margin: 0 0 10px 0; font-size: 32px; color: #fff !important; }
 .dashboard-container .dashboard-header p { margin: 0; opacity: 0.9; color: #fff; }
 .dash-tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
 .dashboard-container .dash-tab, .dashboard-container .dash-tab-refresh { border: 2px solid #e2e8f0; background: white; color: #475569; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; font: inherit; }
-.dashboard-container .dash-tab.active { border-color: var(--fcc-downriver); background: var(--fcc-downriver); color: var(--fcc-linen); }
+.dashboard-container .dash-tab.active { border-color: var(--fcc-downriver, #012B58); background: var(--fcc-downriver, #012B58); color: var(--fcc-linen, #F5F4E8); }
 .dash-tab-refresh { margin-left: auto; padding: 10px 14px; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 30px; }
 .stat-card { padding: 25px; text-align: center; }
 .stat-card-clickable { cursor: pointer; border: 2px solid transparent; }
-.stat-card-clickable.active { border-color: var(--fcc-downriver); background: #eef6ff; }
-.stat-value { font-size: 36px; font-weight: bold; color: var(--fcc-downriver); margin: 10px 0; }
+.stat-card-clickable.active { border-color: var(--fcc-downriver, #012B58); background: #eef6ff; }
+.stat-value { font-size: 36px; font-weight: bold; color: var(--fcc-downriver, #012B58); margin: 10px 0; }
 .stat-label { color: #64748b; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; }
 .stat-drill-hint { font-size: 11px; color: #64748b; margin-top: 4px; }
 .section { padding: 25px; margin-bottom: 20px; }
@@ -70,16 +123,16 @@ model.Form = _brand_css() + r'''
 .chart-bar { display: flex; align-items: center; margin-bottom: 15px; }
 .chart-label { width: 160px; font-size: 14px; color: #475569; }
 .chart-bar-container { flex: 1; background: #f1f5f9; height: 30px; border-radius: 6px; overflow: hidden; margin: 0 15px; }
-.chart-bar-fill { height: 100%; background: var(--fcc-downriver); display: flex; align-items: center; justify-content: flex-end; padding-right: 10px; color: white; font-size: 12px; font-weight: 600; }
-.chart-count { width: 60px; text-align: right; font-weight: 600; color: var(--fcc-downriver); }
-.subgroup-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: #f8fafc; margin-bottom: 8px; border-radius: 6px; border-left: 3px solid var(--fcc-azure); }
+.chart-bar-fill { height: 100%; background: var(--fcc-downriver, #012B58); display: flex; align-items: center; justify-content: flex-end; padding-right: 10px; color: white; font-size: 12px; font-weight: 600; }
+.chart-count { width: 60px; text-align: right; font-weight: 600; color: var(--fcc-downriver, #012B58); }
+.subgroup-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: #f8fafc; margin-bottom: 8px; border-radius: 6px; border-left: 3px solid var(--fcc-azure, #019CFF); }
 .subgroup-name { font-weight: 500; color: #1e293b; }
-.subgroup-count { background: var(--fcc-downriver); color: white; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-.reg-section { background: var(--fcc-hawkes); border: 1px solid #b3d9f5; }
-.reg-section, .reg-section .section-title { color: var(--fcc-downriver); }
-.btn-reg-excel { background: var(--fcc-crusta); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+.subgroup-count { background: var(--fcc-downriver, #012B58); color: white; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+.reg-section { background: var(--fcc-hawkes, #CCEBFF); border: 1px solid #b3d9f5; }
+.reg-section, .reg-section .section-title { color: var(--fcc-downriver, #012B58); }
+.btn-reg-excel { background: var(--fcc-crusta, #FF7941); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
 .grade-gender-filter { border: 2px solid #e2e8f0; background: #fff; color: #334155; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600; margin-right: 8px; }
-.grade-gender-filter.active { background: var(--fcc-downriver); border-color: var(--fcc-downriver); color: #fff; }
+.grade-gender-filter.active { background: var(--fcc-downriver, #012B58); border-color: var(--fcc-downriver, #012B58); color: #fff; }
 </style>
 <p class="preview-note">User tool preview. Placeholder content.
 <a href="/PyScriptForm/MetricsDashboardPreview">Metrics dashboard</a> &middot;

@@ -1,22 +1,25 @@
-# Dashboard Performance Standard (TouchPoint)
+# TouchPoint Runtime Standard
 
 | | |
 |---|---|
 | **Owner** | IT – Faith Community Church of Hudson |
-| **Applies to** | Every TouchPoint report, dashboard, and homepage widget in the `fcchudson` instance |
+| **Applies to** | Every Metric Dashboard, User Tool, and Admin Tool, plus SQL reports and homepage widgets, in the `fcchudson` instance |
+| **Look** | [Metrics Dashboard](StyleGuides/METRICS_DASHBOARD_STANDARD.md), [User Tool](StyleGuides/USER_TOOL_STANDARD.md), or [Admin Tool](StyleGuides/ADMIN_TOOL_STANDARD.md). This file is how the page runs and who it is safe for. |
 | **Status** | Draft – verified against the bvcms codebase |
 | **Last reviewed** | 2026-12-16 |
-| **Verified against bvcms codebase** | Sections 0–6 and Appendices A–B: 2026-12-16 |
+| **Verified against bvcms codebase** | Sections 0–6 and Appendices A–B: 2026-12-16. SEC-01a and SEC-09 added the same day from the User Tool and Admin Tool standards. |
 
 ---
 
 ## 0. Purpose and budgets
 
 ### Why this exists
-TouchPoint dashboards don't run as a separate app. They run *inside* the staff website's own web request. A slow dashboard ties up a server thread, a SQL connection, and the person waiting on it. This standard keeps every screen fast and safe, and makes it easy to hand off.
+TouchPoint pages don't run as a separate app. A Metric Dashboard, a User Tool, and an Admin Tool all run *inside* the staff website's own web request. A slow page ties up a server thread, a SQL connection, and the person waiting on it. The same request is how a page leaks data. This standard keeps every screen fast and safe, and makes it easy to hand off.
+
+One standard covers all three page kinds. The runtime does not change because the header is Navy or Downriver. Do not write a second performance file per folder.
 
 ### Who this is for
-- Anyone writing or changing a TouchPoint Python script, SQL report, or homepage widget
+- Anyone writing or changing a Metric Dashboard, User Tool, Admin Tool, SQL report, or homepage widget
 - Anyone reviewing one before it goes live (see the checklist in Section 6)
 
 ### What "fast" means here
@@ -25,7 +28,7 @@ Budgets are **FCC targets**. Ceilings are **product limits**. A ceiling is the p
 
 | What | FCC budget | Product ceiling |
 |---|---|---|
-| Dashboard first paint (GET) | **Under 1 second**: shell and placeholders only | — |
+| Page first paint (GET) | **Under 1 second**: shell and placeholders only | — |
 | Each data tile (POST) | **Under 3 seconds** | `q.QuerySql`: 300 s |
 | Homepage widget, uncached | **1–2 seconds** | 300 s (same SQL timeout) |
 | SQL report (`/RunScript`) and Excel export | **Under 5 seconds** for screen-sized results | 1,200 s |
@@ -60,7 +63,7 @@ Budgets are **FCC targets**. Ceilings are **product limits**. A ceiling is the p
 | `/PyScript/{name}` | Yes | **No** | Keep the `#Roles=` header line |
 | `/PyScriptForm/{name}` | **No, never** (GET or POST) | **No** | **Check the role in code** with `model.UserIsInRole('RoleName')` on **both** GET and POST, **and** keep the header line |
 
-> **Warning:** A dashboard with only the `#Roles=` header is open to **every signed-in user**, including My Data logins with no staff role. Volunteer Onboarding is the reference example for doing both checks.
+> **Warning:** A `/PyScriptForm` page with only the `#Roles=` header is open to **every signed-in user**, including My Data logins with no staff role. Volunteer Onboarding is the reference example for doing both checks. The one exception is a User Tool that shows the signed-in person to a My Data login (SEC-01a).
 
 ### Where the time goes
 
@@ -190,23 +193,25 @@ A slow widget delays **its own box** and holds a **server thread**. It does not 
 
 | ID | Rule | Why | Level |
 |---|---|---|---|
-| SEC-01 | `/PyScriptForm` scripts check roles with `model.UserIsInRole` **before any query**, on **both GET and POST**. Check the **same role set as the header** (any one of them passes). Keep the `#Roles=` header as well. | `/PyScriptForm` ignores the header. Without the check, every signed-in user (My Data logins included) can open the dashboard. If the code checks a different set than the header, the two entry points disagree. | BLOCK |
+| SEC-01 | `/PyScriptForm` scripts check roles with `model.UserIsInRole` **before any query or write**, on **both GET and POST**. Check the **same role set as the header** (any one of them passes). Keep the `#Roles=` header as well. | `/PyScriptForm` ignores the header. Without the check, every signed-in user (My Data logins included) can open the page. If the code checks a different set than the header, the two entry points disagree. | BLOCK |
+| SEC-01a | A User Tool whose subject is **the signed-in person**, and that a My Data login with no roles must open, **omits** `#Roles=` and does not call `model.UserIsInRole`. It reads `model.UserPeopleId` only. It never takes a people id from the query string or the form. | A header would block that login. A people id from the request would let them open someone else's record. This is the only exception to SEC-01. The layout is the [User Tool standard](StyleGuides/USER_TOOL_STANDARD.md). | BLOCK |
 | SEC-02 | `/PyScript` and `/RunScript` scripts **start** with `#Roles=` / `--Roles=`: nothing above it, not even a blank line or a comment. Listed roles are **any-of**, not all-of. | It's the only gate on those URLs, and they skip the staff Access-role check. If anything comes before the header, the check is silently off and every signed-in user can run the script. | BLOCK |
 | SEC-03 | Every value from `Data` (query string or form) is passed as a **parameter**: `p = model.DynamicData()`, then `q.QuerySql(sql, p)`. Never concatenate it into SQL. | Prevents SQL injection. Also lets SQL Server reuse the query plan. | BLOCK |
 | SEC-04 | Anything that reads `Contribution`, `ScheduledGift`, `ContributionFund`, or other giving tables checks **`model.UserIsInRole('Finance')` by name** in code. A broader check that satisfies SEC-01 (e.g. Staff) is not enough. | Non-Finance users get a permissions error. Without a Finance gate the page breaks for them instead of being blocked cleanly. | BLOCK |
 | SEC-05 | Don't build a "your own giving" page for non-Finance users on `q.QuerySql`. | It can't read those tables for them. This needs a different approach, outside this standard. | BLOCK |
-| SEC-06 | If leader-only (OrgLeadersOnly) users can open the dashboard, the SQL itself joins to the orgs `@UserPeopleId` leads, **or** the dashboard uses people-query APIs (which already restrict to those orgs). "Leads" means the person holds a member type in that involvement whose **attendance type is Leader**. | Raw SQL ignores OrgLeadersOnly, and nothing injects a leader-org list. `@UserPeopleId` is only added when the SQL text contains that name. | BLOCK |
+| SEC-06 | If leader-only (OrgLeadersOnly) users can open the page, the SQL itself joins to the orgs `@UserPeopleId` leads, **or** the page uses people-query APIs (which already restrict to those orgs). "Leads" means the person holds a member type in that involvement whose **attendance type is Leader**. | Raw SQL ignores OrgLeadersOnly, and nothing injects a leader-org list. `@UserPeopleId` is only added when the SQL text contains that name. | BLOCK |
 | SEC-07 | Escape person-entered text (names, notes, form answers) before putting it in **hand-built HTML** or in a Handlebars **triple-brace** `{{{ }}}`. There's no `model.HtmlEncode`, so use a local helper that replaces `& < > " '`. Double braces `{{ }}` are already encoded. | `model.Form` and widget HTML are inserted raw, so unescaped text runs as markup (stored XSS on a staff page). | BLOCK |
 | SEC-08 | A widget showing per-user or Blue Toolbar data is **never** cached for "All users". See WID-02. | One cached copy is served to everyone, which leaks one person's view to all staff. | BLOCK |
+| SEC-09 | A page that changes records does **not** write on GET. The write is its own POST, and SEC-01 runs before it. The button asks before it runs. | A GET that writes runs the change for anyone who can open the URL, including a shared link. The confirm step is specified in the [Admin Tool standard](StyleGuides/ADMIN_TOOL_STANDARD.md), next to the button that does the write. | BLOCK |
 
 ---
 
-### PAGE: Dashboard page structure
+### PAGE: Page structure
 
 | ID | Rule | Why | Level |
 |---|---|---|---|
-| PAGE-01 | Dashboards use `/PyScriptForm/{name}`. **Publish that URL**, never `/PyScript/{name}`. | `/PyScript` redirects and drops the query string. | ADVISE |
-| PAGE-02 | **GET renders a shell only:** `model.Form` with placeholders, plus `model.Script`. No `q.QuerySql`, `q.QueryCount`, or table scans on GET. | First paint under 1 s, no matter how slow the data is. | BLOCK |
+| PAGE-01 | Metric Dashboards, User Tools, and Admin Tools use `/PyScriptForm/{name}`. **Publish that URL**, never `/PyScript/{name}`. | `/PyScript` redirects and drops the query string. | ADVISE |
+| PAGE-02 | **GET renders a shell only:** `model.Form` with placeholders, plus `model.Script`. No `q.QuerySql`, `q.QueryCount`, table scans, or writes on GET (SEC-09). | First paint under 1 s, no matter how slow the data is. A search, a preview, and a tile all wait for their own POST. | BLOCK |
 | PAGE-03 | **Each expensive number is its own POST.** Do not load all tiles in one request. | One slow saved search can't blank the whole page. | BLOCK |
 | PAGE-04 | POST picks its tile from an **allow-list** (`TILES = {'attendance': fn, …}`). Unknown names return an error. | Stops callers from running arbitrary branches. Keeps dispatch readable. | ADVISE |
 | PAGE-05 | POST `print`s a **small JSON payload**: just the numbers or rows the tile shows. | Keeps responses fast and the client code simple. | ADVISE |
@@ -431,7 +436,9 @@ Commit it with the script to `TouchPoint-FCC` so the next person has a baseline.
 
 | Failure | What the user sees | Cause | Prevented by | Impact |
 |---|---|---|---|---|
-| Dashboard open to everyone | Nothing. It looks fine. | Header only on `/PyScriptForm` | SEC-01 | **High:** people data exposed to My Data logins |
+| Page open to everyone | Nothing. It looks fine. | Header only on `/PyScriptForm` | SEC-01 | **High:** people data exposed to My Data logins |
+| Own-record page opens someone else | The wrong person's record | A people id taken from the query string or the form | SEC-01a | **High** |
+| Write runs on open | Records change with no click | The write is in the GET | SEC-09 | **High** |
 | Header check silently off | Nothing. It looks fine. | Blank line or comment above `#Roles=` | SEC-02 | **High:** same as above |
 | One user's data shown to all staff | Wrong names or numbers on other people's home pages | Per-user widget cached as *All users* | SEC-08, WID-02 | **High:** data leak |
 | Stored XSS | A broken layout, or a script running on a staff page | Unescaped name/note in hand-built HTML or `{{{ }}}` | SEC-07 | **High** |
@@ -454,7 +461,7 @@ Commit it with the script to `TouchPoint-FCC` so the next person has a baseline.
 | **Tiles per POST** | One POST per tile: isolated failures, parallel loading | Group cheap tiles into one POST: fewer engine startups | Give each **expensive** tile its own POST. Grouping several **cheap** (< 0.3 s) tiles into one POST is fine. |
 | **Widget cache length** | Short (hourly): fresher numbers | Long (daily or weekly): less load | Match how often the number actually changes. Attendance totals rarely need to be more current than daily. |
 | **Live query vs. snapshot** | Live `q.QuerySql` on each load | JSON snapshot written by the daily Morning Batch | Use a snapshot when a tile can't get under budget after SQL fixes. The batch runs one Special Content script named `MorningBatch`, at most once a day, as the `MorningBatchUsername` user. It can `model.CallScript` a builder, and that builder can `model.WriteContentText` a JSON blob. The dashboard reads it with `model.TextContent`. There is no hourly schedule on this path. A Python error inside `MorningBatch` is still marked finished for that day, so a broken snapshot does not retry until tomorrow. |
-| **`/RunScript` vs. dashboard** | `/RunScript`: no Python, auto-formatted, Excel export | `/PyScriptForm`: progressive, interactive | Use a SQL report for "a table people read or export". Use a dashboard for anything with several numbers or slow parts. |
+| **`/RunScript` vs. a PyScriptForm page** | `/RunScript`: no Python, auto-formatted, Excel export | `/PyScriptForm`: progressive, interactive | Use a SQL report for "a table people read or export". Use a PyScriptForm page for anything with several numbers, a search, or a write. |
 | **Generic vs. detailed tile errors** | Generic `"tile failed"`: no SQL or stack text on the page | Detailed: faster debugging | Generic by default. Show detail only to Admin with `Data.debug == '1'`. |
 
 ### Real-world cost of getting it wrong
@@ -472,7 +479,9 @@ Commit it with the script to `TouchPoint-FCC` so the next person has a baseline.
 Copy this into the PR description or commit notes. Every **BLOCK** item must be checked. **ADVISE** items need a check or a one-line reason.
 
 ### Access and safety (all BLOCK)
-- [ ] **SEC-01** `/PyScriptForm`: role checked in code on GET **and** POST, same set as the header
+- [ ] **SEC-01** `/PyScriptForm`: role checked in code on GET **and** POST, same set as the header. Skip only for SEC-01a.
+- [ ] **SEC-01a** Own-record User Tool: no `#Roles=`, `model.UserPeopleId` only, no people id from the request
+- [ ] **SEC-09** Writes happen on their own POST, after the role check, never on GET
 - [ ] **SEC-02** Header is the **first line**: nothing above it
 - [ ] **SEC-03** Every `Data` value is a bound parameter. No string-built SQL.
 - [ ] **SEC-04** Giving tables → `model.UserIsInRole('Finance')` by name
@@ -483,7 +492,7 @@ Copy this into the PR description or commit notes. Every **BLOCK** item must be 
 
 ### Page structure
 - [ ] **PAGE-01** (ADVISE) Published URL is `/PyScriptForm/{name}`
-- [ ] **PAGE-02** (BLOCK) GET renders the shell only. No queries.
+- [ ] **PAGE-02** (BLOCK) GET renders the shell only. No queries and no writes.
 - [ ] **PAGE-03** (BLOCK) Each expensive tile is its own POST
 - [ ] **PAGE-04** (ADVISE) Tile dispatch uses an allow-list
 - [ ] **PAGE-05** (ADVISE) POST prints small JSON
@@ -598,7 +607,7 @@ Each one is added **only if its name appears in the SQL text**.
 | Date | Change |
 |---|---|
 | 2026-12-15 | Sections 0–2 drafted |
-| 2026-12-16 | Sections 0–3 corrected and verified against the bvcms codebase. Sections 4–6 and Appendices A–B drafted, then verified the same day. |
+| 2026-12-16 | Sections 0–3 corrected and verified against the bvcms codebase. Sections 4–6 and Appendices A–B drafted, then verified the same day. Renamed to the runtime standard. Scope widened to User Tools and Admin Tools. SEC-01a and SEC-09 added. |
 
 ### Sources
 - TouchPoint Docs – Python Forms (`model.Form`, `model.Script`, `model.HttpMethod`): https://docs.touchpointsoftware.com/CustomProgramming/Python/Model/Forms.html
