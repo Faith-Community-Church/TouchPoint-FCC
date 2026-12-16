@@ -122,6 +122,20 @@ model.Form = _brand_css('.sm-root') + r'''
 .empty-state { padding: 16px; color: #14283C; opacity: .65; text-align: center; }
 .sm-root .btn-primary { border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px; background: #14283C; color: #FFFFFF !important; }
 .sm-root .btn-secondary { border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px; background: #FFFFFF; color: #14283C !important; border: 1px solid #E2E5E8; }
+.list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
+.list-actions p { margin: 0; font-size: 13px; }
+.col-sort { cursor: pointer; }
+.col-sort[data-dir="asc"]::after { content: " ↑"; }
+.col-sort[data-dir="desc"]::after { content: " ↓"; }
+.sm-root .btn-tag-add { border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px; background: #EEF0F2; color: #14283C; }
+.tag-modal-overlay { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(20,40,60,.45); z-index: 50; align-items: center; justify-content: center; }
+.tag-modal-overlay.visible { display: flex; }
+.tag-modal { background: #fff; border-radius: 12px; max-width: 420px; width: calc(100% - 32px); overflow: hidden; }
+.tag-modal-header { background: #14283C; color: #fff; padding: 14px 16px; font-weight: 700; }
+.tag-modal-body { padding: 16px; }
+.tag-modal-body input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #E2E5E8; border-radius: 8px; }
+.tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.tag-modal-note { font-size: 12px; opacity: .7; margin: 8px 0 0; }
 @media (max-width: 720px) {
   .sm-root { padding: 10px; }
   .stats-grid { grid-template-columns: 1fr; }
@@ -155,30 +169,38 @@ model.Form = _brand_css('.sm-root') + r'''
   <div class="home-band home-band-a">
     <h2 class="home-row-title">Heading 2</h2>
     <div class="stats-grid">
-      <a class="stat-card stat-hero" href="#detail"><div class="stat-value">00</div><div class="stat-label">Hero stat</div></a>
-      <a class="stat-card" href="#detail"><div class="stat-value">00</div><div class="stat-label">Stat</div><div class="stat-label delta-up">+0</div></a>
-      <a class="stat-card" href="#detail"><div class="stat-value">00</div><div class="stat-label">Stat</div><div class="stat-label delta-down">&minus;0</div></a>
-      <a class="stat-card" href="#detail"><div class="stat-value census-pct-up">+0%</div><div class="stat-label">Stat up</div></a>
+      <a class="stat-card stat-hero" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Hero stat</div></a>
+      <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Stat</div><div class="stat-label delta-up">+0</div></a>
+      <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Stat</div><div class="stat-label delta-down">&minus;0</div></a>
+      <a class="stat-card" href="#drill-list"><div class="stat-value census-pct-up">+0%</div><div class="stat-label">Stat up</div></a>
     </div>
   </div>
   <div class="home-band home-band-b">
     <h2 class="home-row-title home-row-title-artisan">Heading 2</h2>
     <div class="stats-grid">
-      <div class="stat-card"><div class="stat-value census-pct-down">&minus;0%</div><div class="stat-label">Stat down</div></div>
-      <div class="stat-card"><div class="stat-value">00</div><div class="stat-label">Stat</div></div>
+      <a class="stat-card" href="#drill-list"><div class="stat-value census-pct-down">&minus;0%</div><div class="stat-label">Stat down</div></a>
+      <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Stat</div></a>
     </div>
   </div>
   <div class="info-banner">Info banner. Lorem ipsum dolor sit amet, consectetur adipiscing elit.</div>
   <div class="info-banner danger">Danger banner. Lorem ipsum dolor sit amet.</div>
-  <div class="vbs-card">
+  <div class="vbs-card" id="drill-list">
     <h3>Heading 3</h3>
+    <div class="list-actions">
+      <p><strong>3</strong> people · click a header to sort</p>
+      <button type="button" class="btn-tag-add" data-people-ids="101,102,103" data-tag-suggest="Tag name">Add to Tag</button>
+    </div>
     <div class="table-scroll">
       <table class="people-table">
-        <thead><tr><th>Column</th><th>Column</th><th class="num">Number</th></tr></thead>
+        <thead><tr>
+          <th class="col-sort" data-sort="text">Column</th>
+          <th class="col-sort" data-sort="text">Column</th>
+          <th class="col-sort num" data-sort="num">Number</th>
+        </tr></thead>
         <tbody>
-          <tr><td><a href="#row">Link</a></td><td>Text</td><td class="num">00</td></tr>
-          <tr><td><a href="#row">Link</a></td><td>Text</td><td class="num">00</td></tr>
-          <tr><td><a href="#row">Link</a></td><td>Text</td><td class="num">00</td></tr>
+          <tr><td><a href="#row">Row C</a></td><td>Gamma</td><td class="num">30</td></tr>
+          <tr><td><a href="#row">Row A</a></td><td>Alpha</td><td class="num">10</td></tr>
+          <tr><td><a href="#row">Row B</a></td><td>Beta</td><td class="num">20</td></tr>
         </tbody>
       </table>
     </div>
@@ -187,4 +209,82 @@ model.Form = _brand_css('.sm-root') + r'''
     <button type="button" class="btn-secondary">Secondary</button>
   </div>
 </div>
+<div class="tag-modal-overlay" id="tag-modal-overlay">
+  <div class="tag-modal">
+    <div class="tag-modal-header">Add to Tag</div>
+    <div class="tag-modal-body">
+      <p id="tag-modal-count"></p>
+      <input type="text" id="tag-name-input" value="Tag name" />
+      <p class="tag-modal-note">Preview only. Nothing is saved.</p>
+    </div>
+    <div class="tag-modal-footer">
+      <button type="button" class="btn-secondary" id="btn-tag-cancel">Cancel</button>
+      <button type="button" class="btn-primary" id="btn-tag-confirm">Add to Tag</button>
+    </div>
+  </div>
+</div>
+'''
+
+model.Script = r'''
+function fccClosest(el, cls) {
+  while (el && el !== document) {
+    if (el.className && (' ' + el.className + ' ').indexOf(' ' + cls + ' ') >= 0) return el;
+    el = el.parentNode;
+  }
+  return null;
+}
+function fccSort(th) {
+  var table = th;
+  while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  if (!table || !table.tBodies || !table.tBodies[0]) return;
+  var idx = th.cellIndex;
+  var kind = th.getAttribute('data-sort') || 'text';
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  var heads = table.tHead ? table.tHead.rows[0].cells : [];
+  var i;
+  for (i = 0; i < heads.length; i++) heads[i].removeAttribute('data-dir');
+  th.setAttribute('data-dir', dir);
+  var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+  rows.sort(function (a, b) {
+    var ta = (a.cells[idx] ? a.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    var tb = (b.cells[idx] ? b.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    if (kind === 'num') {
+      var na = parseFloat(ta) || 0, nb = parseFloat(tb) || 0;
+      return dir === 'asc' ? na - nb : nb - na;
+    }
+    ta = ta.toLowerCase();
+    tb = tb.toLowerCase();
+    if (ta < tb) return dir === 'asc' ? -1 : 1;
+    if (ta > tb) return dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  var body = table.tBodies[0];
+  for (i = 0; i < rows.length; i++) body.appendChild(rows[i]);
+}
+function fccOpenTag(btn) {
+  var ids = String(btn.getAttribute('data-people-ids') || '').split(',');
+  var n = 0, i;
+  for (i = 0; i < ids.length; i++) if (parseInt(ids[i], 10) > 0) n++;
+  var c = document.getElementById('tag-modal-count');
+  if (c) c.textContent = n + ' people will be added.';
+  var input = document.getElementById('tag-name-input');
+  if (input) input.value = btn.getAttribute('data-tag-suggest') || '';
+  var o = document.getElementById('tag-modal-overlay');
+  if (o && (' ' + o.className + ' ').indexOf(' visible ') < 0) o.className += ' visible';
+}
+function fccCloseTag() {
+  var o = document.getElementById('tag-modal-overlay');
+  if (!o) return;
+  o.className = (' ' + o.className + ' ').replace(' visible ', ' ').replace(/^\s+|\s+$/g, '');
+}
+document.addEventListener('click', function (e) {
+  var t = e.target;
+  var sort = fccClosest(t, 'col-sort');
+  if (sort) { e.preventDefault(); fccSort(sort); return; }
+  var tag = fccClosest(t, 'btn-tag-add');
+  if (tag) { e.preventDefault(); fccOpenTag(tag); return; }
+  if (t && t.id === 'btn-tag-cancel') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'btn-tag-confirm') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'tag-modal-overlay') fccCloseTag();
+});
 '''

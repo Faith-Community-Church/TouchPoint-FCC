@@ -1,6 +1,6 @@
 # User Tool Standard
 
-Every page in `PythonTools/UserTools/` uses the Involvement Dashboard layout. The reference is `PythonTools/UserTools/InvolvementDashboardOverview.py` (the Involvement Dashboard). Paste `StyleGuide/previews/UserToolPreview.py` into Special Content → Python Scripts as `UserToolPreview`, then open `/PyScriptForm/UserToolPreview`.
+Every page in `PythonTools/UserTools/` uses the Involvement Dashboard layout. The reference is `PythonTools/UserTools/InvolvementDashboardOverview.py` (the Involvement Dashboard). Paste `Standards/StyleGuides/previews/UserToolPreview.py` into Special Content → Python Scripts as `UserToolPreview`, then open `/PyScriptForm/UserToolPreview`.
 
 The page opens on a search, then shows one subject: an involvement, a person, or the signed-in person's own record. It is wide, card-based, and uses Downriver and Azure.
 
@@ -46,7 +46,7 @@ Order on the page:
 
 `stat-card` is white, padding 25px, 12px corners, the same card shadow, text centered. The value is 36px bold Downriver. The label is Meta, 14px, uppercase, letter-spacing 0.5px.
 
-A card that drills in uses `stat-card-clickable`. Hover lifts it 1px, deepens the shadow, and sets an Azure border. The active card uses a Downriver border and Active wash. The hint under the label is Meta at 11px.
+A card, chart count, or subgroup count that is built from rows is a link to `#drill-list`. See Numbers and lists in the application style guide. The card uses `stat-card-clickable`. Hover lifts it 1px, deepens the shadow, and sets an Azure border. The active card uses a Downriver border and Active wash. The hint under the label is Meta at 11px.
 
 `section` is the same white card as a stat, with a `section-title` at 20px weight 600 in Ink.
 
@@ -57,6 +57,8 @@ A subgroup row is Wash, 6px corners, a 3px Azure left border. The count is a Dow
 Question cards are white, 1px Line, 10px corners. Hover sets an Azure border and a soft Azure shadow. Links in a breadcrumb are Azure, weight 600.
 
 Filter chips (`grade-gender-filter`) are pills: 2px Line border, white, `#334155` text. Hover uses an Azure border and Downriver text. The active chip fills Downriver with white text.
+
+A people list under a number uses `list-actions`, sortable `col-sort` headers, and `btn-tag-add`. That button is white, with a Line border, Downriver text, and 8px corners.
 
 The registration tab (or any tab that is a form-answer review) fills its sections with Hawkes. Text on that tab is Downriver. The export button is Crusta (`btn-reg-excel`), white text, 8px corners. Hover darkens to `#E56A35`.
 

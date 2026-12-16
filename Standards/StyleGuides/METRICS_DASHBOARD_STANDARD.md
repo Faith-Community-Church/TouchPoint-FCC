@@ -1,6 +1,6 @@
 # Metrics Dashboard Standard
 
-Every page in `PythonTools/MetricsDashboards/` uses the Student Ministry Central layout. The reference is `PythonTools/MetricsDashboards/StudentMinistryCentral/StudentMinistryCentral.py`. Paste `StyleGuide/previews/MetricsDashboardPreview.py` into Special Content → Python Scripts as `MetricsDashboardPreview`, then open `/PyScriptForm/MetricsDashboardPreview`.
+Every page in `PythonTools/MetricsDashboards/` uses the Student Ministry Central layout. The reference is `PythonTools/MetricsDashboards/StudentMinistryCentral/StudentMinistryCentral.py`. Paste `Standards/StyleGuides/previews/MetricsDashboardPreview.py` into Special Content → Python Scripts as `MetricsDashboardPreview`, then open `/PyScriptForm/MetricsDashboardPreview`.
 
 The page is a staff view of the numbers. It reads. The Config view is the write, and it writes that script's Special Content text record.
 
@@ -42,6 +42,8 @@ On a phone (720px and under), padding drops to 10px, the logo caps at 72px, stat
 
 ## Numbers
 
+A stat card that is built from rows is a link to `#drill-list`, the same way Student Ministry Central links a card with `drill=`. See Numbers and lists in the application style guide.
+
 `stats-grid` is `repeat(auto-fill, minmax(160px, 1fr))` with a 10px gap. A compact row uses 120px.
 
 `stat-card` is white, 1px `#E2E5E8`, 10px corners, padding 12px 14px, a light shadow. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. Hover draws an Artisan border and a 3px Artisan ring.
@@ -56,7 +58,9 @@ Change on a stat: `delta-up` is Navy, `delta-down` is Artisan, `delta-flat` is N
 
 `vbs-card` is the content card: white, `#E2E5E8` border, 12px corners, 16px padding. The heading is 18px Navy.
 
-`people-table` is 13px. Header cells are Gray with Navy 12px labels. Body rows are separated by a Gray bottom border. Numbers use `.num` and sit on the right. Links in the table are Navy, weight 600, underline on hover. Wrap a wide table in `table-scroll`.
+`people-table` is 13px. Header cells are Gray with Navy 12px labels. Each header is `col-sort` and sorts on click. Body rows are separated by a Gray bottom border. Numbers use `.num` and sit on the right. Links in the table are Navy, weight 600, underline on hover. Wrap a wide table in `table-scroll`.
+
+Above the table, `list-actions` holds the count line and `btn-tag-add` when the rows are people.
 
 `empty-state` is centered Navy at 65% opacity.
 

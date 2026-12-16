@@ -1,6 +1,6 @@
 # Admin Tool Standard
 
-Every page in `PythonTools/AdminTools/` uses the Rejoin Past Members layout. The reference is `PythonTools/AdminTools/RejoinPastMembers.py`. Paste `StyleGuide/previews/AdminToolPreview.py` into Special Content → Python Scripts as `AdminToolPreview`, then open `/PyScriptForm/AdminToolPreview`.
+Every page in `PythonTools/AdminTools/` uses the Rejoin Past Members layout. The reference is `PythonTools/AdminTools/RejoinPastMembers.py`. Paste `Standards/StyleGuides/previews/AdminToolPreview.py` into Special Content → Python Scripts as `AdminToolPreview`, then open `/PyScriptForm/AdminToolPreview`.
 
 The page finds people or involvements and can change those records. Copy the stylesheet below and replace the `rj-` prefix with a short name for that page (`ra-`, `iro-`).
 
@@ -35,7 +35,7 @@ Order on the page:
 5. `rj-note bad` when the search fails. Deep Copper text on `#FDECEA`, 8px corners, 14px.
 6. `rj-note ok` after a write. Forest text on `#E7F5EE`. Name who changed. Under it, `rj-results` lists each person, with the detail in `rj-muted`.
 7. A second `rj-card` for the results. `rj-meta` names the involvement or person and links it in Azure. Then the count sentence.
-8. `rj-table-wrap` around `table.rj`. Headers are Downriver, 12px, slight letter-spacing. Cells are 14px with an `#EEEEEE` bottom border. Links are Azure with no underline. An empty value is `rj-muted`.
+8. `rj-table-wrap` around `table.rj`. Headers are Downriver, 12px, slight letter-spacing, and each one is `col-sort` so a click sorts that column. The checkbox column is not a sort header. Cells are 14px with an `#EEEEEE` bottom border. Links are Azure with no underline. An empty value is `rj-muted`. `list-actions` above the table has the count line and `btn-tag-add` when the rows are people. That button is a white pill with Downriver text and a `#E4E2D6` border. The Forest button under the table stays the write. A count that is built from these rows links to `#drill-list`. See Numbers and lists in the application style guide.
 9. `rj-btn rj-btn-go` under the table runs the write. Forest, white text, same pill shape. It asks before it runs, and it refuses to run when nothing is checked.
 
 ## Status pills

@@ -133,6 +133,26 @@ model.Form = _brand_css('.dashboard-container') + r'''
 .btn-reg-excel { background: var(--fcc-crusta, #FF7941); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
 .grade-gender-filter { border: 2px solid #e2e8f0; background: #fff; color: #334155; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600; margin-right: 8px; }
 .grade-gender-filter.active { background: var(--fcc-downriver, #012B58); border-color: var(--fcc-downriver, #012B58); color: #fff; }
+a.stat-card, a.chart-count, a.subgroup-count { text-decoration: none; color: inherit; }
+a.stat-card { display: block; }
+.list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.list-actions p { margin: 0; color: #64748b; font-size: 13px; }
+.col-sort { cursor: pointer; }
+.col-sort[data-dir="asc"]::after { content: " ↑"; }
+.col-sort[data-dir="desc"]::after { content: " ↓"; }
+.btn-tag-add { background: #fff; color: var(--fcc-downriver, #012B58); border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.people-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.people-table th, .people-table td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+.people-table th { color: #475569; font-size: 12px; }
+.people-table .num { text-align: right; }
+.tag-modal-overlay { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(1,43,88,.45); z-index: 50; align-items: center; justify-content: center; }
+.tag-modal-overlay.visible { display: flex; }
+.tag-modal { background: #fff; border-radius: 12px; max-width: 420px; width: calc(100% - 32px); overflow: hidden; }
+.tag-modal-header { background: var(--fcc-downriver, #012B58); color: #fff; padding: 14px 16px; font-weight: 700; }
+.tag-modal-body { padding: 16px; }
+.tag-modal-body input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #e2e8f0; border-radius: 8px; }
+.tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.tag-modal-note { font-size: 12px; color: #64748b; margin: 8px 0 0; }
 </style>
 <p class="preview-note">User tool preview. Placeholder content.
 <a href="/PyScriptForm/MetricsDashboardPreview">Metrics dashboard</a> &middot;
@@ -179,35 +199,35 @@ model.Form = _brand_css('.dashboard-container') + r'''
     <button type="button" class="dash-tab-refresh">Refresh</button>
   </div>
   <div class="stats-grid">
-    <div class="stat-card stat-card-clickable active">
+    <a class="stat-card stat-card-clickable active" href="#drill-list">
       <div class="stat-label">Stat</div>
       <div class="stat-value">00</div>
       <div class="stat-drill-hint">Hint</div>
-    </div>
-    <div class="stat-card">
+    </a>
+    <a class="stat-card stat-card-clickable" href="#drill-list">
       <div class="stat-label">Stat</div>
       <div class="stat-value">00</div>
-    </div>
-    <div class="stat-card">
+    </a>
+    <a class="stat-card stat-card-clickable" href="#drill-list">
       <div class="stat-label">Stat</div>
       <div class="stat-value">00</div>
-    </div>
+    </a>
   </div>
   <div class="section">
     <h2 class="section-title">Heading 2</h2>
     <div class="chart-bar">
       <div class="chart-label">Label</div>
       <div class="chart-bar-container"><div class="chart-bar-fill" style="width:70%">70%</div></div>
-      <div class="chart-count">00</div>
+      <a class="chart-count" href="#drill-list">00</a>
     </div>
     <div class="chart-bar">
       <div class="chart-label">Label</div>
       <div class="chart-bar-container"><div class="chart-bar-fill" style="width:45%">45%</div></div>
-      <div class="chart-count">00</div>
+      <a class="chart-count" href="#drill-list">00</a>
     </div>
     <div class="subgroup-item">
       <span class="subgroup-name">Row</span>
-      <span class="subgroup-count">00</span>
+      <a class="subgroup-count" href="#drill-list">00</a>
     </div>
     <button type="button" class="grade-gender-filter active">Chip</button>
     <button type="button" class="grade-gender-filter">Chip</button>
@@ -218,5 +238,102 @@ model.Form = _brand_css('.dashboard-container') + r'''
     <p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>
     <button type="button" class="btn-reg-excel">Button</button>
   </div>
+  <div class="section" id="drill-list">
+    <h2 class="section-title">Heading 2</h2>
+    <div class="list-actions">
+      <p><strong>3</strong> people · click a header to sort</p>
+      <button type="button" class="btn-tag-add" data-people-ids="101,102,103" data-tag-suggest="Tag name">Add to Tag</button>
+    </div>
+    <table class="people-table">
+      <thead><tr>
+        <th class="col-sort" data-sort="text">Column</th>
+        <th class="col-sort" data-sort="text">Column</th>
+        <th class="col-sort num" data-sort="num">Number</th>
+      </tr></thead>
+      <tbody>
+        <tr><td>Row C</td><td>Gamma</td><td class="num">30</td></tr>
+        <tr><td>Row A</td><td>Alpha</td><td class="num">10</td></tr>
+        <tr><td>Row B</td><td>Beta</td><td class="num">20</td></tr>
+      </tbody>
+    </table>
+  </div>
 </div>
+<div class="tag-modal-overlay" id="tag-modal-overlay">
+  <div class="tag-modal">
+    <div class="tag-modal-header">Add to Tag</div>
+    <div class="tag-modal-body">
+      <p id="tag-modal-count"></p>
+      <input type="text" id="tag-name-input" value="Tag name" />
+      <p class="tag-modal-note">Preview only. Nothing is saved.</p>
+    </div>
+    <div class="tag-modal-footer">
+      <button type="button" class="grade-gender-filter" id="btn-tag-cancel">Cancel</button>
+      <button type="button" class="btn-search" id="btn-tag-confirm">Add to Tag</button>
+    </div>
+  </div>
+</div>
+'''
+
+model.Script = r'''
+function fccClosest(el, cls) {
+  while (el && el !== document) {
+    if (el.className && (' ' + el.className + ' ').indexOf(' ' + cls + ' ') >= 0) return el;
+    el = el.parentNode;
+  }
+  return null;
+}
+function fccSort(th) {
+  var table = th;
+  while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  if (!table || !table.tBodies || !table.tBodies[0]) return;
+  var idx = th.cellIndex;
+  var kind = th.getAttribute('data-sort') || 'text';
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  var heads = table.tHead ? table.tHead.rows[0].cells : [];
+  var i;
+  for (i = 0; i < heads.length; i++) heads[i].removeAttribute('data-dir');
+  th.setAttribute('data-dir', dir);
+  var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+  rows.sort(function (a, b) {
+    var ta = (a.cells[idx] ? a.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    var tb = (b.cells[idx] ? b.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    if (kind === 'num') {
+      var na = parseFloat(ta) || 0, nb = parseFloat(tb) || 0;
+      return dir === 'asc' ? na - nb : nb - na;
+    }
+    ta = ta.toLowerCase();
+    tb = tb.toLowerCase();
+    if (ta < tb) return dir === 'asc' ? -1 : 1;
+    if (ta > tb) return dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  var body = table.tBodies[0];
+  for (i = 0; i < rows.length; i++) body.appendChild(rows[i]);
+}
+function fccOpenTag(btn) {
+  var ids = String(btn.getAttribute('data-people-ids') || '').split(',');
+  var n = 0, i;
+  for (i = 0; i < ids.length; i++) if (parseInt(ids[i], 10) > 0) n++;
+  var c = document.getElementById('tag-modal-count');
+  if (c) c.textContent = n + ' people will be added.';
+  var input = document.getElementById('tag-name-input');
+  if (input) input.value = btn.getAttribute('data-tag-suggest') || '';
+  var o = document.getElementById('tag-modal-overlay');
+  if (o && (' ' + o.className + ' ').indexOf(' visible ') < 0) o.className += ' visible';
+}
+function fccCloseTag() {
+  var o = document.getElementById('tag-modal-overlay');
+  if (!o) return;
+  o.className = (' ' + o.className + ' ').replace(' visible ', ' ').replace(/^\s+|\s+$/g, '');
+}
+document.addEventListener('click', function (e) {
+  var t = e.target;
+  var sort = fccClosest(t, 'col-sort');
+  if (sort) { e.preventDefault(); fccSort(sort); return; }
+  var tag = fccClosest(t, 'btn-tag-add');
+  if (tag) { e.preventDefault(); fccOpenTag(tag); return; }
+  if (t && t.id === 'btn-tag-cancel') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'btn-tag-confirm') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'tag-modal-overlay') fccCloseTag();
+});
 '''

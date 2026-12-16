@@ -102,6 +102,21 @@ model.Form = _brand_css('.rj-root') + r'''
 table.rj { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; }
 table.rj th, table.rj td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
 table.rj th { font-size: 12px; letter-spacing: .02em; color: var(--fcc-downriver, #012B58); }
+table.rj .num { text-align: right; }
+.list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
+.list-actions p { margin: 0; font-size: 14px; }
+.col-sort { cursor: pointer; }
+.col-sort[data-dir="asc"]::after { content: " ↑"; }
+.col-sort[data-dir="desc"]::after { content: " ↓"; }
+.btn-tag-add { background: #fff; color: var(--fcc-downriver, #012B58); border: 1px solid #e4e2d6; border-radius: 999px; padding: 8px 16px; cursor: pointer; font: inherit; }
+.tag-modal-overlay { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(0,20,41,.45); z-index: 50; align-items: center; justify-content: center; }
+.tag-modal-overlay.visible { display: flex; }
+.tag-modal { background: #fff; border-radius: 12px; max-width: 420px; width: calc(100% - 32px); overflow: hidden; }
+.tag-modal-header { background: var(--fcc-downriver, #012B58); color: #fff; padding: 14px 16px; font-weight: 700; }
+.tag-modal-body { padding: 16px; color: var(--fcc-black-pearl, #001429); }
+.tag-modal-body input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cfcabb; border-radius: 6px; }
+.tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.tag-modal-note { font-size: 12px; color: #667; margin: 8px 0 0; }
 .rj-pill { display: inline-block; border-radius: 999px; padding: 1px 7px; font-size: 11px; margin-left: 4px; }
 .rj-pill.dead { background: #fdecea; color: var(--fcc-vermillion, #E52300); }
 .rj-pill.arch { background: var(--fcc-light-gray, #F5F5F5); color: var(--fcc-crusta, #FF7941); }
@@ -132,40 +147,130 @@ table.rj th { font-size: 12px; letter-spacing: .02em; color: var(--fcc-downriver
   <ul class="rj-results"><li>Result <span class="rj-muted">(detail)</span></li></ul>
   <div class="rj-card">
     <p class="rj-meta"><a href="#link">Link</a> (#0000)</p>
-    <p class="rj-meta">Count line. Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>
+    <p class="rj-meta"><a href="#drill-list">Count line.</a> Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>
+    <div id="drill-list">
+    <div class="list-actions">
+      <p><strong>3</strong> people · click a header to sort</p>
+      <button type="button" class="btn-tag-add" data-people-ids="101,102,103" data-tag-suggest="Tag name">Add to Tag</button>
+    </div>
     <div class="rj-table-wrap">
       <table class="rj">
         <thead>
-          <tr><th></th><th>Column</th><th>Column</th><th>Column</th><th>Column</th></tr>
+          <tr>
+            <th></th>
+            <th class="col-sort" data-sort="text">Column</th>
+            <th class="col-sort" data-sort="text">Column</th>
+            <th class="col-sort" data-sort="text">Column</th>
+            <th class="col-sort num" data-sort="num">Number</th>
+          </tr>
         </thead>
         <tbody>
           <tr>
             <td><input type="checkbox" checked="checked" /></td>
-            <td><a href="#row">Link</a> <span class="rj-pill lead">Pill</span></td>
+            <td><a href="#row">Row C</a> <span class="rj-pill lead">Pill</span></td>
+            <td>Gamma</td>
             <td>Text</td>
-            <td>Text</td>
-            <td>Text</td>
+            <td class="num">30</td>
           </tr>
           <tr>
             <td><input type="checkbox" /></td>
-            <td>Text <span class="rj-pill arch">Pill</span></td>
+            <td>Row A <span class="rj-pill arch">Pill</span></td>
+            <td>Alpha</td>
             <td>Text</td>
-            <td>Text</td>
-            <td><span class="rj-muted">&mdash;</span></td>
+            <td class="num">10</td>
           </tr>
           <tr>
             <td><input type="checkbox" /></td>
-            <td>Text <span class="rj-pill dead">Pill</span></td>
-            <td>Text</td>
-            <td>Text</td>
+            <td>Row B <span class="rj-pill dead">Pill</span></td>
+            <td>Beta</td>
             <td><span class="rj-muted">&mdash;</span></td>
+            <td class="num">20</td>
           </tr>
         </tbody>
       </table>
+    </div>
     </div>
     <div class="rj-actions" style="margin-top:12px">
       <button type="button" class="rj-btn rj-btn-go">Action</button>
     </div>
   </div>
 </div>
+<div class="tag-modal-overlay" id="tag-modal-overlay">
+  <div class="tag-modal">
+    <div class="tag-modal-header">Add to Tag</div>
+    <div class="tag-modal-body">
+      <p id="tag-modal-count"></p>
+      <input type="text" id="tag-name-input" value="Tag name" />
+      <p class="tag-modal-note">Preview only. Nothing is saved.</p>
+    </div>
+    <div class="tag-modal-footer">
+      <button type="button" class="rj-btn" id="btn-tag-cancel">Cancel</button>
+      <button type="button" class="rj-btn rj-btn-primary" id="btn-tag-confirm">Add to Tag</button>
+    </div>
+  </div>
+</div>
+'''
+
+model.Script = r'''
+function fccClosest(el, cls) {
+  while (el && el !== document) {
+    if (el.className && (' ' + el.className + ' ').indexOf(' ' + cls + ' ') >= 0) return el;
+    el = el.parentNode;
+  }
+  return null;
+}
+function fccSort(th) {
+  var table = th;
+  while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  if (!table || !table.tBodies || !table.tBodies[0]) return;
+  var idx = th.cellIndex;
+  var kind = th.getAttribute('data-sort') || 'text';
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  var heads = table.tHead ? table.tHead.rows[0].cells : [];
+  var i;
+  for (i = 0; i < heads.length; i++) heads[i].removeAttribute('data-dir');
+  th.setAttribute('data-dir', dir);
+  var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+  rows.sort(function (a, b) {
+    var ta = (a.cells[idx] ? a.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    var tb = (b.cells[idx] ? b.cells[idx].textContent : '').replace(/^\s+|\s+$/g, '');
+    if (kind === 'num') {
+      var na = parseFloat(ta) || 0, nb = parseFloat(tb) || 0;
+      return dir === 'asc' ? na - nb : nb - na;
+    }
+    ta = ta.toLowerCase();
+    tb = tb.toLowerCase();
+    if (ta < tb) return dir === 'asc' ? -1 : 1;
+    if (ta > tb) return dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  var body = table.tBodies[0];
+  for (i = 0; i < rows.length; i++) body.appendChild(rows[i]);
+}
+function fccOpenTag(btn) {
+  var ids = String(btn.getAttribute('data-people-ids') || '').split(',');
+  var n = 0, i;
+  for (i = 0; i < ids.length; i++) if (parseInt(ids[i], 10) > 0) n++;
+  var c = document.getElementById('tag-modal-count');
+  if (c) c.textContent = n + ' people will be added.';
+  var input = document.getElementById('tag-name-input');
+  if (input) input.value = btn.getAttribute('data-tag-suggest') || '';
+  var o = document.getElementById('tag-modal-overlay');
+  if (o && (' ' + o.className + ' ').indexOf(' visible ') < 0) o.className += ' visible';
+}
+function fccCloseTag() {
+  var o = document.getElementById('tag-modal-overlay');
+  if (!o) return;
+  o.className = (' ' + o.className + ' ').replace(' visible ', ' ').replace(/^\s+|\s+$/g, '');
+}
+document.addEventListener('click', function (e) {
+  var t = e.target;
+  var sort = fccClosest(t, 'col-sort');
+  if (sort) { e.preventDefault(); fccSort(sort); return; }
+  var tag = fccClosest(t, 'btn-tag-add');
+  if (tag) { e.preventDefault(); fccOpenTag(tag); return; }
+  if (t && t.id === 'btn-tag-cancel') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'btn-tag-confirm') { e.preventDefault(); fccCloseTag(); return; }
+  if (t && t.id === 'tag-modal-overlay') fccCloseTag();
+});
 '''
