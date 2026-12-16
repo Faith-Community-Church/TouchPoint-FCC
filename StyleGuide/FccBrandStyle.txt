@@ -1,0 +1,464 @@
+/* FccBrandStyle
+   Special Content -> Text -> name FccBrandStyle
+   Source: TouchPoint-FCC StyleGuide/FccBrandStyle.txt
+   Purpose: FCC brand tokens and shared page chrome for Metric Dashboards,
+   User Tools, and Admin Tools. A Python script injects this with
+   model.TextContent("FccBrandStyle"). It does not copy these colors.
+   Author: Jake Pierson
+   Date: 2026-12-16
+
+   Wrap the page in one root:
+     Metric Dashboard  <div class="fcc fcc-dash">
+     User Tool         <div class="fcc fcc-user">
+     Admin Tool        <div class="fcc fcc-admin">
+
+   Black Pearl  #001429  ink
+   Downriver    #012B58  headers, primary buttons
+   Azure        #019CFF  links, focus
+   Hawkes       #CCEBFF  chips, table headers, borders
+   Linen        #F5F4E8  fills, toolbars, admin page
+   Forest       #005C3B  success, up
+   Deep Copper  #801D13  alert text
+   Vermillion   #E52300  destructive, down
+   Crusta       #FF7941  warm note
+*/
+
+.fcc {
+  --fcc-black-pearl: #001429;
+  --fcc-downriver: #012B58;
+  --fcc-azure: #019CFF;
+  --fcc-hawkes: #CCEBFF;
+  --fcc-linen: #F5F4E8;
+  --fcc-forest: #005C3B;
+  --fcc-deep-copper: #801D13;
+  --fcc-vermillion: #E52300;
+  --fcc-crusta: #FF7941;
+  --fcc-white: #ffffff;
+  --fcc-ink: var(--fcc-black-pearl);
+  --fcc-header: var(--fcc-downriver);
+  --fcc-link: var(--fcc-azure);
+  --fcc-fill: var(--fcc-linen);
+  --fcc-chip: var(--fcc-hawkes);
+  --fcc-ok: var(--fcc-forest);
+  --fcc-alert: var(--fcc-vermillion);
+  --fcc-warm: var(--fcc-crusta);
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--fcc-ink);
+  line-height: 1.45;
+}
+
+.fcc *,
+.fcc *::before,
+.fcc *::after {
+  box-sizing: border-box;
+}
+
+.fcc-dash,
+.fcc-user,
+.fcc-admin {
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+
+.fcc-dash {
+  max-width: 1200px;
+  padding-top: 20px;
+  padding-bottom: 40px;
+  background: var(--fcc-white);
+}
+
+.fcc-user {
+  max-width: 720px;
+  padding-top: 16px;
+  padding-bottom: 48px;
+  background: var(--fcc-white);
+}
+
+.fcc-admin {
+  max-width: 1100px;
+  padding-top: 16px;
+  padding-bottom: 48px;
+  background: var(--fcc-linen);
+}
+
+.fcc h1,
+.fcc h2,
+.fcc h3 {
+  color: var(--fcc-header);
+  font-weight: 700;
+}
+
+.fcc a {
+  color: var(--fcc-link);
+}
+
+.fcc :focus {
+  outline: 2px solid var(--fcc-azure);
+  outline-offset: 2px;
+}
+
+.fcc-title {
+  text-align: center;
+  margin: 0 0 12px;
+}
+
+.fcc-title h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 0.04em;
+  color: var(--fcc-ink);
+}
+
+.fcc-title p {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.fcc-head {
+  background: var(--fcc-header);
+  color: var(--fcc-white);
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin: 0 0 16px;
+}
+
+.fcc-head h1,
+.fcc-head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: var(--fcc-white);
+}
+
+.fcc-head p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--fcc-hawkes);
+}
+
+.fcc-head a {
+  color: var(--fcc-white);
+}
+
+.fcc-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--fcc-fill);
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin: 0 0 14px;
+}
+
+.fcc-tabs,
+.fcc-actions,
+.fcc-tools-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.fcc-tab {
+  color: var(--fcc-header);
+  font-weight: 700;
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.fcc-tab.is-on {
+  background: var(--fcc-header);
+  color: var(--fcc-white);
+}
+
+.fcc-btn {
+  display: inline-block;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  text-align: center;
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.fcc-btn-primary,
+.fcc-btn-primary:hover {
+  background: var(--fcc-header);
+  color: var(--fcc-white);
+}
+
+.fcc-btn-quiet,
+.fcc-btn-quiet:hover {
+  background: var(--fcc-white);
+  color: var(--fcc-header);
+  border-color: var(--fcc-header);
+}
+
+.fcc-btn-go,
+.fcc-btn-go:hover {
+  background: var(--fcc-ok);
+  color: var(--fcc-white);
+}
+
+.fcc-btn-danger,
+.fcc-btn-danger:hover {
+  background: var(--fcc-alert);
+  color: var(--fcc-white);
+}
+
+.fcc-user .fcc-btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 16px;
+}
+
+.fcc-pill {
+  display: inline-block;
+  background: var(--fcc-chip);
+  color: var(--fcc-header);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fcc-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin: 0 0 12px;
+  background: var(--fcc-fill);
+}
+
+.fcc-banner-ok {
+  border-left: 4px solid var(--fcc-ok);
+  color: var(--fcc-ok);
+}
+
+.fcc-banner-bad {
+  border-left: 4px solid var(--fcc-alert);
+  color: var(--fcc-deep-copper);
+}
+
+.fcc-banner-note {
+  border-left: 4px solid var(--fcc-warm);
+  color: var(--fcc-ink);
+}
+
+.fcc-card {
+  background: var(--fcc-white);
+  border: 1px solid var(--fcc-hawkes);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin: 0 0 14px;
+}
+
+.fcc-dash .fcc-card,
+.fcc-user .fcc-card {
+  background: var(--fcc-fill);
+  border-color: transparent;
+}
+
+.fcc-card h2,
+.fcc-card h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.fcc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.fcc-tile {
+  display: block;
+  background: var(--fcc-fill);
+  border-radius: 10px;
+  padding: 14px 16px;
+  min-height: 92px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.fcc-admin .fcc-tile {
+  background: var(--fcc-white);
+  border: 1px solid var(--fcc-hawkes);
+}
+
+.fcc-tile b {
+  display: block;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--fcc-header);
+  font-variant-numeric: tabular-nums;
+}
+
+.fcc-tile span {
+  display: block;
+  margin-top: 4px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fcc-up { color: var(--fcc-ok); }
+.fcc-down { color: var(--fcc-alert); }
+.fcc-flat { color: var(--fcc-ink); }
+.fcc-need {
+  display: block;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--fcc-deep-copper);
+}
+
+.fcc-table-wrap {
+  overflow-x: auto;
+  margin: 0 0 8px;
+}
+
+table.fcc-grid,
+table.fcc-list {
+  border-collapse: collapse;
+  width: 100%;
+  background: var(--fcc-white);
+}
+
+table.fcc-grid {
+  min-width: 760px;
+}
+
+table.fcc-grid caption {
+  caption-side: top;
+  background: var(--fcc-header);
+  color: var(--fcc-white);
+  font-weight: 700;
+  font-size: 16px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+table.fcc-grid th,
+table.fcc-grid td {
+  border: 1px solid var(--fcc-header);
+  padding: 8px 10px;
+  font-size: 14px;
+}
+
+table.fcc-grid thead th {
+  background: var(--fcc-chip);
+  color: var(--fcc-header);
+  font-size: 13px;
+}
+
+table.fcc-list th,
+table.fcc-list td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--fcc-hawkes);
+  vertical-align: top;
+  font-size: 14px;
+}
+
+table.fcc-list th {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--fcc-header);
+}
+
+.fcc .num,
+table.fcc-grid .num,
+table.fcc-list .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fcc .num a {
+  color: var(--fcc-link);
+  text-decoration: none;
+}
+
+.fcc-field {
+  display: block;
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fcc-header);
+}
+
+.fcc-field input,
+.fcc-field select,
+.fcc-field textarea {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 4px;
+  font: inherit;
+  font-weight: 400;
+  color: var(--fcc-ink);
+  background: var(--fcc-white);
+  border: 1px solid var(--fcc-header);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.fcc-user .fcc-field input,
+.fcc-user .fcc-field select,
+.fcc-user .fcc-field textarea {
+  font-size: 16px;
+  max-width: none;
+}
+
+.fcc-meta {
+  font-size: 14px;
+  line-height: 1.45;
+  margin: 0 0 12px;
+}
+
+.fcc-empty {
+  background: var(--fcc-fill);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+}
+
+.fcc-suggest {
+  margin-top: 8px;
+  border: 1px solid var(--fcc-hawkes);
+  border-radius: 8px;
+  background: var(--fcc-white);
+  max-height: 280px;
+  overflow: auto;
+}
+
+.fcc-suggest a {
+  display: block;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--fcc-hawkes);
+  color: var(--fcc-ink);
+  text-decoration: none;
+}
+
+.fcc-suggest a:hover {
+  background: var(--fcc-chip);
+}
+
+@media (max-width: 700px) {
+  .fcc-title h1 { font-size: 22px; }
+  .fcc-head { padding: 14px 12px; }
+  .fcc-head h1 { font-size: 18px; }
+  .fcc-tile { min-height: 0; padding: 10px 12px; }
+  .fcc-tile b { font-size: 24px; }
+  .fcc-user .fcc-btn { display: block; width: 100%; }
+  .fcc-user .fcc-actions { display: block; }
+  .fcc-user .fcc-actions .fcc-btn { margin-top: 8px; }
+}
