@@ -2410,6 +2410,13 @@ else:
         gap: 20px;
         margin-bottom: 30px;
     }
+    .stats-grid > :only-child {
+        max-width: 50%;
+    }
+    @media (max-width: 720px) {
+        .stats-grid { grid-template-columns: 1fr; }
+        .stats-grid > :only-child { max-width: none; }
+    }
     .stat-card {
         background: white;
         padding: 25px;

@@ -284,6 +284,10 @@
   margin: 0 0 14px;
 }
 
+.fcc-tiles > :only-child {
+  max-width: 50%;
+}
+
 .fcc-tile {
   display: block;
   background: var(--fcc-fill);
@@ -463,6 +467,8 @@ table.fcc-list .num {
   .fcc-head { padding: 14px 12px; }
   .fcc-head h1 { font-size: 18px; }
   .fcc-tile { min-height: 0; padding: 10px 12px; }
+  .fcc-tiles { grid-template-columns: 1fr; }
+  .fcc-tiles > :only-child { max-width: none; }
   .fcc-tile b { font-size: 24px; }
   .fcc-user .fcc-btn { display: block; width: 100%; }
   .fcc-user .fcc-actions { display: block; }

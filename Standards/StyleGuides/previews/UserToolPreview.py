@@ -112,6 +112,7 @@ model.Form = _brand_css('.dashboard-container') + r'''
 .dashboard-container .dash-tab.active { border-color: var(--fcc-downriver, #012B58); background: var(--fcc-downriver, #012B58); color: var(--fcc-linen, #F5F4E8); }
 .dash-tab-refresh { margin-left: auto; padding: 10px 14px; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 30px; }
+.stats-grid > :only-child { max-width: 50%; }
 .stat-card { padding: 25px; text-align: center; }
 .stat-card-clickable { cursor: pointer; border: 2px solid transparent; }
 .stat-card-clickable.active { border-color: var(--fcc-downriver, #012B58); background: #eef6ff; }
@@ -161,6 +162,7 @@ a.stat-card { display: block; }
   .dashboard-container .dashboard-header h1 { font-size: 24px; }
   .dash-tab-refresh { margin-left: 0; }
   .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid > :only-child { max-width: none; }
   .chart-bar { flex-direction: column; align-items: stretch; }
   .chart-label { width: auto; }
   .chart-bar-container { margin: 6px 0; }

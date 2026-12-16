@@ -44,7 +44,7 @@ On a phone (720px and under), padding is 10px. The header is full width, with pa
 
 A stat card that is built from rows is a link to `#drill-list`, the same way Student Ministry Central links a card with `drill=`. See Numbers and lists in the application style guide.
 
-`stats-grid` is `repeat(auto-fill, minmax(160px, 1fr))` with a 10px gap. A compact row uses 120px.
+`stats-grid` is `repeat(auto-fit, minmax(160px, 1fr))` with a 10px gap. A compact row uses 120px. The cards share the row. They are not a fixed width. One card in that row stops at 50% of the row (`max-width: 50%` on the only child). A row that names its columns, such as the four attendance columns, keeps those columns.
 
 `stat-card` is white, 1px `#E2E5E8`, 10px corners, padding 12px 14px, a light shadow. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. Hover draws an Artisan border and a 3px Artisan ring.
 

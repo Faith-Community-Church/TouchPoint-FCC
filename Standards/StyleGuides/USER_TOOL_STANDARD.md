@@ -44,7 +44,7 @@ On a phone (720px and under), padding is 10px. The search row stacks, and the se
 
 ## Numbers and sections
 
-`stats-grid` is `repeat(auto-fit, minmax(200px, 1fr))` with a 20px gap.
+`stats-grid` is `repeat(auto-fit, minmax(200px, 1fr))` with a 20px gap. The cards share the row. They are not a fixed width. One card in that row stops at 50% of the row.
 
 `stat-card` is white, padding 25px, 12px corners, the same card shadow, text centered. The value is 36px bold Downriver. The label is Meta, 14px, uppercase, letter-spacing 0.5px.
 

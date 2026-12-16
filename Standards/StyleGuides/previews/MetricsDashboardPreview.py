@@ -97,7 +97,8 @@ model.Form = _brand_css('.sm-root') + r'''
 .home-band-b { background: #EEF0F2; }
 .home-row-title { margin: 0 0 8px; color: #14283C; font-size: 16px; }
 .home-row-title-artisan { color: #DD5B58; font-weight: 700; }
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.stats-grid > :only-child { max-width: 50%; }
 .sm-root .stat-card { background: #FFFFFF; border: 1px solid #E2E5E8; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(20,40,60,.04); text-decoration: none !important; color: inherit !important; display: block; }
 .stat-card.stat-hero { padding: 28px 20px; text-align: center; }
 .stat-card.stat-hero .stat-value { font-size: 52px; }
@@ -143,6 +144,7 @@ model.Form = _brand_css('.sm-root') + r'''
   .sm-root .dashboard-header h1 { font-size: 15px; }
   .dash-nav, .dash-nav-segment { width: 100%; }
   .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid > :only-child { max-width: none; }
   .stat-card.stat-hero { padding: 20px 12px; }
   .stat-card.stat-hero .stat-value { font-size: 40px; }
   .list-actions { flex-direction: column; align-items: stretch; }

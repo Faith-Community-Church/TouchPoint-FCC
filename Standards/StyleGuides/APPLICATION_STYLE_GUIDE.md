@@ -30,7 +30,7 @@ On a phone:
 
 - Root padding is 10px.
 - A row that sits side by side on a laptop stacks. That includes search, filters, the header body, tabs, and `list-actions`.
-- Stat grids are one column.
+- Stat grids are one column, and each card is the full width of the page.
 - Text inputs and the main button on a row are the full width of the page.
 - A list stays a table inside `table-scroll`, with touch scrolling and 12px type. It does not turn into a stack of cards.
 - Sort, drill down, Add to Tag, and the write button stay on the page.

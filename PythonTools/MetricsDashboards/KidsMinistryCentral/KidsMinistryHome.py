@@ -627,12 +627,12 @@ def _home_shell(drill_key=''):
         '<div class="info-banner" id="km-att-note" style="display:none"></div>',
         _pool_shell('littles', littles_on),
         _pool_shell('kids', not littles_on),
-        '</div>',
     ]
     if spec:
         parts.append('<div class="vbs-card" id="drill-list"><h3>Loading...</h3></div>')
     else:
         parts.append('<div class="vbs-card" id="drill-list" style="display:none"></div>')
+    parts.append('</div>')
     return ''.join(parts)
 
 
@@ -675,24 +675,75 @@ def _pool_payload(slots, windows, dow):
     }
 
 
+def _title_map(windows):
+    titles = {}
+    for pool in ('littles', 'kids'):
+        for hour in (None, 9, 11):
+            for window in ('week', 'month', 'last'):
+                key = pool
+                if hour is not None:
+                    key += '-' + str(hour)
+                key += '-' + window
+                titles[key] = _drill_title(pool, hour, window, windows)
+    return titles
+
+
+def _window_names(day, windows):
+    names = []
+    for name in ('week', 'month', 'last'):
+        start, end = windows[name]
+        if day >= start and day < end:
+            names.append(name)
+    return names
+
+
 def _attendance_payload(cfg):
-    """One Meetings read for every attendance card. No Attend scan."""
+    """One Meetings read for the cards and the rows behind them. No Attend scan."""
     grades = _grade_rows(cfg)
     org_ids = _org_ids(grades)
     dow = _cfg_i(cfg, 'week_start_dow')
     if dow < 0 or dow > 6:
         dow = 6
     windows = _windows(_today(), dow)
+    titles = _title_map(windows)
     if not org_ids:
-        return {'warn': 'Set the class Org#s on Config.'}
-    raw = _index_meetings(_meeting_rows(org_ids, windows['fetch'], windows['end']))
-    slots = _grade_slots(grades, raw)
+        return {'warn': 'Set the class Org#s on Config.', 'titles': titles, 'meetings': []}
+    raw = _detail_index(_meeting_details(org_ids, windows['fetch'], windows['end']))
+    chosen = _chosen_meetings(grades, raw)
+    slots = {}
+    meetings = []
+    for m in chosen:
+        gkey = m.get('grade')
+        slot = slots.get(gkey)
+        if slot is None:
+            slot = {}
+            slots[gkey] = slot
+        day_hour = (m['day'], m['hour'])
+        slot[day_hour] = slot.get(day_hour, 0) + _i(m.get('used'))
+        names = _window_names(m['day'], windows)
+        if not names:
+            continue
+        meetings.append({
+            'meeting_id': m['meeting_id'],
+            'org_id': m['org_id'],
+            'org_name': m['org_name'],
+            'when': m['when'],
+            'hour': m['hour'],
+            'head': m['head'],
+            'recorded': m['recorded'],
+            'used': m['used'],
+            'pool': 'littles' if gkey == 'fl' else 'kids',
+            'windows': names,
+        })
+    meetings.sort(key=lambda m: (m['when'], m['hour'], m['org_name'], m['meeting_id']))
     kid_keys = []
     for g in grades:
         if g['key'] != 'fl':
             kid_keys.append(g['key'])
     return {
         'warn': '',
+        'titles': titles,
+        'meetings': meetings,
         'littles': _pool_payload(_pool_slots(slots, ('fl',)), windows, dow),
         'kids': _pool_payload(_pool_slots(slots, kid_keys), windows, dow),
     }
@@ -810,7 +861,10 @@ def _chosen_meetings(grades, by_key):
             elif prior > 0 and _used_sum(by_org.get(prior)) > 0:
                 picked = by_org.get(prior)
             if picked:
-                chosen.extend(picked)
+                for m in picked:
+                    item = dict(m)
+                    item['grade'] = g['key']
+                    chosen.append(item)
     return chosen
 
 
@@ -997,11 +1051,12 @@ def _css():
         '.home-band{padding:16px 16px 10px;border-radius:12px;margin:0 0 14px}'
         '.home-band-b{background:#EEF0F2}'
         '.home-row-title{margin:8px 0;color:#14283C;font-size:16px}'
-        '.stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
+        '.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
+        '.stats-grid>:only-child{max-width:50%}'
         '.sm-root .stat-card,.sm-root a.stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;'
         'padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;'
         'color:inherit!important;text-decoration:none!important}'
-        '.sm-root .stat-card:hover{border-color:#DD5B58;box-shadow:0 0 0 3px #DD5B58}'
+        '.sm-root .stat-card:hover,.sm-root a.stat-card.is-on{border-color:#DD5B58;box-shadow:0 0 0 3px #DD5B58}'
         '.stat-value{font-size:28px;font-weight:700;color:#14283C;line-height:1.1}'
         '.stat-label{font-size:12px;font-weight:600;color:#14283C;margin-top:4px}'
         '.km-note{font-weight:600;opacity:.7}'
@@ -1047,16 +1102,28 @@ def _css():
         '@media (max-width:720px){'
         '.sm-root{padding:10px;padding-left:max(10px, env(safe-area-inset-left));'
         'padding-right:max(10px, env(safe-area-inset-right))}'
+        '.sm-root .dashboard-header{padding:14px 12px;max-width:100%}'
         '.sm-header-hero img{max-height:72px}'
-        '.dashboard-header h1{font-size:15px}'
-        '.dash-nav{padding:36px 8px 10px}'
+        '.sm-root .dashboard-header h1{font-size:15px}'
+        '.hdr-actions{flex-direction:column;align-items:center}'
+        '.dash-nav{padding:36px 8px 10px;width:100%}'
         '.dash-nav-caret{left:50%;right:auto;transform:translateX(-50%)}'
+        '.dash-nav-segment,.demo-subnav{width:100%;text-align:center}'
+        '.sm-root .dash-tab{margin:3px}'
         '.cover-head h2{font-size:22px}'
         '.stats-grid{grid-template-columns:1fr}'
-        '.km-grade-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}'
-        '.km-grade-name{grid-column:1 / -1;padding-top:0}'
-        '.km-field input{max-width:none;font-size:16px}'
-        '.sm-root .btn-primary{width:100%}'
+        '.stats-grid>:only-child{max-width:none}'
+        '.stat-card.stat-hero{padding:20px 12px}'
+        '.stat-card.stat-hero .stat-value{font-size:40px}'
+        '.km-pool-tabs{flex-direction:column}'
+        '.km-pool-tabs .btn-col-toggle{width:100%;box-sizing:border-box}'
+        '.list-actions{flex-direction:column;align-items:stretch}'
+        '.people-table{font-size:12px}'
+        '.table-scroll{-webkit-overflow-scrolling:touch}'
+        '.km-grade-row{grid-template-columns:1fr}'
+        '.km-grade-name{grid-column:auto;padding-top:0}'
+        '.km-field input{max-width:none;width:100%;box-sizing:border-box;font-size:16px}'
+        '.sm-root .btn-primary{width:100%;box-sizing:border-box}'
         '}'
     )
 
@@ -1110,15 +1177,21 @@ def _page_script():
         'function unavailable(){'
         'var vals=root?root.querySelectorAll(".km-pool .stat-value"):[];'
         'for(var i=0;i<vals.length;i++)vals[i].textContent="Unavailable";}'
+        'function attendanceFailed(){unavailable();'
+        'cache={titles:{},meetings:[],warn:"Unavailable"};'
+        'if(pending)openDrill(pending);}'
+        'var cache=null;var pending="";'
         '$.post(window.location.pathname,{tile:"attendance"})'
-        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return unavailable();}'
-        'if(!r||r.error)return unavailable();'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return attendanceFailed();}'
+        'if(!r||r.error)return attendanceFailed();'
+        'cache=r;'
         'if(r.warn){note.style.display="block";note.textContent=r.warn;}'
         'if(!r.littles&&!r.kids){'
         'var blanks=root?root.querySelectorAll(".km-pool .stat-value"):[];'
-        'for(var b=0;b<blanks.length;b++)blanks[b].textContent="-";return;}'
-        'fill("km-littles",r.littles);fill("km-kids",r.kids);})'
-        '.fail(function(){unavailable();});'
+        'for(var b=0;b<blanks.length;b++)blanks[b].textContent="-";}'
+        'else{fill("km-littles",r.littles);fill("km-kids",r.kids);}'
+        'if(pending)openDrill(pending);})'
+        '.fail(function(){attendanceFailed();});'
         'function closest(el, cls){while(el&&el!==document){'
         'if(el.className&&(" "+el.className+" ").indexOf(" "+cls+" ")>=0)return el;el=el.parentNode;}return null;}'
         'function sortTable(th){var table=th;while(table&&table.tagName!=="TABLE")table=table.parentNode;'
@@ -1136,8 +1209,50 @@ def _page_script():
         'ta=ta.toLowerCase();tb=tb.toLowerCase();'
         'if(ta<tb)return dir==="asc"?-1:1;if(ta>tb)return dir==="asc"?1:-1;return 0;});'
         'var body=table.tBodies[0];for(i=0;i<rows.length;i++)body.appendChild(rows[i]);}'
+        'function parseDrill(key){var pool="",rest=key||"";'
+        'if(rest.indexOf("littles-")===0){pool="littles";rest=rest.substring(8);}'
+        'else if(rest.indexOf("kids-")===0){pool="kids";rest=rest.substring(5);}'
+        'else return null;var hour=0;'
+        'if(rest.indexOf("9-")===0){hour=9;rest=rest.substring(2);}'
+        'else if(rest.indexOf("11-")===0){hour=11;rest=rest.substring(3);}'
+        'if(rest!=="week"&&rest!=="month"&&rest!=="last")return null;'
+        'return {pool:pool,hour:hour,window:rest};}'
+        'function markCard(key){if(!root)return;'
+        'var cards=root.querySelectorAll("a.stat-card");var i;'
+        'for(i=0;i<cards.length;i++){'
+        'var on=String(cards[i].getAttribute("href")||"").indexOf("drill="+key)>=0;'
+        'var cls=cards[i].className.replace(" is-on","");'
+        'cards[i].className=on?cls+" is-on":cls;}}'
+        'function openDrill(key){pending=key||"";'
+        'var spec=parseDrill(pending);'
+        'if(spec&&spec.pool==="littles")show("littles");'
+        'if(spec&&spec.pool==="kids")show("kids");'
+        'var box=document.getElementById("drill-list");if(!box)return;'
+        'box.style.display="block";'
+        'if(!cache){while(box.firstChild)box.removeChild(box.firstChild);'
+        'var wait=document.createElement("h3");wait.textContent="Loading...";box.appendChild(wait);'
+        'box.scrollIntoView(true);return;}'
+        'var title=(cache.titles&&cache.titles[pending])||"Meetings";'
+        'var all=cache.meetings||[];var rows=[];var i,w,row,wins,hit;'
+        'if(spec){for(i=0;i<all.length;i++){row=all[i];'
+        'if(row.pool!==spec.pool)continue;'
+        'if(spec.hour&&row.hour!==spec.hour)continue;'
+        'wins=row.windows||[];hit=false;'
+        'for(w=0;w<wins.length;w++)if(wins[w]===spec.window)hit=true;'
+        'if(hit)rows.push(row);}}'
+        'renderDrill({title:title,rows:rows,warn:cache.warn||""});markCard(pending);}'
         'document.addEventListener("click",function(e){'
-        'var th=closest(e.target,"col-sort");if(!th)return;e.preventDefault();sortTable(th);});'
+        'var th=closest(e.target,"col-sort");'
+        'if(th){e.preventDefault();sortTable(th);return;}'
+        'var card=closest(e.target,"stat-card");'
+        'if(!card||!card.getAttribute("href"))return;'
+        'if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.which===2)return;'
+        'e.preventDefault();'
+        'var href=card.getAttribute("href");'
+        'var m=String(href).match(/drill=([^&#]+)/);'
+        'var key=m?decodeURIComponent(m[1]):"";'
+        'if(window.history&&history.pushState)history.pushState(null,"",href);'
+        'openDrill(key);});'
         'function cell(tr, value, num){var td=document.createElement("td");'
         'if(num)td.className="num";td.textContent=value;tr.appendChild(td);}'
         'function linkCell(tr, href, value){var td=document.createElement("td");'
@@ -1175,12 +1290,7 @@ def _page_script():
         'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);box.scrollIntoView(true);}'
         'function drillKey(){var m=(window.location.search||"").match(/[?&]drill=([^&#]+)/);'
         'if(!m)return "";try{return decodeURIComponent(m[1]);}catch(e){return m[1];}}'
-        'var drill=drillKey();'
-        'if(drill.indexOf("littles")===0)show("littles");'
-        'if(drill){$.post(window.location.pathname,{tile:"drill",drill:drill})'
-        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});}'
-        'if(!r||r.error)return renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});'
-        'renderDrill(r);}).fail(function(){renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});});}'
+        'var drill=drillKey();if(drill)openDrill(drill);'
         '});'
         '</script>'
     )
