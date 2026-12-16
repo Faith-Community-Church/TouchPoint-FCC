@@ -40,6 +40,8 @@ Order on the page:
 6. `dash-tabs`, hidden until a subject is open, then `display: flex` with an 8px gap. A tab has a 2px Line border, white fill, Slate text, padding 10px 18px, 8px corners, weight 600. The active tab is Downriver with Linen text. Refresh is `dash-tab-refresh`, same chrome, `margin-left: auto`. Hover on refresh uses an Azure border and Downriver text.
 7. One `tab-panel` visible at a time (`.active`).
 
+On a phone (720px and under), padding is 10px. The search row stacks, and the search button is full width. The header body stacks, and the title drops from 32px to 24px. Tabs wrap, and Refresh sits with them instead of on the far right. Stat grids are one column. A chart row stacks the label, the bar, and the count. `list-actions` stacks, and Add to Tag is full width. The people table is 12px inside a sideways scroll.
+
 ## Numbers and sections
 
 `stats-grid` is `repeat(auto-fit, minmax(200px, 1fr))` with a 20px gap.

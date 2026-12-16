@@ -38,7 +38,7 @@ Order on the page:
 6. Tabs in two rows when the page has a Home/Config row and a section row. Class `dash-tab`. Inactive tabs are white with a Gray border, 12px, weight 600. The active tab is Navy with white text.
 7. The view: bands, stat cards, then a card or a people table.
 
-On a phone (720px and under), padding drops to 10px, the logo caps at 72px, stat grids become one column, and section rows collapse behind their caret.
+On a phone (720px and under), padding is 10px. The header is full width, with padding 14px 12px and a 15px title. The logo caps at 72px tall. Tabs are full width and centered. Stat grids are one column. A hero card uses 20px 12px padding and a 40px number. Section rows collapse behind their caret. The filter bar and `list-actions` stack, and inputs are full width. The people table is 12px inside `table-scroll`, which scrolls sideways on touch.
 
 ## Numbers
 

@@ -38,6 +38,8 @@ Order on the page:
 8. `rj-table-wrap` around `table.rj`. Headers are Downriver, 12px, slight letter-spacing, and each one is `col-sort` so a click sorts that column. The checkbox column is not a sort header. Cells are 14px with an `#EEEEEE` bottom border. Links are Azure with no underline. An empty value is `rj-muted`. `list-actions` above the table has the count line and `btn-tag-add` when the rows are people. That button is a white pill with Downriver text and a `#E4E2D6` border. The Forest button under the table stays the write. A count that is built from these rows links to `#drill-list`. See Numbers and lists in the application style guide.
 9. `rj-btn rj-btn-go` under the table runs the write. Forest, white text, same pill shape. It asks before it runs, and it refuses to run when nothing is checked.
 
+On a phone (720px and under), padding is 10px on the sides and 32px at the bottom. The filter row stacks, and each field and its input is full width. The primary button and the write button are full width. `list-actions` stacks, and Add to Tag is full width. The table stays in `rj-table-wrap` and scrolls sideways at 12px type.
+
 ## Status pills
 
 `rj-pill` is 11px, fully rounded, padding 1px 7px, placed after the name.

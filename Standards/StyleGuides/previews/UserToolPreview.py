@@ -153,6 +153,22 @@ a.stat-card { display: block; }
 .tag-modal-body input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #e2e8f0; border-radius: 8px; }
 .tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
 .tag-modal-note { font-size: 12px; color: #64748b; margin: 8px 0 0; }
+@media (max-width: 720px) {
+  .dashboard-container { padding: 10px; }
+  .search-row { flex-direction: column; }
+  .btn-search { width: 100%; }
+  .dashboard-header-body { flex-direction: column; align-items: flex-start; padding: 16px; }
+  .dashboard-container .dashboard-header h1 { font-size: 24px; }
+  .dash-tab-refresh { margin-left: 0; }
+  .stats-grid { grid-template-columns: 1fr; }
+  .chart-bar { flex-direction: column; align-items: stretch; }
+  .chart-label { width: auto; }
+  .chart-bar-container { margin: 6px 0; }
+  .chart-count { width: auto; text-align: left; }
+  .list-actions { flex-direction: column; align-items: stretch; }
+  .btn-tag-add { width: 100%; }
+  .people-table { font-size: 12px; }
+}
 </style>
 <p class="preview-note">User tool preview. Placeholder content.
 <a href="/PyScriptForm/MetricsDashboardPreview">Metrics dashboard</a> &middot;

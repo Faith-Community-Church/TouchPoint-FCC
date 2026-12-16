@@ -22,6 +22,20 @@ Header on every page script:
 
 Use `User Tool` or `Admin Tool` on that line.
 
+## Desktop and phone
+
+Every page is laid out for a laptop and for a phone. The desktop layout is the shell in that category's standard. The phone layout starts at 720px wide and under, the breakpoint Student Ministry Central uses.
+
+On a phone:
+
+- Root padding is 10px.
+- A row that sits side by side on a laptop stacks. That includes search, filters, the header body, tabs, and `list-actions`.
+- Stat grids are one column.
+- Text inputs and the main button on a row are the full width of the page.
+- A list stays a table inside `table-scroll`, with touch scrolling and 12px type. It does not turn into a stack of cards.
+- Sort, drill down, Add to Tag, and the write button stay on the page.
+- The tag dialog stays a card, inset 16px from the screen edges.
+
 ## Numbers and lists
 
 Three rules apply to every Metric Dashboard, User Tool, and Admin Tool. The behavior is the one in Student Ministry Central (`PythonTools/MetricsDashboards/StudentMinistryCentral/StudentMinistryCentral.py`). The category standard still decides the colors and the shell.

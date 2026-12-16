@@ -698,6 +698,177 @@ def _attendance_payload(cfg):
     }
 
 
+def _as_date(val):
+    try:
+        return datetime.date(val.Year, val.Month, val.Day)
+    except:
+        pass
+    try:
+        return datetime.date(val.year, val.month, val.day)
+    except:
+        return None
+
+
+def _when_label(day, hour):
+    return (
+        _s(day.strftime('%b')) + ' ' + str(day.day) + ', ' + str(day.year)
+        + ' ' + str(hour) + ':00 AM'
+    )
+
+
+def _meeting_details(org_ids, start, end):
+    """One Meetings read of the rows behind a card. Same date window as the totals."""
+    parts = []
+    names = []
+    i = 0
+    for n in org_ids:
+        nm = 'oid' + str(i)
+        parts.append('@' + nm)
+        names.append((nm, n))
+        i += 1
+    sql = (
+        'SELECT m.MeetingId, m.OrganizationId, o.OrganizationName, m.MeetingDate, '
+        'DATEPART(hour, m.MeetingDate) AS Hr, '
+        'ISNULL(m.HeadCount, 0) AS HeadCount, ISNULL(m.NumPresent, 0) AS NumPresent '
+        'FROM dbo.Meetings m '
+        'INNER JOIN dbo.Organizations o ON o.OrganizationId = m.OrganizationId '
+        'WHERE m.OrganizationId IN (' + ','.join(parts) + ') '
+        'AND ISNULL(m.DidNotMeet, 0) = 0 '
+        'AND m.MeetingDate >= @d1 AND m.MeetingDate < @d2'
+    )
+    p = _dd()
+    for nm, val in names:
+        p.AddValue(nm, val)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    return list(q.QuerySql(sql, p))
+
+
+def _detail_index(rows):
+    """(org, day, hour) -> meetings that have a count. Hours other than 9 and 11 drop."""
+    out = {}
+    for r in rows or []:
+        hour = _i(r.Hr, -1)
+        if hour != 9 and hour != 11:
+            continue
+        day = _as_date(r.MeetingDate)
+        if day is None:
+            continue
+        head = _i(r.HeadCount)
+        recorded = _i(r.NumPresent)
+        used = head if head > 0 else recorded
+        if used <= 0:
+            continue
+        item = {
+            'meeting_id': _i(r.MeetingId),
+            'org_id': _i(r.OrganizationId),
+            'org_name': _s(r.OrganizationName),
+            'day': day,
+            'hour': hour,
+            'when': _when_label(day, hour),
+            'head': head,
+            'recorded': recorded,
+            'used': used,
+        }
+        key = (item['org_id'], day, hour)
+        bucket = out.get(key)
+        if bucket is None:
+            bucket = []
+            out[key] = bucket
+        bucket.append(item)
+    return out
+
+
+def _used_sum(meetings):
+    total = 0
+    for m in meetings or []:
+        total += _i(m.get('used'))
+    return total
+
+
+def _chosen_meetings(grades, by_key):
+    """Same roster-wins rule as the cards, then the meetings on the winning org."""
+    chosen = []
+    for g in grades:
+        primary = _i(g.get('org_id'))
+        prior = _i(g.get('prior_id'))
+        days = {}
+        for key, meetings in by_key.items():
+            oid, day, hour = key
+            if oid != primary and oid != prior:
+                continue
+            mark = days.get((day, hour))
+            if mark is None:
+                mark = {}
+                days[(day, hour)] = mark
+            mark[oid] = meetings
+        for _day_hour, by_org in days.items():
+            picked = None
+            primary_rows = by_org.get(primary)
+            if primary > 0 and _used_sum(primary_rows) > 0:
+                picked = primary_rows
+            elif prior > 0 and _used_sum(by_org.get(prior)) > 0:
+                picked = by_org.get(prior)
+            if picked:
+                chosen.extend(picked)
+    return chosen
+
+
+def _drill_title(pool, hour, window, windows):
+    who = 'Faith Littles' if pool == 'littles' else 'Faith Kids'
+    if window == 'week':
+        period = 'This week'
+    elif window == 'month':
+        period = _s(windows.get('month_name')) + ' weekly avg'
+    else:
+        period = _s(windows.get('last_name')) + ' weekly avg'
+    if hour == 9:
+        return who + ' - 9:00 AM - ' + period
+    if hour == 11:
+        return who + ' - 11:00 AM - ' + period
+    return who + ' - ' + period
+
+
+def _drill_payload(cfg, pool, hour, window):
+    grades = _grade_rows(cfg)
+    if pool == 'littles':
+        grades = [g for g in grades if g['key'] == 'fl']
+    else:
+        grades = [g for g in grades if g['key'] != 'fl']
+    org_ids = _org_ids(grades)
+    dow = _cfg_i(cfg, 'week_start_dow')
+    if dow < 0 or dow > 6:
+        dow = 6
+    windows = _windows(_today(), dow)
+    title = _drill_title(pool, hour, window, windows)
+    if not org_ids:
+        return {'title': title, 'rows': [], 'warn': 'Set the class Org#s on Config.'}
+    span = windows.get(window)
+    start, end = span
+    raw = _detail_index(_meeting_details(org_ids, windows['fetch'], windows['end']))
+    rows = []
+    for m in _chosen_meetings(grades, raw):
+        day = m['day']
+        if day < start or day >= end:
+            continue
+        if hour is not None and m['hour'] != hour:
+            continue
+        rows.append(m)
+    rows.sort(key=lambda m: (m['day'], m['hour'], m['org_name'], m['meeting_id']))
+    out_rows = []
+    for m in rows:
+        out_rows.append({
+            'meeting_id': m['meeting_id'],
+            'org_id': m['org_id'],
+            'org_name': m['org_name'],
+            'when': m['when'],
+            'head': m['head'],
+            'recorded': m['recorded'],
+            'used': m['used'],
+        })
+    return {'title': title, 'rows': out_rows, 'warn': ''}
+
+
 def _cfg_field(cfg, key, label, hint, wide=False):
     cls = 'km-field'
     if wide:
@@ -827,8 +998,9 @@ def _css():
         '.home-band-b{background:#EEF0F2}'
         '.home-row-title{margin:8px 0;color:#14283C;font-size:16px}'
         '.stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
-        '.sm-root .stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;padding:12px 14px;'
-        'box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;color:inherit!important}'
+        '.sm-root .stat-card,.sm-root a.stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;'
+        'padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;'
+        'color:inherit!important;text-decoration:none!important}'
         '.sm-root .stat-card:hover{border-color:#DD5B58;box-shadow:0 0 0 3px #DD5B58}'
         '.stat-value{font-size:28px;font-weight:700;color:#14283C;line-height:1.1}'
         '.stat-label{font-size:12px;font-weight:600;color:#14283C;margin-top:4px}'
@@ -859,6 +1031,19 @@ def _css():
         '.km-grade-row .km-field{margin:0}'
         '.km-logo-preview{background:#14283C;border-radius:8px;padding:12px;margin:0 0 16px;text-align:center}'
         '.km-logo-preview img{max-height:80px;max-width:100%;width:auto;height:auto}'
+        '.list-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}'
+        '.list-actions p{margin:0}'
+        '.table-scroll{overflow-x:auto}'
+        '.people-table{width:100%;border-collapse:collapse;font-size:13px}'
+        '.people-table th,.people-table td{padding:7px 8px;border-bottom:1px solid #EEF0F2;text-align:left}'
+        '.people-table th{background:#EEF0F2;color:#14283C;font-size:12px}'
+        '.people-table .num{text-align:right}'
+        '.people-table a{color:#14283C!important;font-weight:600;text-decoration:none}'
+        '.people-table a:hover{text-decoration:underline}'
+        '.col-sort{cursor:pointer}'
+        '.col-sort[data-dir="asc"]::after{content:" \\2191"}'
+        '.col-sort[data-dir="desc"]::after{content:" \\2193"}'
+        '.empty-state{padding:16px;color:#14283C;opacity:.65;text-align:center}'
         '@media (max-width:720px){'
         '.sm-root{padding:10px;padding-left:max(10px, env(safe-area-inset-left));'
         'padding-right:max(10px, env(safe-area-inset-right))}'
@@ -934,6 +1119,68 @@ def _page_script():
         'for(var b=0;b<blanks.length;b++)blanks[b].textContent="-";return;}'
         'fill("km-littles",r.littles);fill("km-kids",r.kids);})'
         '.fail(function(){unavailable();});'
+        'function closest(el, cls){while(el&&el!==document){'
+        'if(el.className&&(" "+el.className+" ").indexOf(" "+cls+" ")>=0)return el;el=el.parentNode;}return null;}'
+        'function sortTable(th){var table=th;while(table&&table.tagName!=="TABLE")table=table.parentNode;'
+        'if(!table||!table.tBodies||!table.tBodies[0])return;'
+        'var idx=th.cellIndex;var kind=th.getAttribute("data-sort")||"text";'
+        'var dir=th.getAttribute("data-dir")==="asc"?"desc":"asc";'
+        'var heads=table.tHead?table.tHead.rows[0].cells:[];var i;'
+        'for(i=0;i<heads.length;i++)heads[i].removeAttribute("data-dir");'
+        'th.setAttribute("data-dir",dir);'
+        'var rows=Array.prototype.slice.call(table.tBodies[0].rows);'
+        'rows.sort(function(a,b){'
+        'var ta=(a.cells[idx]?a.cells[idx].textContent:"").replace(/^\\s+|\\s+$/g,"");'
+        'var tb=(b.cells[idx]?b.cells[idx].textContent:"").replace(/^\\s+|\\s+$/g,"");'
+        'if(kind==="num"){var na=parseFloat(ta)||0,nb=parseFloat(tb)||0;return dir==="asc"?na-nb:nb-na;}'
+        'ta=ta.toLowerCase();tb=tb.toLowerCase();'
+        'if(ta<tb)return dir==="asc"?-1:1;if(ta>tb)return dir==="asc"?1:-1;return 0;});'
+        'var body=table.tBodies[0];for(i=0;i<rows.length;i++)body.appendChild(rows[i]);}'
+        'document.addEventListener("click",function(e){'
+        'var th=closest(e.target,"col-sort");if(!th)return;e.preventDefault();sortTable(th);});'
+        'function cell(tr, value, num){var td=document.createElement("td");'
+        'if(num)td.className="num";td.textContent=value;tr.appendChild(td);}'
+        'function linkCell(tr, href, value){var td=document.createElement("td");'
+        'var a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener";'
+        'a.textContent=value;td.appendChild(a);tr.appendChild(td);}'
+        'function renderDrill(r){var box=document.getElementById("drill-list");if(!box)return;'
+        'box.style.display="block";while(box.firstChild)box.removeChild(box.firstChild);'
+        'var h=document.createElement("h3");h.textContent=r.title||"Meetings";box.appendChild(h);'
+        'if(r.warn){var ban=document.createElement("div");ban.className="info-banner";'
+        'ban.textContent=r.warn;box.appendChild(ban);}'
+        'var rows=r.rows||[];'
+        'var actions=document.createElement("div");actions.className="list-actions";'
+        'var count=document.createElement("p");'
+        'count.appendChild(document.createElement("strong")).textContent=String(rows.length);'
+        'count.appendChild(document.createTextNode(" meetings - click a header to sort"));'
+        'actions.appendChild(count);box.appendChild(actions);'
+        'if(!rows.length){var empty=document.createElement("p");empty.className="empty-state";'
+        'empty.textContent="No meetings in this range.";box.appendChild(empty);'
+        'box.scrollIntoView(true);return;}'
+        'var wrap=document.createElement("div");wrap.className="table-scroll";'
+        'var table=document.createElement("table");table.className="people-table";'
+        'var thead=document.createElement("thead");var hr=document.createElement("tr");'
+        'var headers=[["Meeting","text",0],["Involvement","text",0],["Head count","num",1],'
+        '["Recorded attendance","num",1],["Used","num",1]];'
+        'for(var c=0;c<headers.length;c++){var th=document.createElement("th");'
+        'th.className="col-sort"+(headers[c][2]?" num":"");th.setAttribute("data-sort",headers[c][1]);'
+        'th.textContent=headers[c][0];hr.appendChild(th);}'
+        'thead.appendChild(hr);table.appendChild(thead);'
+        'var tb=document.createElement("tbody");'
+        'for(var n=0;n<rows.length;n++){var row=rows[n];var tr=document.createElement("tr");'
+        'if(row.meeting_id>0)linkCell(tr,"/Meeting/"+row.meeting_id,row.when);else cell(tr,row.when,0);'
+        'if(row.org_id>0)linkCell(tr,"/Org/"+row.org_id,row.org_name);else cell(tr,row.org_name,0);'
+        'cell(tr,String(row.head),1);cell(tr,String(row.recorded),1);cell(tr,String(row.used),1);'
+        'tb.appendChild(tr);}'
+        'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);box.scrollIntoView(true);}'
+        'function drillKey(){var m=(window.location.search||"").match(/[?&]drill=([^&#]+)/);'
+        'if(!m)return "";try{return decodeURIComponent(m[1]);}catch(e){return m[1];}}'
+        'var drill=drillKey();'
+        'if(drill.indexOf("littles")===0)show("littles");'
+        'if(drill){$.post(window.location.pathname,{tile:"drill",drill:drill})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});}'
+        'if(!r||r.error)return renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});'
+        'renderDrill(r);}).fail(function(){renderDrill({title:"Meetings",rows:[],warn:"Unavailable"});});}'
         '});'
         '</script>'
     )
@@ -985,6 +1232,9 @@ def _shell(view, body, msg, is_admin, cfg):
     logo = _logo_url(cfg)
     role = 'Admin' if is_admin else 'Access'
     refresh = path if view != 'config' else path + '?view=config'
+    drill_key = _posted('drill')
+    if view != 'config' and _parse_drill(drill_key):
+        refresh = path + '?view=home&drill=' + _html(drill_key)
     parts = [
         _brand_css(),
         '<style type="text/css">' + _css() + '</style>',
@@ -1046,7 +1296,26 @@ def tile_attendance():
             print '{"error": "tile failed"}'
 
 
-TILES = {'attendance': tile_attendance}
+def tile_drill():
+    spec = _parse_drill(_posted('drill'))
+    if not spec:
+        _json_error('unknown drill')
+        return
+    raw = _content_text(CONFIG_NAME)
+    cfg = _parse_config(raw)
+    if cfg is None:
+        cfg = {}
+    pool, hour, window = spec
+    try:
+        print json.dumps(_drill_payload(cfg, pool, hour, window))
+    except Exception, ex:
+        if _posted('debug') == '1' and _is_admin():
+            print json.dumps({'error': 'tile failed', 'detail': _s(_ex_msg(ex))})
+        else:
+            print '{"error": "tile failed"}'
+
+
+TILES = {'attendance': tile_attendance, 'drill': tile_drill}
 
 
 def main():
@@ -1101,7 +1370,7 @@ def main():
     if view == 'config':
         body = _config_form(cfg)
     else:
-        body = _home_shell()
+        body = _home_shell(_posted('drill'))
     _show(_shell(view, body, msg, is_admin, cfg))
 
 

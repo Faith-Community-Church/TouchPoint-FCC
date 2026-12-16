@@ -117,6 +117,14 @@ table.rj .num { text-align: right; }
 .tag-modal-body input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cfcabb; border-radius: 6px; }
 .tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
 .tag-modal-note { font-size: 12px; color: #667; margin: 8px 0 0; }
+@media (max-width: 720px) {
+  .rj-root { padding: 10px 10px 32px; }
+  .rj-row, .list-actions, .rj-actions { flex-direction: column; align-items: stretch; }
+  .rj-field, .rj-field input { width: 100%; min-width: 0; }
+  .rj-btn, .btn-tag-add { width: 100%; }
+  table.rj { font-size: 12px; }
+  .rj-table-wrap { -webkit-overflow-scrolling: touch; }
+}
 .rj-pill { display: inline-block; border-radius: 999px; padding: 1px 7px; font-size: 11px; margin-left: 4px; }
 .rj-pill.dead { background: #fdecea; color: var(--fcc-vermillion, #E52300); }
 .rj-pill.arch { background: var(--fcc-light-gray, #F5F5F5); color: var(--fcc-crusta, #FF7941); }

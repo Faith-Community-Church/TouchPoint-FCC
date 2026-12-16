@@ -138,8 +138,16 @@ model.Form = _brand_css('.sm-root') + r'''
 .tag-modal-note { font-size: 12px; opacity: .7; margin: 8px 0 0; }
 @media (max-width: 720px) {
   .sm-root { padding: 10px; }
+  .sm-root .dashboard-header { padding: 14px 12px; max-width: 100%; }
+  .sm-logo { font-size: 16px; padding: 10px 16px; }
+  .sm-root .dashboard-header h1 { font-size: 15px; }
+  .dash-nav, .dash-nav-segment { width: 100%; }
   .stats-grid { grid-template-columns: 1fr; }
+  .stat-card.stat-hero { padding: 20px 12px; }
   .stat-card.stat-hero .stat-value { font-size: 40px; }
+  .list-actions { flex-direction: column; align-items: stretch; }
+  .people-table { font-size: 12px; }
+  .table-scroll { -webkit-overflow-scrolling: touch; }
 }
 </style>
 <p class="preview-note">Metrics dashboard preview. Placeholder content.
