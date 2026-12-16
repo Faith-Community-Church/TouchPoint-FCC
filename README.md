@@ -28,6 +28,7 @@ If you are looking for a specific report or dashboard and are not sure where to 
 | `Widgets/` | Embeddable UI components used inside TouchPoint pages |
 | `HTMLsnippets/` | Small HTML components used in email templates and registration forms |
 | `OnEnrollScripts/` | Actions that bolt on to registration processes — triggered automatically during enrollment |
+| `StyleGuide/` | Application style guide and the `FccBrandStyle` text record every page loads |
 | `_templates/` | Starting points for building new scripts — not for direct use |
 
 Each script folder contains a `README.md` that explains in plain English what the script does, how to run it, and anything important to know before using it.
@@ -61,6 +62,9 @@ TouchPoint has a built-in shell that allows authorized administrators to run Pyt
 - HTML / CSS — dashboards and widgets
 
 ### Adding a new script
+
+PyScriptForm pages follow [StyleGuide/APPLICATION_STYLE_GUIDE.md](StyleGuide/APPLICATION_STYLE_GUIDE.md). Brand color loads from Special Content text `FccBrandStyle` (`StyleGuide/FccBrandStyle.txt`). Do not copy the palette into the script.
+
 1. Copy the appropriate template from `_templates/`
 2. Rename the folder using `camelCase` (e.g. `monthlyGivingReport/`)
 3. Name script files to match the folder (e.g. `monthlyGivingReport.py`)
