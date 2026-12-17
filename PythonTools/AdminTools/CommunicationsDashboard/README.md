@@ -13,7 +13,7 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 
 - **Home** keeps the centered date range on the combined **How did you hear about this event?** report. The date range sits below the navigation and applies only to that chart.
 - **Email** and **SMS** are placeholders for later metrics.
-- **Sites & Mobile** lists active involvements with **Show in Sites**, and a separate list of involvements with **Mobile Events** enabled (mobile 3.10). Each list is collapsible and starts open. Click an involvement title to open that involvement. Check rows and use **Unpublish selected** at the top of the list to clear that flag.
+- **Sites & Mobile** lists active involvements with **Show in Sites**, and a separate list of involvements with **Mobile Events** enabled (mobile 3.10). A sub-menu under the tab jumps to Sites, Mobile, or a later section. Each list is collapsible and starts open. Click an involvement title to open that involvement. Check rows and use **Unpublish selected** at the top of the list to clear that flag.
 - **Tools** has **Launch Media and Resources**, which opens [Media & Resources](/Media/). **Sermon Guide Sort Order** lists resources on the Sermon Notes tab in the Sermon Outline and Conversation Guides group. **Sort newest start date first** rewrites `DisplayOrder` so the newest start date is at the top.
 
 ## Write risk

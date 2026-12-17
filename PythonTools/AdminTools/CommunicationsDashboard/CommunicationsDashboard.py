@@ -69,6 +69,13 @@ TABS = (
     ('tools', 'Tools'),
 )
 
+# Jump targets on the Sites & Mobile tab. Add a row here when a new
+# section lands on that tab.
+SITES_SECTIONS = (
+    ('sites', 'Sites', 'cd-jump-sites'),
+    ('mobile', 'Mobile', 'cd-jump-mobile'),
+)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1022,6 +1029,11 @@ def _styles():
 .cd-tab { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 999px; background: #fff; border: 1px solid #e4e2d6; color: var(--fcc-downriver, #012B58); text-decoration: none; font-weight: 600; font-size: 13px; cursor: pointer; }
 .cd-tab:hover { border-color: var(--fcc-azure, #019CFF); color: var(--fcc-azure, #019CFF); }
 .cd-tab.active { background: var(--fcc-downriver, #012B58); color: #fff; border-color: var(--fcc-downriver, #012B58); }
+.cd-subtabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 0 0 14px; }
+.cd-subtab { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid #e4e2d6; color: var(--fcc-downriver, #012B58); font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
+.cd-subtab:hover { border-color: var(--fcc-azure, #019CFF); color: var(--fcc-azure, #019CFF); }
+.cd-subtab.active { background: var(--fcc-hawkes, #CCEBFF); color: var(--fcc-downriver, #012B58); border-color: var(--fcc-azure, #019CFF); }
+.cd-jump { scroll-margin-top: 16px; }
 .cd-panel { display: none; }
 .cd-panel.active { display: block; }
 .cd-meta { font-size: 14px; margin: 0 0 10px; }
@@ -1064,8 +1076,8 @@ table.cd .chk { width: 36px; text-align: center; }
 .cd-collapse-toggle.cd-list-toggle { border: 0; padding: 0; background: transparent; }
 @media (max-width: 720px) {
   .cd-root { padding: 10px 10px 32px; }
-  .cd-row, .list-actions, .cd-tabs { flex-direction: column; align-items: stretch; }
-  .cd-field, .cd-field input, .cd-btn, .cd-tab { width: 100%; min-width: 0; }
+  .cd-row, .list-actions, .cd-tabs, .cd-subtabs { flex-direction: column; align-items: stretch; }
+  .cd-field, .cd-field input, .cd-btn, .cd-tab, .cd-subtab { width: 100%; min-width: 0; }
   table.cd { font-size: 12px; }
   .cd-table-wrap { -webkit-overflow-scrolling: touch; }
   .cd-chart-label { width: 110px; font-size: 12px; }
@@ -1105,11 +1117,18 @@ def _shell():
     html.append('<div class="cd-empty">SMS metrics will land here.</div></div></div>')
 
     html.append('<div class="cd-panel" id="cd-panel-sites">')
-    html.append('<div class="cd-card">')
+    subtabs = []
+    for sid, label, target in SITES_SECTIONS:
+        cls = 'cd-subtab'
+        if sid == 'sites':
+            cls += ' active'
+        subtabs.append('<button type="button" class="' + cls + '" data-jump="' + target + '">' + _html(label) + '</button>')
+    html.append('<div class="cd-subtabs" role="navigation" aria-label="Sites and Mobile sections">' + ''.join(subtabs) + '</div>')
+    html.append('<div class="cd-card cd-jump" id="cd-jump-sites">')
     html.append('<button type="button" class="cd-collapse-toggle cd-list-toggle" id="cd-sites-toggle" aria-expanded="true"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Published in Sites</button>')
     html.append('<div class="cd-collapse-body open" id="cd-sites-body"><div id="cd-sites">Open this tab to load.</div></div>')
     html.append('</div>')
-    html.append('<div class="cd-card">')
+    html.append('<div class="cd-card cd-jump" id="cd-jump-mobile">')
     html.append('<button type="button" class="cd-collapse-toggle cd-list-toggle" id="cd-mobile-toggle" aria-expanded="true"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Mobile Events (3.10)</button>')
     html.append('<div class="cd-collapse-body open" id="cd-mobile-body"><div id="cd-mobile">Open this tab to load.</div></div>')
     html.append('</div>')
@@ -1335,6 +1354,17 @@ def _script():
   }
   $(function () {
     $(document).on('click', '.cd-tab', function () { showTab($(this).attr('data-tab')); });
+    $(document).on('click', '.cd-subtab', function () {
+      var target = $(this).attr('data-jump');
+      var $card = $('#' + target);
+      $('.cd-subtab').removeClass('active');
+      $(this).addClass('active');
+      $card.find('.cd-collapse-body').addClass('open');
+      $card.find('.cd-collapse-toggle').attr('aria-expanded', 'true');
+      if ($card.length && $card[0].scrollIntoView) {
+        $card[0].scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
     $(document).on('click', '#cd-apply', function () { loadHear(); });
     $(document).on('keydown', '#cd-start, #cd-end', function (e) {
       if (e.which === 13) { e.preventDefault(); loadHear(); }
