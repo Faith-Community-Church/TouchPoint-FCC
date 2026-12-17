@@ -6,7 +6,7 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 |---|---|
 | **Look** | Admin Tool |
 | **Runtime** | `Standards/RUNTIME_STANDARD.md` |
-| **Role** | Staff **and** Communications |
+| **Role** | Admin, or Staff **and** Communications |
 | **Run** | `/PyScriptForm/CommunicationsDashboard` |
 
 ## What it does
@@ -22,7 +22,7 @@ The sort button changes `Resource.DisplayOrder` (and `UpdateDate`) for that grou
 
 **Unpublish selected** on Sites clears `ShowInSites`. On Mobile Events it clears `MobileEventsEnabled`. Neither action deletes the involvement or changes registration. Both ask before they run.
 
-A user must have both **Staff** and **Communications**. One of those roles is not enough.
+**Admin** has full access. Without Admin, a user must have both **Staff** and **Communications**. One of those two roles is not enough.
 
 ## Install
 

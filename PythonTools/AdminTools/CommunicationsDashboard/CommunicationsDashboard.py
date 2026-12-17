@@ -1,4 +1,4 @@
-#Roles=Staff,Communications
+#Roles=Admin,Staff,Communications
 # Category: Admin Tool
 # Runtime: Standards/RUNTIME_STANDARD.md
 # Look: Standards/StyleGuides/ADMIN_TOOL_STANDARD.md
@@ -17,10 +17,11 @@
 # Install: Special Content -> Python Scripts -> name CommunicationsDashboard
 # Run: /PyScriptForm/CommunicationsDashboard
 #
-# Access: Staff AND Communications. The header lists both roles.
-#   /PyScriptForm ignores the header, so the script also requires both
-#   roles in code on GET and POST. Admin Tool standard defaults to Admin;
-#   Staff + Communications is the narrower audience for this page.
+# Access: Admin, or Staff AND Communications. The header lists all
+#   three roles. /PyScriptForm ignores the header, so the script
+#   checks the same rule in code on GET and POST. Admin is enough
+#   on its own. Without Admin, both Staff and Communications are
+#   required.
 # GET paints the shell (PAGE-02). Each list is its own POST.
 # Resort writes Resource.DisplayOrder after the user confirms (SEC-09).
 # Unpublish clears ShowInSites or MobileEventsEnabled for selected involvements.
@@ -167,14 +168,21 @@ def _form_val(name, default=''):
     return _s(v, default)
 
 
+def _in_role(role):
+    try:
+        return bool(model.UserIsInRole(role))
+    except:
+        return False
+
+
 def _allowed():
-    # Both roles are required. Header roles are any-of on /PyScript;
-    # this page is /PyScriptForm and checks Staff AND Communications.
+    # Admin has full rights. Without Admin, Staff AND Communications
+    # are both required. Header roles are any-of on /PyScript; this
+    # page is /PyScriptForm and checks the rule in code.
+    if _in_role('Admin'):
+        return True
     for r in ROLES:
-        try:
-            if not model.UserIsInRole(r):
-                return False
-        except:
+        if not _in_role(r):
             return False
     return True
 
@@ -1426,7 +1434,7 @@ try:
         if _is_post():
             print '{"error": "not authorized"}'
         else:
-            model.Form = _styles() + '<div class="cd-root"><div class="cd-note bad">Staff and Communications roles are required.</div></div>'
+            model.Form = _styles() + '<div class="cd-root"><div class="cd-note bad">Admin, or both Staff and Communications, is required.</div></div>'
     elif not _is_post():
         model.Form = _shell()
         model.Script = _script()
