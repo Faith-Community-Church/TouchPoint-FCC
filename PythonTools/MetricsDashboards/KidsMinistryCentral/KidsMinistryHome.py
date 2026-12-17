@@ -566,7 +566,7 @@ def _pool_shell(pool_key, on):
     if on:
         cls += ' is-on'
     parts.append('<div class="' + cls + '" data-pool="' + pool_key + '">')
-    parts.append('<div class="stats-grid">')
+    parts.append('<div class="stats-grid km-att-row">')
     parts.append(_stat(prefix + '-week', 'This week', 'Both services'))
     parts.append(_stat(prefix + '-month', 'This month', 'Weekly avg'))
     parts.append(_stat(prefix + '-last', 'Last month', 'Weekly avg'))
@@ -574,7 +574,7 @@ def _pool_shell(pool_key, on):
     for hour, label in ((9, '9:00 AM'), (11, '11:00 AM')):
         hp = prefix + '-' + str(hour)
         parts.append('<h3 class="home-row-title">' + label + '</h3>')
-        parts.append('<div class="stats-grid">')
+        parts.append('<div class="stats-grid km-att-row">')
         parts.append(_stat(hp + '-week', 'This week', 'Attendance'))
         parts.append(_stat(hp + '-month', 'This month', 'Weekly avg'))
         parts.append(_stat(hp + '-last', 'Last month', 'Weekly avg'))
@@ -1053,6 +1053,9 @@ def _css():
         '.home-row-title{margin:8px 0;color:#14283C;font-size:16px}'
         '.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
         '.stats-grid>:only-child{max-width:50%}'
+        '.km-att-row{grid-template-columns:1fr 1fr 1fr}'
+        '.km-att-row>:only-child{max-width:none}'
+        '.km-att-row .stat-card{min-width:0;box-sizing:border-box}'
         '.sm-root .stat-card,.sm-root a.stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;'
         'padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;'
         'color:inherit!important;text-decoration:none!important}'
@@ -1111,8 +1114,8 @@ def _css():
         '.dash-nav-segment,.demo-subnav{width:100%;text-align:center}'
         '.sm-root .dash-tab{margin:3px}'
         '.cover-head h2{font-size:22px}'
-        '.stats-grid{grid-template-columns:1fr}'
-        '.stats-grid>:only-child{max-width:none}'
+        '.stats-grid,.km-att-row{grid-template-columns:1fr}'
+        '.stats-grid>:only-child,.km-att-row>:only-child{max-width:none}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
         '.km-pool-tabs{flex-direction:column}'
