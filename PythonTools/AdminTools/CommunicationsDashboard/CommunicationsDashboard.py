@@ -999,8 +999,7 @@ def _styles():
 .cd-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--fcc-black-pearl, #001429); background: var(--fcc-light-gray, #F5F5F5); box-sizing: border-box; }
 .cd-root * { box-sizing: border-box; }
 .cd-head { background: var(--fcc-downriver, #012B58); color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
-.cd-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }
-.cd-head p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--fcc-hawkes, #CCEBFF); }
+.cd-head h1 { margin: 0; font-size: 22px; font-weight: 650; color: #fff; }
 .cd-card { background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
 .cd-date { max-width: 560px; margin: 0 auto 16px auto; text-align: center; padding-bottom: 16px; border-bottom: 1px solid #eee; }
 .cd-date .cd-date-label { font-size: 12px; font-weight: 600; color: #667; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; }
@@ -1074,8 +1073,7 @@ def _shell():
     html = []
     html.append(_styles())
     html.append('<div class="cd-root fcc fcc-admin">')
-    html.append('<div class="cd-head"><h1>Communications Dashboard</h1>')
-    html.append('<p>Home keeps the hear-about report. Sites and Mobile list published involvements and can unpublish selected rows. Unpublish clears Show in Sites or Mobile Events and leaves the involvement in place. Tools can open Media and resort sermon guides. Resorting changes Media display order.</p></div>')
+    html.append('<div class="cd-head"><h1>Communications Dashboard</h1></div>')
     html.append('<div class="cd-tabs" role="tablist">' + ''.join(tabs) + '</div>')
 
     html.append('<div class="cd-panel active" id="cd-panel-home"><div class="cd-card">')
