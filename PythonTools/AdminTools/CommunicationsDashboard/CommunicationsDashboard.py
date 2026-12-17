@@ -1026,6 +1026,8 @@ def _styles():
 .cd-panel.active { display: block; }
 .cd-meta { font-size: 14px; margin: 0 0 10px; }
 .cd-meta a, table.cd a { color: var(--fcc-azure, #019CFF); text-decoration: none; }
+table.cd a.cd-org-link { cursor: pointer; font-weight: 600; }
+table.cd a.cd-org-link:hover { text-decoration: underline; }
 .cd-note { border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
 .cd-note.ok { background: #e7f5ee; color: var(--fcc-forest, #005C3B); }
 .cd-note.bad { background: #fdecea; color: var(--fcc-deep-copper, #801D13); }
@@ -1224,7 +1226,13 @@ def _script():
       if (r.division) prog.push(r.division);
       html += '<tr>';
       html += '<td class="chk"><input type="checkbox" class="cd-unpub" data-kind="' + esc(kind) + '" value="' + esc(r.org_id) + '" /></td>';
-      html += '<td><a href="/Org/' + encodeURIComponent(r.org_id) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a></td>';
+      var orgId = parseInt(r.org_id, 10);
+      var title = r.name ? r.name : ('Involvement ' + orgId);
+      if (orgId > 0) {
+        html += '<td><a class="cd-org-link" href="/Org/' + orgId + '" target="_blank" rel="noopener" title="Open involvement">' + esc(title) + '</a></td>';
+      } else {
+        html += '<td>' + esc(title) + '</td>';
+      }
       html += '<td>' + (prog.length ? esc(prog.join(' / ')) : '<span class="cd-muted">—</span>') + '</td>';
       html += '<td class="num">' + esc(r.members) + '</td>';
       html += '<td>' + (r.first_meeting ? esc(r.first_meeting) : '<span class="cd-muted">—</span>') + '</td>';
