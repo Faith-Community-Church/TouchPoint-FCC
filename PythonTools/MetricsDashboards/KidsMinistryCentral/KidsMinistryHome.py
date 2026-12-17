@@ -1223,9 +1223,12 @@ def _css():
         'cursor:pointer;font-size:13px;background:#14283C;color:#FFFFFF!important;text-decoration:none!important;'
         'display:inline-block}'
         '.km-field{display:block;margin:0 0 12px;min-width:0;font-size:13px;font-weight:700;color:#14283C}'
-        '.km-field input{display:block;width:100%;max-width:220px;margin-top:4px;padding:8px 10px;'
+        '.km-field input,.km-field select{display:block;width:100%;max-width:220px;margin-top:4px;padding:8px 10px;'
         'font:inherit;font-weight:400;font-size:13px;color:#14283C;background:#FFFFFF;'
         'border:1px solid #E2E5E8;border-radius:8px}'
+        '.km-vol-pick select{max-width:320px}'
+        '.km-vol-pool{display:none}'
+        '.km-vol-pool.is-on{display:block}'
         '.km-field-wide input{max-width:none}'
         '.km-field span{display:block;margin-top:2px;font-weight:400;font-size:12px;color:#565E66}'
         '.km-grade-row{display:grid;grid-template-columns:190px minmax(0,1fr) minmax(0,1fr);'
@@ -1292,7 +1295,7 @@ def _css():
         '.table-scroll{-webkit-overflow-scrolling:touch}'
         '.km-grade-row{grid-template-columns:1fr}'
         '.km-grade-name{grid-column:auto;padding-top:0}'
-        '.km-field input{max-width:none;width:100%;box-sizing:border-box;font-size:16px}'
+        '.km-field input,.km-field select{max-width:none;width:100%;box-sizing:border-box;font-size:16px}'
         '.sm-root .btn-primary{width:100%;box-sizing:border-box}'
         '}'
     )
@@ -1323,7 +1326,13 @@ def _page_script():
         'for(p=0;p<panels.length;p++){'
         'panels[p].className=panels[p].getAttribute("data-pool")===pool?"km-pool is-on":"km-pool";}'
         'title=document.getElementById("km-wayfinder");'
-        'if(title)title.textContent=pool==="littles"?"Total Faith Littles Attendance":"Total Faith Kids Attendance";}'
+        'if(title)title.textContent=pool==="littles"?"Total Faith Littles Attendance":"Total Faith Kids Attendance";'
+        'panels=root?root.querySelectorAll(".km-vol-pool"):[];'
+        'for(p=0;p<panels.length;p++){'
+        'panels[p].className=panels[p].getAttribute("data-pool")===pool?"km-vol-pool is-on":"km-vol-pool";}'
+        'title=document.getElementById("km-vol-wayfinder");'
+        'if(title)title.textContent=pool==="littles"?"Faith Littles Volunteers":"Faith Kids Volunteers";'
+        'if(typeof fillVol==="function")fillVol(pool);}'
         'for(i=0;i<tabs.length;i++){tabs[i].onclick=function(){show(this.getAttribute("data-pool"));};}'
         'var note=document.getElementById("km-att-note");'
         'function setText(el, sel, text){var n=el?el.querySelector(sel):null;if(n)n.textContent=text;}'
@@ -1484,6 +1493,7 @@ def _page_script():
         'if(people[0]&&people[0].extra!==undefined){mode="extra";'
         'headers=[["Name","text",0],["Grade","text",0],["Involvements","text",0]];}'
         'else if(people[0]&&people[0].grade!==undefined){mode="grade";headers=[["Name","text",0],["Grade","text",0]];}'
+        'else if(people[0]&&people[0].roster){mode="roster";headers=[["Name","text",0],["Subgroups","text",0]];}'
         'for(var c=0;c<headers.length;c++){var th=document.createElement("th");'
         'th.className="col-sort";th.setAttribute("data-sort",headers[c][1]);'
         'th.textContent=headers[c][0];hr.appendChild(th);}'
@@ -1493,23 +1503,36 @@ def _page_script():
         'if(row.id>0)linkCell(tr,"/Person2/"+row.id,row.name||"");else cell(tr,row.name||"",0);'
         'if(mode==="grade")cell(tr,row.grade||"",0);'
         'else if(mode==="extra"){cell(tr,row.grade||"",0);cell(tr,row.extra||"",0);}'
+        'else if(mode==="roster")cell(tr,row.groups||"",0);'
         'else{cell(tr,row.serves||"",0);cell(tr,row.groups||"",0);}'
         'tb.appendChild(tr);}'
         'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);}'
-        'function volCard(id, title, people, tagSuggest, note){'
-        'var card=document.createElement("div");card.className="vbs-card";card.id=id;'
-        'renderPeople(card, title, people, tagSuggest, note||"");return card;}'
+        'var volCache=null;'
+        'function fillVol(pool){'
+        'if(!volCache||!document.getElementById("km-vol-roster-"+pool))return;'
+        'var block=volCache[pool]||{};'
+        'var who=pool==="littles"?"Faith Littles":"Faith Kids";'
+        'renderPeople(document.getElementById("km-vol-roster-"+pool),who+" master roster",block.roster||[],who+" volunteers",block.warn||"");'
+        'var pick=document.getElementById("km-vol-pick-"+pool);'
+        'var key=pick?pick.value:"greeters";'
+        'var people=[],title=who,note="";'
+        'if(key==="untagged"){people=block.untagged||[];title=who+" - no role yet";note=block.untagged_note||"";}'
+        'else{var roles=block.roles||[],i;'
+        'for(i=0;i<roles.length;i++)if(roles[i].key===key){people=roles[i].people||[];title=who+" - "+roles[i].label;note=roles[i].note||"";}}'
+        'renderPeople(document.getElementById("km-vol-sub-"+pool),title,people,title,note);}'
         'function loadVolunteers(){'
         'var box=document.getElementById("km-vol-lists");if(!box)return;'
+        'var picks=box.querySelectorAll("select");var s;'
+        'for(s=0;s<picks.length;s++){picks[s].onchange=function(){'
+        'fillVol(this.id.indexOf("littles")>=0?"littles":"kids");};}'
         '$.post(window.location.pathname,{tile:"volunteers"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
-        'while(box.firstChild)box.removeChild(box.firstChild);'
-        'if(!r||r.error){renderPeople(box,"Volunteers",[],"Kids", "Unavailable");return;}'
-        'if(r.warn){var ban=document.createElement("div");ban.className="info-banner";ban.textContent=r.warn;box.appendChild(ban);}'
-        'var roles=r.roles||[];var i;'
-        'for(i=0;i<roles.length;i++){box.appendChild(volCard(roles[i].id,roles[i].label,roles[i].people||[],"Kids "+roles[i].label,roles[i].note||""));}'
-        'box.appendChild(volCard("km-vol-untagged","No role yet",r.untagged||[],"Kids volunteers",r.untagged_note||""));})'
-        '.fail(function(){renderPeople(box,"Volunteers",[],"Kids","Unavailable");});'
+        'if(!r||r.error){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};}'
+        'else volCache=r;'
+        'var on=box.querySelector(".btn-col-toggle.is-on");'
+        'show(on&&on.getAttribute("data-pool")?on.getAttribute("data-pool"):"kids");})'
+        '.fail(function(){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};'
+        'show("kids");});'
         'function setProspect(id, count, orgId){var el=document.getElementById(id);if(!el)return;'
         'var n=el.querySelector(".vol-prospect-n");'
         'if(n)n.textContent=orgId?String(count):"-";'
@@ -1724,6 +1747,29 @@ def _prospect_tile(el_id, oid, label):
     return '<span class="vol-prospect-tile" id="' + el_id + '">' + inner + '</span>'
 
 
+def _vol_pool_shell(pool, on, cfg):
+    """One leaders involvement: master roster, then a subgroup menu."""
+    opts = []
+    for key, cfg_key, fallback, _cid in ROLE_SPECS:
+        opts.append(
+            '<option value="' + key + '">' + _html(_group_name(cfg, cfg_key, fallback)) + '</option>'
+        )
+    opts.append('<option value="untagged">No role yet</option>')
+    cls = 'km-vol-pool'
+    if on:
+        cls += ' is-on'
+    return ''.join([
+        '<div class="' + cls + '" data-pool="' + pool + '">',
+        '<div class="vbs-card" id="km-vol-roster-' + pool + '"><h3>Master roster</h3>',
+        '<p class="meta-line">Loading...</p></div>',
+        '<label class="km-field km-vol-pick">Subgroup',
+        '<select id="km-vol-pick-' + pool + '">' + ''.join(opts) + '</select></label>',
+        '<div class="vbs-card" id="km-vol-sub-' + pool + '"><h3>Subgroup</h3>',
+        '<p class="meta-line">Loading...</p></div>',
+        '</div>',
+    ])
+
+
 def _volunteers_shell(cfg):
     """Volunteers page. Numbers and lists load after the shell, each on its own request."""
     littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
@@ -1733,12 +1779,21 @@ def _volunteers_shell(cfg):
         '<p class="meta-line">Greeters, Supervisors, Teachers, and Shepherds. '
         'A person can be in more than one. Faith Littles uses its own leaders involvement.</p></div>',
         '<div class="cover-cta">',
-        _prospect_tile('km-prospect-littles', littles_oid, 'Faith Littles'),
-        _prospect_tile('km-prospect-kids', kids_oid, 'Faith Kids'),
+        _prospect_tile('km-prospect-littles', littles_oid, 'Faith Littles Prospects'),
+        _prospect_tile('km-prospect-kids', kids_oid, 'Faith Kids Prospects'),
         '<a class="btn-primary" href="' + _html(_onboarding_url(cfg)) + '" target="_blank" rel="noopener">'
         'Open Volunteer Onboarding</a>',
         '</div>',
-        '<div id="km-vol-lists"><div class="vbs-card"><h3>Loading...</h3></div></div>',
+        '<div id="km-vol-lists">',
+        '<div class="home-att-head">',
+        '<h3 class="home-row-title home-row-title-artisan" id="km-vol-wayfinder">Faith Kids Volunteers</h3>',
+        '<div class="home-att-toggles">',
+        '<button type="button" class="btn-col-toggle" data-pool="littles">Faith Littles</button>',
+        '<button type="button" class="btn-col-toggle is-on" data-pool="kids">Faith Kids</button>',
+        '</div></div>',
+        _vol_pool_shell('littles', False, cfg),
+        _vol_pool_shell('kids', True, cfg),
+        '</div>',
         '<div class="vbs-card" id="km-vol-serving"><h3>Kids serving beyond Kids Ministry</h3>'
         '<p class="meta-line">Loading...</p></div>',
     ])
@@ -1942,43 +1997,48 @@ def _leader_rows(org_ids):
     return list(q.QuerySql(sql, p))
 
 
-def _volunteers_payload(cfg):
-    littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
-    kids_oid = _cfg_i(cfg, 'leaders_orgid')
+def _role_meta(cfg):
     roles_meta = []
     role_names = []
-    for _key, cfg_key, fallback, cid in ROLE_SPECS:
+    for key, cfg_key, fallback, _cid in ROLE_SPECS:
         gname = _group_name(cfg, cfg_key, fallback)
-        roles_meta.append((gname, fallback, cid))
+        roles_meta.append((key, gname, fallback))
         role_names.append(gname)
     if len(role_names) > 1:
         listed = ', '.join(role_names[:-1]) + ', or ' + role_names[-1]
     else:
         listed = ', '.join(role_names)
-    untagged_note = 'On a leaders involvement, and not in ' + listed + '.'
-    org_ids = []
-    if littles_oid > 0:
-        org_ids.append(littles_oid)
-    if kids_oid > 0 and kids_oid not in org_ids:
-        org_ids.append(kids_oid)
-    if not org_ids:
-        roles = []
-        for gname, fallback, cid in roles_meta:
-            roles.append({
-                'id': cid,
-                'label': fallback,
-                'note': 'Subgroup ' + gname + '. People in more than one role appear in each list.',
-                'people': [],
-            })
-        return {
-            'roles': roles,
-            'untagged': [],
-            'untagged_note': untagged_note,
-            'warn': 'Set the Faith Littles and Faith Kids leaders Org#s on the Config tab.',
-        }
+    untagged_note = 'On this leaders involvement, and not in ' + listed + '.'
+    return roles_meta, untagged_note
+
+
+def _empty_pool(roles_meta, untagged_note, warn):
+    roles = []
+    for key, gname, fallback in roles_meta:
+        roles.append({
+            'key': key,
+            'label': fallback,
+            'note': 'Subgroup ' + gname + '. People in more than one subgroup appear in each list.',
+            'people': [],
+        })
+    return {
+        'roster': [],
+        'roles': roles,
+        'untagged': [],
+        'untagged_note': untagged_note,
+        'warn': warn,
+    }
+
+
+def _pool_roster(rows, org_id, roles_meta, untagged_note):
+    """Everyone on one leaders involvement, plus each subgroup. Groups stay on that involvement."""
+    if org_id <= 0:
+        return _empty_pool(roles_meta, untagged_note, 'Set this leaders Org# on the Config tab.')
     by_pid = {}
     order = []
-    for r in _leader_rows(org_ids):
+    for r in rows or []:
+        if _i(r.OrganizationId) != org_id:
+            continue
         pid = _i(r.PeopleId)
         if pid <= 0:
             continue
@@ -1989,56 +2049,65 @@ def _volunteers_payload(cfg):
                 'last': _s(r.LastName),
                 'first': _s(r.FirstName),
                 'groups': '',
-                'orgs': [],
             }
             order.append(pid)
-        rec = by_pid[pid]
-        oid = _i(r.OrganizationId)
-        if oid > 0 and oid not in rec['orgs']:
-            rec['orgs'].append(oid)
-        rec['groups'] = _merge_groups(rec['groups'], _s(r.GroupNames))
+        by_pid[pid]['groups'] = _merge_groups(by_pid[pid]['groups'], _s(r.GroupNames))
     order.sort(key=lambda pid: (
         _s(by_pid[pid].get('last')).lower(),
         _s(by_pid[pid].get('first')).lower(),
         _s(by_pid[pid].get('name')).lower(),
     ))
+    roster = []
     buckets = {}
-    for gname, fallback, cid in roles_meta:
-        buckets[cid] = []
+    for key, _gname, _fallback in roles_meta:
+        buckets[key] = []
     untagged = []
     for pid in order:
         rec = by_pid[pid]
-        serves = []
-        if littles_oid > 0 and littles_oid in rec['orgs']:
-            serves.append('Faith Littles')
-        if kids_oid > 0 and kids_oid in rec['orgs']:
-            serves.append('Faith Kids')
         person = {
             'id': pid,
             'name': rec['name'],
-            'serves': ', '.join(serves),
             'groups': rec['groups'],
+            'roster': True,
         }
+        roster.append(person)
         matched = False
-        for gname, _fallback, cid in roles_meta:
+        for key, gname, _fallback in roles_meta:
             if _person_in_group(rec['groups'], gname):
-                buckets[cid].append(person)
+                buckets[key].append(person)
                 matched = True
         if not matched:
             untagged.append(person)
     roles = []
-    for gname, fallback, cid in roles_meta:
+    for key, gname, fallback in roles_meta:
         roles.append({
-            'id': cid,
+            'key': key,
             'label': fallback,
-            'note': 'Subgroup ' + gname + '. People in more than one role appear in each list.',
-            'people': buckets[cid],
+            'note': 'Subgroup ' + gname + '. People in more than one subgroup appear in each list.',
+            'people': buckets[key],
         })
     return {
+        'roster': roster,
         'roles': roles,
         'untagged': untagged,
         'untagged_note': untagged_note,
         'warn': '',
+    }
+
+
+def _volunteers_payload(cfg):
+    littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
+    kids_oid = _cfg_i(cfg, 'leaders_orgid')
+    roles_meta, untagged_note = _role_meta(cfg)
+    org_ids = []
+    if littles_oid > 0:
+        org_ids.append(littles_oid)
+    if kids_oid > 0 and kids_oid not in org_ids:
+        org_ids.append(kids_oid)
+    rows = _leader_rows(org_ids) if org_ids else []
+    return {
+        'littles': _pool_roster(rows, littles_oid, roles_meta, untagged_note),
+        'kids': _pool_roster(rows, kids_oid, roles_meta, untagged_note),
     }
 
 
