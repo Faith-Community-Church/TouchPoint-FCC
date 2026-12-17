@@ -368,7 +368,7 @@ def _person_meta(row):
     email = _s(_row(row, 'EmailAddress'))
     if email:
         parts.append(email)
-    return ' · '.join(parts)
+    return u' | '.join(parts)
 
 
 def _person(people_id):
@@ -1060,23 +1060,57 @@ def _json_text(val):
     return val
 
 
-def _json_ready(obj):
+def _json_escape(val):
+    # IronPython's json.dumps rejects some unicode from person names.
+    # Build an ASCII JSON string instead.
+    text = _json_text(val)
+    try:
+        if not isinstance(text, unicode):
+            text = unicode(text)
+    except:
+        text = u''
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch == u'\\':
+            out.append(u'\\\\')
+        elif ch == u'"':
+            out.append(u'\\"')
+        elif ch == u'\n':
+            out.append(u'\\n')
+        elif ch == u'\r':
+            out.append(u'\\r')
+        elif ch == u'\t':
+            out.append(u'\\t')
+        elif code < 32 or code > 126:
+            out.append(u'\\u%04x' % code)
+        else:
+            out.append(ch)
+    return u'"' + u''.join(out) + u'"'
+
+
+def _json_body(obj):
     if isinstance(obj, dict):
-        ready = {}
+        parts = []
         for key in obj:
-            ready[_json_text(key)] = _json_ready(obj[key])
-        return ready
+            parts.append(_json_escape(key) + u':' + _json_body(obj[key]))
+        return u'{' + u','.join(parts) + u'}'
     if isinstance(obj, (list, tuple)):
-        return [_json_ready(item) for item in obj]
-    if isinstance(obj, (bool, int, float)):
-        return obj
-    return _json_text(obj)
+        return u'[' + u','.join([_json_body(item) for item in obj]) + u']'
+    if obj is None:
+        return u'null'
+    if obj is True:
+        return u'true'
+    if obj is False:
+        return u'false'
+    if isinstance(obj, float) or isinstance(obj, int):
+        return unicode(obj)
+    return _json_escape(obj)
 
 
 def _json_out(obj):
     try:
-        import json
-        print json.dumps(_json_ready(obj))
+        print _json_body(obj).encode('ascii')
     except:
         print '{"error":"Could not build a response."}'
 
@@ -1198,7 +1232,7 @@ def _list_html(rows, empty, can_include, approval_required, cap, suggest):
         stamp = _sort_stamp(_row(row, 'CreatedDate'))
         preview = _preview(_body(row))
         in_feed = _in_feed(row, approval_required)
-        status = 'In the feed' if in_feed else 'Waiting'
+        status = 'Active Prayer Requests' if in_feed else 'Waiting on Approval'
         if about > 0:
             person = '<a href="/Person2/' + str(about) + '" target="_blank" rel="noopener">' + _html(name) + '</a>'
         else:
@@ -1241,8 +1275,8 @@ def _tile_queue():
             missing += 'it' if len(keywords['missing']) == 1 else 'them'
             missing += ' under Admin, Lookup Codes, Keywords before using the feed.'
         _json_out({
-            'waiting_html': _list_html(waiting, 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.', can_include, approval, 0, 'Prayer feed waiting'),
-            'feed_html': _list_html(posted, 'Nothing from those keywords is in the feed yet.', can_include, approval, FEED_SHOW, 'Prayer feed'),
+            'waiting_html': _list_html(waiting, 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.', can_include, approval, 0, 'Waiting on Approval'),
+            'feed_html': _list_html(posted, 'No active prayer requests yet.', can_include, approval, FEED_SHOW, 'Active Prayer Requests'),
             'waiting': len(waiting),
             'feed': len(posted),
             'missing': missing,
@@ -1356,23 +1390,26 @@ def _shell():
     parts.append('</div></div></div>')
     parts.append('<div id="pf-notice"></div><div id="pf-missing"></div>')
     parts.append('<div class="stats-grid">')
-    parts.append('<a class="stat-card stat-card-clickable" id="stat-waiting" href="#drill-waiting">')
+    parts.append('<a class="stat-card stat-card-clickable" id="stat-waiting" href="#drill-list" data-tab="waiting">')
     parts.append('<div class="stat-value" id="n-waiting">...</div>')
-    parts.append('<div class="stat-label">Waiting</div>')
+    parts.append('<div class="stat-label">Waiting on Approval</div>')
     parts.append('<div class="stat-drill-hint">Show these requests</div></a>')
-    parts.append('<a class="stat-card stat-card-clickable" id="stat-feed" href="#drill-feed">')
+    parts.append('<a class="stat-card stat-card-clickable" id="stat-feed" href="#drill-active" data-tab="active">')
     parts.append('<div class="stat-value" id="n-feed">...</div>')
-    parts.append('<div class="stat-label">In the feed</div>')
+    parts.append('<div class="stat-label">Active Prayer Requests</div>')
     parts.append('<div class="stat-drill-hint">Show these requests</div></a>')
     parts.append('</div>')
     parts.append('<div class="dash-tabs">')
-    parts.append('<button type="button" class="dash-tab active" data-tab="queues">Requests</button>')
+    parts.append('<button type="button" class="dash-tab active" data-tab="waiting">Waiting on Approval</button>')
+    parts.append('<button type="button" class="dash-tab" data-tab="active">Active Prayer Requests</button>')
     parts.append('<button type="button" class="dash-tab" data-tab="write">Write a note</button>')
     parts.append('<button type="button" class="dash-tab dash-tab-refresh" id="pf-refresh">Refresh</button>')
     parts.append('</div>')
-    parts.append('<div class="tab-panel active" id="drill-list" data-panel="queues">')
-    parts.append('<section class="section" id="drill-waiting"><h2 class="section-title">Waiting for approval</h2><div id="list-waiting">Loading...</div></section>')
-    parts.append('<section class="section" id="drill-feed"><h2 class="section-title">In the feed</h2><div id="list-feed">Loading...</div></section>')
+    parts.append('<div class="tab-panel active" id="drill-list" data-panel="waiting">')
+    parts.append('<section class="section" id="drill-waiting"><h2 class="section-title">Waiting on Approval</h2><div id="list-waiting">Loading...</div></section>')
+    parts.append('</div>')
+    parts.append('<div class="tab-panel" id="drill-active" data-panel="active">')
+    parts.append('<section class="section"><h2 class="section-title">Active Prayer Requests</h2><div id="list-feed">Loading...</div></section>')
     parts.append('</div>')
     parts.append('<div class="tab-panel" id="panel-write" data-panel="write">')
     parts.append('<div class="selector-card"><h2><i class="fa fa-search" aria-hidden="true"></i> Who is this about?</h2><div class="search-wrap">')
@@ -1478,7 +1515,7 @@ $(function () {
   $('.stat-card').on('click', function () {
     $('.stat-card').removeClass('active');
     $(this).addClass('active');
-    showTab('queues');
+    showTab($(this).attr('data-tab') || 'waiting');
   });
   $('#pf-search').on('click', function () {
     post({ tile: 'search', find: $('#pf-find').val() }, function (body) {
@@ -1500,32 +1537,33 @@ $(function () {
   });
   $('#pf-save').on('click', function () {
     if (!window.confirm('Save this note?')) return;
+    var includeNow = $('#pf-infeed').is(':checked');
     post({
       action: 'save',
       peopleid: String(peopleId),
       note: $('#pf-note').val() || '',
-      infeed: $('#pf-infeed').is(':checked') ? '1' : '0'
+      infeed: includeNow ? '1' : '0'
     }, function (body) {
       if (body.ok) {
         $('#pf-note').val('');
         $('#pf-count').text('0 / 2000');
         peopleId = 0;
         $('#pf-chosen').empty();
-        showTab('queues');
+        showTab(includeNow ? 'active' : 'waiting');
         loadQueue();
       }
     });
   });
-  $('#drill-list').on('click', '[data-include]', function () {
+  $(document).on('click', '[data-include]', function () {
     if (!window.confirm('Approve this prayer request for the feed?')) return;
     post({ action: 'include', includeid: $(this).attr('data-include') }, function (body) {
-      if (body.ok) loadQueue();
+      if (body.ok) { showTab('active'); loadQueue(); }
     });
   });
-  $('#drill-list').on('click', '[data-remove]', function () {
+  $(document).on('click', '[data-remove]', function () {
     if (!window.confirm('Take this prayer request out of the prayer feed?')) return;
     post({ action: 'remove', removeid: $(this).attr('data-remove') }, function (body) {
-      if (body.ok) loadQueue();
+      if (body.ok) { showTab('waiting'); loadQueue(); }
     });
   });
   $(document).on('click', 'th.col-sort', function () {
