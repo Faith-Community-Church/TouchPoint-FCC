@@ -689,7 +689,7 @@ def _stale_legend_html():
     return html
 
 
-AREA_ORDER = ['kids', 'student', 'adult', 'mcl', 'worship', 'outreach', 'missions']
+AREA_ORDER = ['kids', 'student', 'safety', 'adult', 'mcl', 'worship', 'outreach', 'missions']
 
 # List keys that are Child Safety Protocol (CSP) / HR compliance by default.
 # Used when older JSON omits the per-list `csp` flag.
@@ -746,6 +746,8 @@ def _empty_list_cfg(label=''):
         'kw_fl_training': '',
         'track': 'full',
         'has_fl_training': False,
+        # Optional list-level roles (non-empty overrides area roles). Safety soft-defaults.
+        'roles': [],
         # Child Safety Protocol pipeline — homepage widget roll-up
         'csp': False,
     }
@@ -859,13 +861,29 @@ def _default_config():
                     },
                 },
             },
+            'safety': {
+                'label': 'Safety Team',
+                'roles': ['Safety Team'],
+                'view_only_role': '',
+                'email_from_peopleid': 0,
+                'prior_app_orgid': 0,
+                'cpp_violation_ev': '',
+                'lists': {
+                    'safety': {
+                        'label': 'Safety',
+                        'orgid': 0,
+                        'track': 'full',
+                        'csp': True,
+                        'roles': ['Safety Team'],
+                    },
+                },
+            },
             'adult': {
                 'label': 'Adult Ministries',
                 'roles': ['Adult Min'],
                 'view_only_role': '',
                 'lists': {
                     'hospitality': {'label': 'Hospitality', 'orgid': 0, 'track': 'simple', 'csp': False},
-                    'safety': {'label': 'Safety', 'orgid': 0, 'track': 'full', 'csp': True},
                     'medical': {'label': 'Medical', 'orgid': 0, 'track': 'simple', 'csp': False},
                 },
             },
@@ -1534,6 +1552,37 @@ def _load_config():
                 for lk in seed.keys():
                     areas[ak]['lists'][lk] = _normalize_list_cfg(seed.get(lk) or {}, lk)
 
+    # Soft-migrate: Safety list under adult keeps Org ID; ensure Safety Team roles.
+    # Prefer a dedicated safety area when adult still owns the only safety list.
+    adult = areas.get('adult') or {}
+    adult_lists = adult.get('lists') or {}
+    if 'safety' in adult_lists:
+        adult_lists['safety'] = _normalize_list_cfg(adult_lists.get('safety') or {}, 'safety')
+        adult['lists'] = adult_lists
+        areas['adult'] = adult
+        # If top-level safety area has no orgid yet, copy adult's configured safety list up
+        saf_area = areas.get('safety') or {}
+        saf_lists = saf_area.get('lists') or {}
+        saf_lc = saf_lists.get('safety') or {}
+        adult_saf = adult_lists.get('safety') or {}
+        if _orgid(adult_saf) > 0 and _orgid(saf_lc) <= 0:
+            if not isinstance(saf_area, dict) or not saf_area:
+                saf_area = ((_default_config().get('areas') or {}).get('safety') or {}).copy()
+            saf_lists = dict(saf_lists) if isinstance(saf_lists, dict) else {}
+            saf_lists['safety'] = _normalize_list_cfg(dict(adult_saf), 'safety')
+            saf_area['lists'] = saf_lists
+            saf_area['roles'] = ['Safety Team']
+            if not _s(saf_area.get('label')):
+                saf_area['label'] = 'Safety Team'
+            areas['safety'] = _normalize_area_cfg(saf_area, 'safety')
+            # Hide duplicate under adult so one nav pill / one home tile
+            try:
+                del adult_lists['safety']
+            except:
+                adult_lists['safety'] = {'orgid': 0}
+            adult['lists'] = adult_lists
+            areas['adult'] = adult
+
     cfg['areas'] = areas
     cfg['progress_note'] = _progress_note_cfg(cfg)
     return cfg
@@ -1590,6 +1639,32 @@ def _can_see_area(cfg, area_key):
     return False
 
 
+def _list_roles(list_cfg, area_cfg):
+    """List-level roles override area roles when non-empty."""
+    roles = None
+    if isinstance(list_cfg, dict):
+        roles = list_cfg.get('roles')
+    if isinstance(roles, list) and len(roles) > 0:
+        return roles
+    if isinstance(area_cfg, dict):
+        return area_cfg.get('roles') or []
+    return []
+
+
+def _can_see_list(cfg, area_key, list_key, list_cfg=None, area_cfg=None):
+    """Staff/Elders + ministry role (list roles override area). Admin always."""
+    if _is_admin():
+        return True
+    if not (_has_role('Staff') or _has_role('Elders')):
+        return False
+    if area_cfg is None or list_cfg is None:
+        area_cfg, list_cfg = _list_cfg(cfg, area_key, list_key)
+    for r in _list_roles(list_cfg, area_cfg):
+        if _has_role(_s(r)):
+            return True
+    return False
+
+
 def _is_view_only(cfg, area_key):
     if _is_admin():
         return False
@@ -1604,25 +1679,26 @@ def _is_view_only(cfg, area_key):
 
 
 def _configured_lists(cfg, area_key):
-    """Return list_key -> list_cfg for lists with orgid > 0."""
+    """Return list_key -> list_cfg for lists with orgid > 0 that the user may open."""
     areas = cfg.get('areas') or {}
     area = areas.get(area_key) or {}
     lists = area.get('lists') or {}
     out = {}
     for k in lists.keys():
         lc = lists[k] or {}
-        if _orgid(lc) > 0:
-            out[k] = lc
+        if _orgid(lc) <= 0:
+            continue
+        if not _can_see_list(cfg, area_key, k, lc, area):
+            continue
+        out[k] = lc
     return out
 
 
 def _visible_areas(cfg):
-    """Areas the current user can see that have at least one configured list (work tabs)."""
+    """Areas with at least one configured list the current user can open (work tabs)."""
     areas = cfg.get('areas') or {}
     visible = []
     for k in _area_keys(cfg):
-        if not _can_see_area(cfg, k):
-            continue
         configured = _configured_lists(cfg, k)
         if configured:
             visible.append((k, areas.get(k) or {}, configured))
@@ -1630,13 +1706,13 @@ def _visible_areas(cfg):
 
 
 def _home_areas(cfg):
-    """Areas visible by role for Home tiles — includes unconfigured (show as not set up)."""
+    """Home tiles: area role match (incl. unconfigured) or any list the user can open."""
     areas = cfg.get('areas') or {}
     out = []
     for k in _area_keys(cfg):
-        if not _can_see_area(cfg, k):
-            continue
-        out.append((k, areas.get(k) or {}, _configured_lists(cfg, k)))
+        configured = _configured_lists(cfg, k)
+        if _can_see_area(cfg, k) or configured:
+            out.append((k, areas.get(k) or {}, configured))
     return out
 
 
@@ -1676,6 +1752,19 @@ def _normalize_list_cfg(lc, key=''):
     # Faith Kids minors: soft-default Safety Training EV when unset in stored JSON
     if _s(key) == 'kids' and not _s(out.get('ev_minor_training')):
         out['ev_minor_training'] = 'Minor_Child_Protection_Training_Date'
+    # Safety list: always limited to Safety Team (list-level roles override area)
+    if _s(key) == 'safety':
+        roles = out.get('roles')
+        if not isinstance(roles, list) or not roles:
+            out['roles'] = ['Safety Team']
+    # Normalize roles to a clean string list when present
+    if isinstance(out.get('roles'), list):
+        clean = []
+        for r in out.get('roles') or []:
+            rs = _s(r)
+            if rs and rs not in clean:
+                clean.append(rs)
+        out['roles'] = clean
     return out
 
 
@@ -1691,6 +1780,11 @@ def _normalize_area_cfg(area, area_key=''):
     out['email_from_peopleid'] = _i(out.get('email_from_peopleid'), 0)
     out['prior_app_orgid'] = _i(out.get('prior_app_orgid'), 0)
     out['roles'] = area.get('roles') if isinstance(area.get('roles'), list) else (base.get('roles') or [])
+    # Dedicated Safety area soft-default
+    if _s(area_key) == 'safety' and not out.get('roles'):
+        out['roles'] = ['Safety Team']
+        if not _s(out.get('label')):
+            out['label'] = 'Safety Team'
     lists_in = area.get('lists') if isinstance(area.get('lists'), dict) else {}
     lists_out = {}
     for lk in lists_in.keys():
@@ -5486,8 +5580,8 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0, msg_code=''):
     return html
 
 
-# Top work tabs only — short list labels (Home / Config stay separate).
-NAV_WORK_LIST_KEYS = ('littles', 'kids', 'students')
+# Top work tabs — appear when that list has orgid > 0 and the user passes list ACL.
+NAV_WORK_LIST_KEYS = ('littles', 'kids', 'students', 'safety')
 
 
 def _nav(cfg, area_key, list_key):
@@ -5502,7 +5596,7 @@ def _nav(cfg, area_key, list_key):
             if lk not in NAV_WORK_LIST_KEYS:
                 continue
             lc = configured[lk]
-            # Prefer short list names: Faith Littles / Faith Kids / Student Ministry
+            # Prefer short list names: Faith Littles / Faith Kids / Student Ministry / Safety
             label = _s(lc.get('label')) or lk
             cls = 'vod-tab'
             if ak == area_key and lk == list_key:
@@ -5570,7 +5664,7 @@ def _render_home_tiles_html(cfg):
         m = _area_metrics(cfg, ak, area_cfg, configured)
         has_cpp = m['has_cpp']
 
-        if ak in ('kids', 'student') and len(m['lists']) > 0:
+        if ak in ('kids', 'student', 'safety') and len(m['lists']) > 0:
             for lr in m['lists']:
                 href = SCRIPT_PATH + '?area=' + ak + '&list=' + lr['key']
                 ready_href = href + '&filter_step=ready'
@@ -5839,8 +5933,8 @@ def main():
             if action == 'tile_list':
                 area = _form_val('area', area)
                 list_key = _form_val('list', list_key)
-                if not _can_see_area(cfg, area):
-                    print '<div class="vod-empty">Not authorized for this area.</div>'
+                if not _can_see_list(cfg, area, list_key):
+                    print '<div class="vod-empty">Not authorized for this list.</div>'
                     return
                 print _render_list_cards_html(cfg, area, list_key, _i(_form_val('open'), 0))
                 return
@@ -5913,8 +6007,8 @@ def main():
                 _show(_render_home_page(cfg, msg or 'No lists configured for that area yet.', msg_code or 'err_generic'))
                 return
 
-        if not _can_see_area(cfg, area):
-            _show(_styles() + '<div class="vod-root">' + _msg_html('Not authorized for this area.', 'err_auth') + '</div>')
+        if not _can_see_list(cfg, area, list_key):
+            _show(_styles() + '<div class="vod-root">' + _msg_html('Not authorized for this list.', 'err_auth') + '</div>')
             return
 
         _show(_render_list_page(cfg, area, list_key, msg, _i(_form_val('open'), 0), msg_code))
