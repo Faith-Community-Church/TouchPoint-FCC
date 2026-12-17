@@ -92,12 +92,28 @@ model.Form = _brand_css('.sm-root') + r'''
 .dash-nav-segment { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin: 0 0 4px; }
 .sm-root .dash-tab { display: inline-block; border: 1px solid #EEF0F2; background: #FFFFFF; color: #14283C !important; padding: 4px 10px; border-radius: 6px; font-weight: 600; font-size: 12px; text-decoration: none !important; margin: 1px 2px; }
 .sm-root .dash-tab.active { border-color: #14283C; background: #14283C; color: #FFFFFF !important; }
+.cover-head h2 { margin: 0 0 4px; color: #14283C; font-size: 1.5em; font-weight: 400; }
+.cover-head-center, .cover-head-center h2, .cover-head-center .meta-line { text-align: center; }
+.meta-line { color: #14283C; opacity: .7; font-size: 13px; margin: 4px 0 10px; }
+.demo-subnav { text-align: center; position: sticky; top: 0; z-index: 6; background: #FFFFFF; padding: 8px 10px 10px; margin: 0 0 14px; border: 1px solid #DD5B58; border-radius: 10px; }
+.demo-subnav .dash-tab { margin: 3px; border-color: #DD5B58; }
 .home-band { padding: 16px 16px 10px; border-radius: 12px; margin: 0 0 14px; }
 .home-band-a { background: #FFFFFF; }
 .home-band-b { background: #EEF0F2; }
 .home-row-title { margin: 0 0 8px; color: #14283C; font-size: 16px; }
 .home-row-title-artisan { color: #DD5B58; font-weight: 700; }
+.home-att-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+.home-att-head .home-row-title { margin: 0; }
+.home-att-toggles { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn-col-toggle { background: #FFFFFF; color: #14283C; border: 1px solid #DD5B58; border-radius: 6px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.home-row-att { grid-template-columns: 1fr 1fr 1fr 1fr; align-items: end; }
+.home-row-att .home-month-head { min-height: 3.4em; }
+.home-month-col { display: flex; flex-direction: column; min-width: 0; }
+.home-month-head { margin: 0 0 6px; }
+.home-month-title { margin: 0; color: #565E66; font-size: 18px; font-weight: 700; }
+.home-month-note { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; font-style: italic; color: #565E66; opacity: .65; }
+.unique-count { color: #DD5B58; font-weight: 700; }
 .stats-grid > :only-child { max-width: 50%; }
 .sm-root .stat-card { background: #FFFFFF; border: 1px solid #E2E5E8; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(20,40,60,.04); text-decoration: none !important; color: inherit !important; display: block; }
 .stat-card.stat-hero { padding: 28px 20px; text-align: center; }
@@ -143,7 +159,7 @@ model.Form = _brand_css('.sm-root') + r'''
   .sm-logo { font-size: 16px; padding: 10px 16px; }
   .sm-root .dashboard-header h1 { font-size: 15px; }
   .dash-nav, .dash-nav-segment { width: 100%; }
-  .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid, .home-row-att { grid-template-columns: 1fr; }
   .stats-grid > :only-child { max-width: none; }
   .stat-card.stat-hero { padding: 20px 12px; }
   .stat-card.stat-hero .stat-value { font-size: 40px; }
@@ -176,7 +192,44 @@ model.Form = _brand_css('.sm-root') + r'''
       <a class="dash-tab" href="#tab">Tab</a>
     </div>
   </nav>
-  <div class="home-band home-band-a">
+  <div class="cover-head cover-head-center">
+    <h2>Section title</h2>
+    <p class="meta-line">Ministry year Month 1, Year – Month 30, Year</p>
+  </div>
+  <nav class="demo-subnav" aria-label="Preview sections">
+    <a class="dash-tab" href="#band-a">Section</a>
+    <a class="dash-tab" href="#band-b">Section</a>
+    <a class="dash-tab" href="#band-c">Section</a>
+    <a class="dash-tab" href="#band-d">Section</a>
+  </nav>
+  <div class="home-band home-band-b" id="band-a">
+    <div class="home-att-head">
+      <h3 class="home-row-title home-row-title-artisan">Wayfinder</h3>
+      <div class="home-att-toggles">
+        <button type="button" class="btn-col-toggle">Toggle</button>
+        <button type="button" class="btn-col-toggle">Toggle</button>
+      </div>
+    </div>
+    <div class="stats-grid home-row-att">
+      <div class="home-month-col">
+        <div class="home-month-head"><h4 class="home-month-title">Column</h4></div>
+        <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Label</div></a>
+      </div>
+      <div class="home-month-col">
+        <div class="home-month-head"><h4 class="home-month-title">Month</h4><div class="home-month-note">This period</div></div>
+        <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Label</div><div class="stat-label"><span class="unique-count">00</span> unique</div></a>
+      </div>
+      <div class="home-month-col">
+        <div class="home-month-head"><h4 class="home-month-title">Month</h4><div class="home-month-note">Last period</div></div>
+        <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Label</div><div class="stat-label"><span class="unique-count">00</span> unique</div></a>
+      </div>
+      <div class="home-month-col">
+        <div class="home-month-head"><h4 class="home-month-title">Column</h4></div>
+        <a class="stat-card" href="#drill-list"><div class="stat-value">00%</div><div class="stat-label">Label</div></a>
+      </div>
+    </div>
+  </div>
+  <div class="home-band home-band-a" id="band-b">
     <h2 class="home-row-title">Heading 2</h2>
     <div class="stats-grid">
       <a class="stat-card stat-hero" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Hero stat</div></a>
@@ -185,8 +238,8 @@ model.Form = _brand_css('.sm-root') + r'''
       <a class="stat-card" href="#drill-list"><div class="stat-value census-pct-up">+0%</div><div class="stat-label">Stat up</div></a>
     </div>
   </div>
-  <div class="home-band home-band-b">
-    <h2 class="home-row-title home-row-title-artisan">Heading 2</h2>
+  <div class="home-band home-band-b" id="band-c">
+    <h2 class="home-row-title home-row-title-artisan">Wayfinder</h2>
     <div class="stats-grid">
       <a class="stat-card" href="#drill-list"><div class="stat-value census-pct-down">&minus;0%</div><div class="stat-label">Stat down</div></a>
       <a class="stat-card" href="#drill-list"><div class="stat-value">00</div><div class="stat-label">Stat</div></a>

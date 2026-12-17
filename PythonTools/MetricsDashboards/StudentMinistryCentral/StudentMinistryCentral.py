@@ -5243,7 +5243,7 @@ def _css():
         '.demo-subnav .dash-tab{margin:3px;border-color:' + ar + '}'
         '.demo-subnav .dash-tab:hover{border-color:' + ny + ';color:' + ny + '!important}'
         '.demo-subnav .dash-tab.active{border-color:' + ny + ';background:' + ny + ';color:' + wt + '!important}'
-        '.cover-head h2{margin:0 0 4px;color:' + ny + '}'
+        '.cover-head h2{margin:0 0 4px;color:' + ny + ';font-weight:400}'
         '.cover-head-center,.cover-head-center h2,.cover-head-center .meta-line{text-align:center}'
         '.meta-line{color:' + ny + ';opacity:.7;font-size:13px;margin:4px 0 10px}'
         '.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0 0 16px}'

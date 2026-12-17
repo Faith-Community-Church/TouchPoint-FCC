@@ -36,9 +36,29 @@ Order on the page:
 4. `hdr-actions`: a `role-pill` (translucent white, 11px) and a white `btn-refresh` with a Font Awesome refresh icon.
 5. `dash-nav`: white bar, 1px Gray border, 10px corners, centered. A `dash-nav-caret` collapses `dash-nav-body`.
 6. Tabs in two rows when the page has a Home/Config row and a section row. Class `dash-tab`. Inactive tabs are white with a Gray border, 12px, weight 600. The active tab is Navy with white text.
-7. The view: bands, stat cards, then a card or a people table.
+7. The view. Home is the default, and it follows the home stack below. A later view may be shorter. It still uses these type styles.
 
-On a phone (720px and under), padding is 10px. The header is full width, with padding 14px 12px and a 15px title. The logo caps at 72px tall. Tabs are full width and centered. Stat grids are one column. A hero card uses 20px 12px padding and a 40px number. Section rows collapse behind their caret. The filter bar and `list-actions` stack, and inputs are full width. The people table is 12px inside `table-scroll`, which scrolls sideways on touch.
+On a phone (720px and under), padding is 10px. The header is full width, with padding 14px 12px and a 15px title. The logo caps at 72px tall. Tabs are full width and centered. The attendance row and the other stat grids are one column. A hero card uses 20px 12px padding and a 40px number. Section rows collapse behind their caret. The filter bar and `list-actions` stack, and inputs are full width. The people table is 12px inside `table-scroll`, which scrolls sideways on touch.
+
+## Home view
+
+The home view is the Student Ministry Central home tab. The navy header above it stays. This stack is the content under the page tabs.
+
+1. `cover-head cover-head-center`. The title is an `h2`, Navy, weight 400, centered, margin `0 0 4px`. It stays lighter than the column titles under it.
+2. `meta-line` under that title, centered, 13px, Navy at 70% opacity. The default line names the ministry year: "Ministry year {start} – {end}".
+3. `demo-subnav` when the view has more than one band. White bar, 1px Artisan border, 10px corners, centered, sticky. Each link is a `dash-tab` that jumps to a band id. Those links stay white. The Navy fill is for the page tabs in `dash-nav`, not for this jump bar.
+4. The first numbers band is `home-band home-band-b` (Gray), 12px corners, padding 16px 16px 10px.
+5. `home-att-head` puts a wayfinder on the left and optional toggles on the right.
+   - The wayfinder is `home-row-title home-row-title-artisan`: 16px, weight 700, Artisan.
+   - Toggles are `btn-col-toggle`: white, Navy text, 6px corners, 13px, weight 600. On this row the border is Artisan. `.is-on` fills Navy with white text.
+6. One column per number, in `stats-grid home-row-att` (`1fr 1fr 1fr 1fr`, aligned to the bottom). `home-month-head` sits above the card. The head reserves `min-height: 3.4em` so a title with a note lines up with a title that has none.
+   - `home-month-title` is 18px, weight 700, Dark Gray.
+   - `home-month-note` is optional: 11px, italic, weight 400, Dark Gray at 65% opacity. "This Month" and "Last Month" are the usual notes.
+7. The card under that head. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. A unique count uses `unique-count`: Artisan, weight 700.
+
+A page may add or drop a wayfinder, a note, a toggle, or the section jump when that page needs a different label. The type styles stay. Do not invent a second title size for a one-off label.
+
+A later band may be `home-band-a` (white) or `home-band-navy` (Navy, with white titles and white cards). A title on the navy band is the same `h2`, in white. A plain section title that is not a wayfinder is `home-row-title`: 16px Navy.
 
 ## Numbers
 
