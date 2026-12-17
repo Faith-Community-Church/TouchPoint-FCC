@@ -107,15 +107,16 @@ model.Form = _brand_css('.sm-root') + r'''
 .home-att-toggles { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .btn-col-toggle { background: #FFFFFF; color: #14283C; border: 1px solid #DD5B58; border-radius: 6px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
-.home-row-att { grid-template-columns: 1fr 1fr 1fr 1fr; align-items: end; }
+.home-row-att { grid-template-columns: 1fr 1fr 1fr 1fr; align-items: stretch; }
 .home-row-att .home-month-head { min-height: 3.4em; }
-.home-month-col { display: flex; flex-direction: column; min-width: 0; }
+.home-month-col { display: flex; flex-direction: column; min-width: 0; height: 100%; }
 .home-month-head { margin: 0 0 6px; }
 .home-month-title { margin: 0; color: #565E66; font-size: 18px; font-weight: 700; }
 .home-month-note { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; font-style: italic; color: #565E66; opacity: .65; }
 .unique-count { color: #DD5B58; font-weight: 700; }
 .stats-grid > :only-child { max-width: 50%; }
-.sm-root .stat-card { background: #FFFFFF; border: 1px solid #E2E5E8; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(20,40,60,.04); text-decoration: none !important; color: inherit !important; display: block; }
+.sm-root .stat-card { background: #FFFFFF; border: 1px solid #E2E5E8; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(20,40,60,.04); text-decoration: none !important; color: inherit !important; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; height: 100%; }
+.sm-root .home-row-att .stat-card { flex: 1 1 auto; height: auto; min-height: 144px; }
 .stat-card.stat-hero { padding: 28px 20px; text-align: center; }
 .stat-card.stat-hero .stat-value { font-size: 52px; }
 .stat-card.stat-hero .stat-label { font-size: 16px; margin-top: 8px; }
@@ -161,6 +162,7 @@ model.Form = _brand_css('.sm-root') + r'''
   .dash-nav, .dash-nav-segment { width: 100%; }
   .stats-grid, .home-row-att { grid-template-columns: 1fr; }
   .stats-grid > :only-child { max-width: none; }
+  .sm-root .home-row-att .stat-card { min-height: 128px; }
   .stat-card.stat-hero { padding: 20px 12px; }
   .stat-card.stat-hero .stat-value { font-size: 40px; }
   .list-actions { flex-direction: column; align-items: stretch; }

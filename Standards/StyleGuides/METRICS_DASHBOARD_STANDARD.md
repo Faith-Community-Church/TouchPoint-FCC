@@ -51,7 +51,7 @@ The home view is the Student Ministry Central home tab. The navy header above it
 5. `home-att-head` puts a wayfinder on the left and optional toggles on the right.
    - The wayfinder is `home-row-title home-row-title-artisan`: 16px, weight 700, Artisan.
    - Toggles are `btn-col-toggle`: white, Navy text, 6px corners, 13px, weight 600. On this row the border is Artisan. `.is-on` fills Navy with white text.
-6. One column per number, in `stats-grid home-row-att` (`1fr 1fr 1fr 1fr`, aligned to the bottom). `home-month-head` sits above the card. The head reserves `min-height: 3.4em` so a title with a note lines up with a title that has none.
+6. One column per number, in `stats-grid home-row-att` (`1fr 1fr 1fr 1fr`). The columns stretch, and the cards in that row share one height. Each card is at least 144px (`min-height: 144px`, `flex: 1`) and grows to the tallest card. `home-month-head` sits above the card. The head reserves `min-height: 3.4em` so a title with a note lines up with a title that has none.
    - `home-month-title` is 18px, weight 700, Dark Gray.
    - `home-month-note` is optional: 11px, italic, weight 400, Dark Gray at 65% opacity. "This Month" and "Last Month" are the usual notes.
 7. The card under that head. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. A unique count uses `unique-count`: Artisan, weight 700.
@@ -66,7 +66,7 @@ A stat card that is built from rows is a link to `#drill-list`, the same way Stu
 
 `stats-grid` is `repeat(auto-fit, minmax(160px, 1fr))` with a 10px gap. A compact row uses 120px. The cards share the row. They are not a fixed width. One card in that row stops at 50% of the row (`max-width: 50%` on the only child). A row that names its columns, such as the four attendance columns, keeps those columns.
 
-`stat-card` is white, 1px `#E2E5E8`, 10px corners, padding 12px 14px, a light shadow. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. Hover draws an Artisan border and a 3px Artisan ring.
+`stat-card` is white, 1px `#E2E5E8`, 10px corners, padding 12px 14px, a light shadow. The value is 28px Navy, weight 700. The label is 12px Navy, weight 600. Cards in the same row share one height: the row stretches, and each card is `height: 100%`. Hover draws an Artisan border and a 3px Artisan ring. The ring sits outside the box, so it does not change the card height.
 
 A hero card (`.stat-card.stat-hero`) centers the number at 52px.
 
