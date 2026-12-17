@@ -761,6 +761,7 @@ LIST_FIELD_DEFS = [
     ('kw_references', 'Keyword: References (marks complete)'),
     ('kw_shadowing', 'Keyword: Shadowing (marks complete)'),
     ('kw_fl_training', 'Keyword: FL Training (optional)'),
+    ('roles', 'List roles (comma-separated; blank = use area roles)'),
 ]
 
 
@@ -3497,19 +3498,45 @@ def _action_save_area_config(area_key, posted=None):
         if lk not in list_keys:
             list_keys.append(lk)
 
+    def take_bool(name):
+        """Checkbox: present/truthy in packed or form → True; absent on full save → False."""
+        if posted is not None:
+            return _s(posted.get(name)).lower() in ('1', 'true', 'on', 'yes')
+        return has_field(name)
+
     saw_list = False
     orgid_bits = []
     expected_orgids = {}
     for lk in list_keys:
         lc = _normalize_list_cfg(lists.get(lk) or _empty_list_cfg(lk), lk)
+        list_touched = False
         for field, _lab in LIST_FIELD_DEFS:
             n = 'cfg_' + lk + '_' + field
             if has_field(n):
                 saw_list = True
+                list_touched = True
             if field == 'orgid':
                 lc['orgid'] = _i(take(n, lc.get('orgid')), _i(lc.get('orgid'), 0))
+            elif field == 'roles':
+                existing_roles = lc.get('roles') or []
+                if isinstance(existing_roles, list):
+                    existing_s = ','.join([_s(x) for x in existing_roles])
+                else:
+                    existing_s = _s(existing_roles)
+                raw_roles = take(n, existing_s)
+                rr = []
+                for part in _s(raw_roles).split(','):
+                    r = _s(part)
+                    if r and r not in rr:
+                        rr.append(r)
+                lc['roles'] = rr
             else:
                 lc[field] = take(n, lc.get(field))
+        # Booleans (unchecked boxes omitted from packed GET / POST)
+        if list_touched or posted is not None:
+            lc['csp'] = take_bool('cfg_' + lk + '_csp')
+            lc['has_fl_training'] = take_bool('cfg_' + lk + '_has_fl_training')
+            saw_list = True
         lists[lk] = lc
         expected_orgids[lk] = _i(lc.get('orgid'), 0)
         orgid_bits.append(_s(lk) + '=' + str(expected_orgids[lk]))
@@ -5765,29 +5792,50 @@ def _render_home_page(cfg, msg, msg_code=''):
     return html
 
 
+def _config_field_row(name, label, value, input_type='text'):
+    """One label + input row for the Config grid."""
+    html = '<label for="' + _html(name) + '">' + _html(label) + '</label>'
+    if input_type == 'checkbox':
+        checked = ' checked="checked"' if value else ''
+        html += '<div><input type="checkbox" id="' + _html(name) + '" name="' + _html(name) + '" value="1"' + checked + ' /></div>'
+    else:
+        html += '<input type="' + _html(input_type) + '" id="' + _html(name) + '" name="' + _html(name) + '" value="' + _html(value) + '" />'
+    return html
+
+
 def _render_config_page(cfg, msg, msg_code=''):
-    """Config = Special Content text file. Forms are not the source of truth."""
+    """Admin Config: editable forms per ministry (collapsed) + readonly raw JSON.
+
+    Runtime CFG-01: one Special Content JSON store. Forms write that file via
+    vodSaveArea → do=scfg → WriteContentText (same store the script reads).
+    """
     areas = cfg.get('areas') or {}
     raw = _raw_content_text(CONFIG_CONTENT_NAME)
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
     html += _page_header_html(
-        'Admin config for Volunteer Onboarding. Edits the Special Content JSON only — '
-        'does not change people or Involvement membership.',
+        'Admin config for Volunteer Onboarding. Saves to Special Content text '
+        + CONFIG_CONTENT_NAME + '. Does not change people or Involvement membership.',
         cfg=cfg
     )
     html += _nav(cfg, 'config', '')
     html += _msg_html(msg, msg_code)
     html += '<div class="vod-panel vod-config">'
 
-    html += '<h2 style="margin:0 0 8px;font-size:18px;color:#012B58">Special Content config file</h2>'
-    html += '<p style="font-size:14px;line-height:1.45;color:#334155">Edit the Text document named <code>' + CONFIG_CONTENT_NAME + '</code> '
-    html += 'under <b>Administration → Special Content → Text</b>. The dashboard reads that JSON on every page load. '
+    html += '<h2 style="margin:0 0 8px;font-size:18px;color:#012B58">Ministry settings</h2>'
+    html += '<p style="font-size:14px;line-height:1.45;color:#666677">Expand a ministry, edit fields, and Save. '
     html += 'Empty Involvement # (<code>orgid: 0</code>) hides that list from the work tabs. '
-    html += 'Set <code>"csp": true</code> on lists that belong in the CSP homepage widget '
-    html += '(Faith Littles, Faith Kids, Student Ministry, Safety).</p>'
+    html += 'CSP lists roll into the homepage widget. List roles override area roles when set '
+    html += '(e.g. Safety → <code>Safety Team</code>).</p>'
 
-    html += '<h3 style="margin:18px 0 8px;font-size:15px;color:#012B58">Currently loaded</h3>'
+    # Hidden form used by vodAddList
+    html += '<form id="vod-add-list-form" method="post" action="' + SCRIPT_PATH + '" style="display:none">'
+    html += '<input type="hidden" name="action" value="add_list" />'
+    html += '<input type="hidden" name="area_key" value="" />'
+    html += '<input type="hidden" name="new_list_key" value="" />'
+    html += '<input type="hidden" name="new_list_label" value="" />'
+    html += '</form>'
+
     for ak in _area_keys(cfg):
         area = areas.get(ak) or {}
         lists = area.get('lists') or {}
@@ -5795,44 +5843,97 @@ def _render_config_page(cfg, msg, msg_code=''):
         html += '<summary><i class="fa fa-caret-right vod-area-caret" aria-hidden="true"></i>'
         html += '<span>' + _html(_s(area.get('label')) or ak) + '</span>'
         html += '<span class="vod-config-key">' + _html(ak) + '</span></summary>'
-        html += '<div style="margin:10px 0;font-size:13px;color:#334155">'
-        html += 'Roles: ' + _html(', '.join(area.get('roles') or []) or '—')
-        html += ' · From PeopleId: ' + _html(area.get('email_from_peopleid') or '—')
+
+        html += '<form class="vod-config-form" method="post" action="' + SCRIPT_PATH + '" '
+        html += 'onsubmit="return vodSaveArea(this)">'
+        html += '<input type="hidden" name="area_key" value="' + _html(ak) + '" />'
+        html += '<input type="hidden" name="action" value="save_area_config" />'
+
+        html += '<div class="grid" style="margin-top:12px">'
+        html += _config_field_row('cfg_label', 'Area label', _s(area.get('label')))
+        html += _config_field_row('cfg_roles', 'Area roles (comma-separated)', ','.join(area.get('roles') or []))
+        html += _config_field_row('cfg_view_only_role', 'View-only role', _s(area.get('view_only_role')))
+        html += _config_field_row('cfg_from_peopleid', 'Email from PeopleId', _s(area.get('email_from_peopleid') or '0'))
+        html += _config_field_row('cfg_prior_app_orgid', 'Prior application Org #', _s(area.get('prior_app_orgid') or '0'))
+        html += _config_field_row('cfg_cpp_violation_ev', 'CPP / ineligibility EV', _s(area.get('cpp_violation_ev')))
         html += '</div>'
+
         if not lists:
-            html += '<p style="color:#64748b;font-size:13px">No lists.</p>'
+            html += '<p style="color:#666677;font-size:13px;margin:12px 0">No lists yet.</p>'
         for lk in _list_order(lists):
             lc = lists.get(lk) or {}
             orgid = _i(lc.get('orgid'), 0)
-            html += '<div class="vod-config-list" style="margin-top:8px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff">'
-            html += '<div style="font-weight:700;color:#012B58">' + _html(lc.get('label') or lk)
-            html += ' <span class="vod-config-key">' + _html(lk) + '</span></div>'
-            html += '<div style="font-size:13px;margin-top:4px">Involvement # <b>' + str(orgid) + '</b>'
+            html += '<div class="vod-config-list" style="margin-top:12px;padding:12px 14px;border:1px solid #e4e2d6;border-radius:8px;background:#fff">'
+            html += '<div style="font-weight:700;color:#012B58;margin-bottom:8px">' + _html(lc.get('label') or lk)
+            html += ' <span class="vod-config-key">' + _html(lk) + '</span>'
             if orgid <= 0:
-                html += ' <span style="color:#E52300">(hidden until orgid &gt; 0)</span>'
-            if lc.get('csp'):
-                html += ' <span style="display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#CCEBFF;color:#012B58;font-size:11px;font-weight:700">CSP</span>'
-            else:
-                html += ' <span style="display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#e2e8f0;color:#64748b;font-size:11px;font-weight:700">Ministry only</span>'
+                html += ' <span style="color:#E52300;font-size:12px;font-weight:600">(hidden until orgid &gt; 0)</span>'
             html += '</div>'
-            html += '<div style="font-size:12px;color:#64748b;margin-top:4px">template: ' + _html(lc.get('email_template') or '—') + '</div>'
-            html += '</div>'
+            html += '<div class="grid">'
+            for field, lab in LIST_FIELD_DEFS:
+                name = 'cfg_' + lk + '_' + field
+                if field == 'orgid':
+                    val = str(_i(lc.get('orgid'), 0))
+                    html += _config_field_row(name, lab, val, 'number')
+                elif field == 'roles':
+                    roles = lc.get('roles') or []
+                    if isinstance(roles, list):
+                        val = ','.join([_s(x) for x in roles])
+                    else:
+                        val = _s(roles)
+                    html += _config_field_row(name, lab, val)
+                else:
+                    html += _config_field_row(name, lab, _s(lc.get(field)))
+            html += _config_field_row('cfg_' + lk + '_csp', 'CSP homepage widget', bool(lc.get('csp')), 'checkbox')
+            html += _config_field_row(
+                'cfg_' + lk + '_has_fl_training', 'Faith Littles training step',
+                bool(lc.get('has_fl_training')), 'checkbox'
+            )
+            html += '</div></div>'
+
+        html += '<div class="vod-config-add-list">'
+        html += '<button type="button" class="vod-icon-btn" title="Add list" '
+        html += 'onclick="return vodAddList(\'' + _html(ak) + '\')">+</button>'
+        html += '</div>'
+        html += '<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">'
+        html += '<button type="submit" class="vod-btn vod-btn-success">Save ' + _html(_s(area.get('label')) or ak) + '</button>'
+        html += '</div>'
+        html += '</form>'
         html += '</details>'
 
-    html += '<h3 style="margin:18px 0 8px;font-size:15px;color:#012B58">Raw file contents</h3>'
-    html += '<p style="font-size:12px;color:#64748b;margin:0 0 8px">Source: Special Content Text <code>' + _html(CONFIG_CONTENT_NAME) + '</code>'
+    # Add ministry area
+    html += '<div class="vod-add-area">'
+    html += '<h3>Add ministry area</h3>'
+    html += '<form method="post" action="' + SCRIPT_PATH + '">'
+    html += '<input type="hidden" name="action" value="add_area" />'
+    html += '<div class="row">'
+    html += '<input type="text" name="new_area_label" placeholder="Label (e.g. Safety Team)" />'
+    html += '<input type="text" name="new_area_key" placeholder="Key (optional slug)" />'
+    html += '<input type="text" name="new_area_roles" placeholder="Roles (comma-separated)" />'
+    html += '<button type="submit" class="vod-btn vod-btn-primary">Add area</button>'
+    html += '</div></form></div>'
+
+    html += '<div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px">'
+    html += '<a class="vod-btn vod-btn-muted" href="' + SCRIPT_PATH + '?do=cfgseed">Seed defaults (if empty)</a>'
+    html += '<a class="vod-btn vod-btn-muted" href="' + SCRIPT_PATH + '?do=cfgpretty">Reformat JSON</a>'
+    html += '</div>'
+
+    html += '<h3 style="margin:22px 0 8px;font-size:15px;color:#012B58">Raw file contents</h3>'
+    html += '<p style="font-size:12px;color:#666677;margin:0 0 8px">Readonly view of Special Content Text <code>' + _html(CONFIG_CONTENT_NAME) + '</code>'
     if raw:
-        html += ' · ' + str(len(raw)) + ' characters</p>'
+        html += ' · ' + str(len(raw)) + ' characters. Prefer the forms above for edits.</p>'
         pretty = _json_pretty_text(raw)
         if not pretty:
             pretty = raw
-        # Escape for HTML textarea — do not run through _s() (would wipe body == "null")
         shown = _content_body_as_text(pretty)
         shown = shown.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-        html += '<textarea readonly rows="22" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
+        html += '<textarea readonly rows="18" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e4e2d6;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
     else:
         html += '</p>'
-        html += '<p style="color:#64748b">No body found for <code>' + _html(CONFIG_CONTENT_NAME) + '</code> in Special Content — script defaults are in use.</p>'
+        html += '<p style="color:#666677">No body found — use Seed defaults or Save an area to create the file.</p>'
+
+    if _CONFIG_LOAD_INFO:
+        html += '<p style="font-size:11px;color:#94a3b8;margin-top:10px">Load: ' + _html(_CONFIG_LOAD_INFO) + '</p>'
 
     html += '</div></div>'
     return html
