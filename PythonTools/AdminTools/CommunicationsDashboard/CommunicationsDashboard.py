@@ -7,8 +7,9 @@
 #   Home keeps the date-range filter and the aggregated
 #   "How did you hear about this event?" registration report.
 #   Sites & Mobile lists involvements published in Sites and
-#   Mobile Events (3.10). Tools opens Media & Resources and can
-#   resort Sermon Outline and Conversation Guides by start date.
+#   Mobile Events (3.10), and can unpublish selected rows.
+#   Tools opens Media & Resources and can resort Sermon Outline
+#   and Conversation Guides by start date.
 # Author: Jake Pierson
 # Date: 2026-07-30
 # Updated: 2026-12-17
@@ -22,6 +23,7 @@
 #   Staff + Communications is the narrower audience for this page.
 # GET paints the shell (PAGE-02). Each list is its own POST.
 # Resort writes Resource.DisplayOrder after the user confirms (SEC-09).
+# Unpublish clears ShowInSites or MobileEventsEnabled for selected involvements.
 #
 # IronPython notes (TouchPoint embeds IronPython 2.7):
 #   - Use print without parentheses; except Exception, ex
@@ -879,6 +881,58 @@ def _sermon_sort_key(row):
     return (0, start, rid)
 
 
+def _parse_org_ids(raw):
+    ids = []
+    seen = {}
+    for part in _s(raw).replace(';', ',').split(','):
+        oid = _i(part, 0)
+        if oid > 0 and oid not in seen:
+            seen[oid] = True
+            ids.append(oid)
+    return ids
+
+
+def _unpublish_orgs(org_ids, column):
+    """Clear ShowInSites or MobileEventsEnabled for the selected involvements."""
+    if column not in ('ShowInSites', 'MobileEventsEnabled'):
+        return {'ok': False, 'error': 'Unknown unpublish target.', 'updated': 0}
+    if not org_ids:
+        return {'ok': False, 'error': 'Select at least one involvement.', 'updated': 0}
+    if len(org_ids) > 500:
+        return {'ok': False, 'error': 'Select 500 involvements or fewer.', 'updated': 0}
+    placeholders = []
+    args = []
+    i = 0
+    while i < len(org_ids):
+        placeholders.append('{' + str(i) + '}')
+        args.append(int(org_ids[i]))
+        i += 1
+    sql = (
+        "UPDATE dbo.Organizations SET " + column + " = 0, ModifiedDate = GETDATE() "
+        "WHERE OrganizationStatusId = 30 AND " + column + " = 1 "
+        "AND OrganizationId IN (" + ",".join(placeholders) + ")"
+    )
+    db = None
+    updated = 0
+    try:
+        db = _writable_db()
+        updated = _i(apply(db.ExecuteCommand, [sql] + args), 0)
+    finally:
+        if db is not None:
+            try:
+                db.Dispose()
+            except:
+                pass
+    flag_sql = 'o.ShowInSites = 1' if column == 'ShowInSites' else 'o.MobileEventsEnabled = 1'
+    label = 'Sites' if column == 'ShowInSites' else 'Mobile Events'
+    return {
+        'ok': True,
+        'updated': updated,
+        'rows': _org_rows(flag_sql),
+        'message': 'Unpublished ' + str(updated) + ' involvement' + ('' if updated == 1 else 's') + ' from ' + label + '.',
+    }
+
+
 def _resort_sermon_guides():
     rows = _sermon_guide_rows()
     if not rows:
@@ -974,6 +1028,7 @@ table.cd { width: 100%; border-collapse: collapse; font-size: 14px; background: 
 table.cd th, table.cd td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
 table.cd th { font-size: 12px; letter-spacing: .02em; color: var(--fcc-downriver, #012B58); }
 table.cd .num { text-align: right; }
+table.cd .chk { width: 36px; text-align: center; }
 .list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
 .list-actions p { margin: 0; font-size: 14px; }
 .col-sort { cursor: pointer; }
@@ -1020,7 +1075,7 @@ def _shell():
     html.append(_styles())
     html.append('<div class="cd-root fcc fcc-admin">')
     html.append('<div class="cd-head"><h1>Communications Dashboard</h1>')
-    html.append('<p>Home keeps the hear-about report. Sites and Mobile list published involvements. Tools can open Media and resort sermon guides. Resorting changes Media display order.</p></div>')
+    html.append('<p>Home keeps the hear-about report. Sites and Mobile list published involvements and can unpublish selected rows. Unpublish clears Show in Sites or Mobile Events and leaves the involvement in place. Tools can open Media and resort sermon guides. Resorting changes Media display order.</p></div>')
     html.append('<div class="cd-card cd-date"><p class="cd-date-label">Date range</p><div class="cd-row">')
     html.append('<label class="cd-field">From<input type="date" id="cd-start" value="' + _html(start) + '" /></label>')
     html.append('<label class="cd-field">To<input type="date" id="cd-end" value="' + _html(end) + '" /></label>')
@@ -1135,10 +1190,11 @@ def _script():
       renderHear(data);
     });
   }
-  function orgTable(rows, emptyMsg) {
+  function orgTable(rows, emptyMsg, kind) {
     if (!rows || !rows.length) return '<div class="cd-empty">' + esc(emptyMsg) + '</div>';
     var html = '<div class="list-actions"><p>' + rows.length + ' involvements. Click a header to sort.</p></div>';
     html += '<div class="cd-table-wrap"><table class="cd"><thead><tr>';
+    html += '<th class="chk"><input type="checkbox" class="cd-check-all" data-kind="' + esc(kind) + '" title="Select all" /></th>';
     html += '<th class="col-sort" data-sort="text">Involvement</th>';
     html += '<th class="col-sort" data-sort="text">Program / Division</th>';
     html += '<th class="col-sort" data-sort="num">Members</th>';
@@ -1151,6 +1207,7 @@ def _script():
       if (r.program) prog.push(r.program);
       if (r.division) prog.push(r.division);
       html += '<tr>';
+      html += '<td class="chk"><input type="checkbox" class="cd-unpub" data-kind="' + esc(kind) + '" value="' + esc(r.org_id) + '" /></td>';
       html += '<td><a href="/Org/' + encodeURIComponent(r.org_id) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a></td>';
       html += '<td>' + (prog.length ? esc(prog.join(' / ')) : '<span class="cd-muted">—</span>') + '</td>';
       html += '<td class="num">' + esc(r.members) + '</td>';
@@ -1160,7 +1217,16 @@ def _script():
       html += '</tr>';
     });
     html += '</tbody></table></div>';
+    html += '<p style="margin-top:12px;"><button type="button" class="cd-btn cd-btn-go cd-unpublish" data-kind="' + esc(kind) + '">Unpublish selected</button></p>';
     return html;
+  }
+  function selectedOrgIds(kind) {
+    var ids = [];
+    $('.cd-unpub[data-kind="' + kind + '"]:checked').each(function () {
+      var id = parseInt($(this).val(), 10);
+      if (id > 0) ids.push(id);
+    });
+    return ids;
   }
   function sermonTable(rows) {
     if (!rows || !rows.length) return '<div class="cd-empty">No resources in Sermon Notes / Sermon Outline and Conversation Guides.</div>';
@@ -1214,7 +1280,7 @@ def _script():
     postTile({ tile: 'sites_published' }, function (data) {
       if (data.error) { unavailable('#cd-sites'); return; }
       loaded.sites = true;
-      $('#cd-sites').html(orgTable(data.rows || [], 'No active involvements are published in Sites.'));
+      $('#cd-sites').html(orgTable(data.rows || [], 'No active involvements are published in Sites.', 'sites'));
       bindSort('#cd-sites');
     });
   }
@@ -1224,7 +1290,7 @@ def _script():
     postTile({ tile: 'mobile_events' }, function (data) {
       if (data.error) { unavailable('#cd-mobile'); return; }
       loaded.mobile = true;
-      $('#cd-mobile').html(orgTable(data.rows || [], 'No active involvements have Mobile Events enabled.'));
+      $('#cd-mobile').html(orgTable(data.rows || [], 'No active involvements have Mobile Events enabled.', 'mobile'));
       bindSort('#cd-mobile');
     });
   }
@@ -1263,6 +1329,36 @@ def _script():
         $(this).attr('aria-expanded', 'true');
         if (!loaded.sermon) loadSermon();
       }
+    });
+    $(document).on('change', '.cd-check-all', function () {
+      var kind = $(this).attr('data-kind');
+      $('.cd-unpub[data-kind="' + kind + '"]').prop('checked', $(this).is(':checked'));
+    });
+    $(document).on('click', '.cd-unpublish', function () {
+      var kind = $(this).attr('data-kind');
+      var ids = selectedOrgIds(kind);
+      if (!ids.length) {
+        window.alert('Select at least one involvement.');
+        return;
+      }
+      var where = kind === 'mobile' ? 'Mobile Events' : 'Sites';
+      if (!window.confirm('Unpublish ' + ids.length + ' selected involvement' + (ids.length === 1 ? '' : 's') + ' from ' + where + '?')) return;
+      var $btn = $(this);
+      var target = kind === 'mobile' ? '#cd-mobile' : '#cd-sites';
+      var emptyMsg = kind === 'mobile' ? 'No active involvements have Mobile Events enabled.' : 'No active involvements are published in Sites.';
+      $btn.prop('disabled', true);
+      postTile({
+        action: kind === 'mobile' ? 'unpublish_mobile' : 'unpublish_sites',
+        org_ids: ids.join(',')
+      }, function (data) {
+        $btn.prop('disabled', false);
+        if (data.error || data.ok === false) {
+          unavailable(target, data.error || data.message || 'The unpublish did not finish.');
+          return;
+        }
+        $(target).html('<div class="cd-note ok">' + esc(data.message || 'Unpublished.') + '</div>' + orgTable(data.rows || [], emptyMsg, kind));
+        bindSort(target);
+      });
     });
     $(document).on('click', '#cd-sermon-resort', function () {
       if (!window.confirm('Resort Sermon Outline and Conversation Guides by start date, newest at the top? This changes Media display order.')) return;
@@ -1341,6 +1437,16 @@ try:
         if action == 'resort_sermon_guides':
             try:
                 _json_out(_resort_sermon_guides())
+            except Exception:
+                _json_out({'error': 'tile failed', 'ok': False})
+        elif action == 'unpublish_sites':
+            try:
+                _json_out(_unpublish_orgs(_parse_org_ids(_form_val('org_ids')), 'ShowInSites'))
+            except Exception:
+                _json_out({'error': 'tile failed', 'ok': False})
+        elif action == 'unpublish_mobile':
+            try:
+                _json_out(_unpublish_orgs(_parse_org_ids(_form_val('org_ids')), 'MobileEventsEnabled'))
             except Exception:
                 _json_out({'error': 'tile failed', 'ok': False})
         else:

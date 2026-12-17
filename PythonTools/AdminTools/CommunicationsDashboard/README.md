@@ -13,12 +13,14 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 
 - **Home** keeps the centered date range and the combined **How did you hear about this event?** report across Registration Form involvements.
 - **Email** and **SMS** are placeholders for later metrics.
-- **Sites & Mobile** lists active involvements with **Show in Sites**, and a separate list of involvements with **Mobile Events** enabled (mobile 3.10).
+- **Sites & Mobile** lists active involvements with **Show in Sites**, and a separate list of involvements with **Mobile Events** enabled (mobile 3.10). Check rows and use **Unpublish selected** to clear that flag.
 - **Tools** opens [Media & Resources](/Media/). **Sermon Guide Sort Order** lists resources on the Sermon Notes tab in the Sermon Outline and Conversation Guides group. **Sort newest start date first** rewrites `DisplayOrder` so the newest start date is at the top.
 
 ## Write risk
 
 The sort button changes `Resource.DisplayOrder` (and `UpdateDate`) for that group only. It asks before it runs. It does not rename resources or change start dates.
+
+**Unpublish selected** on Sites clears `ShowInSites`. On Mobile Events it clears `MobileEventsEnabled`. Neither action deletes the involvement or changes registration. Both ask before they run.
 
 A user must have both **Staff** and **Communications**. One of those roles is not enough.
 
