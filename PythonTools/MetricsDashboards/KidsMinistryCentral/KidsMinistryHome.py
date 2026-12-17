@@ -1679,11 +1679,14 @@ def _page_script():
         'fillVol(on&&on.getAttribute("data-pool")?on.getAttribute("data-pool"):"kids");});}'
         '$.post(window.location.pathname,{tile:"volunteers"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
-        'if(!r||r.error){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};}'
+        'if(!r||r.error){var volWarn=(r&&r.detail)?r.detail:"Unavailable";'
+        'volCache={littles:{roster:[],roles:[],untagged:[],warn:volWarn},kids:{roster:[],roles:[],untagged:[],warn:volWarn}};}'
         'else volCache=r;'
         'var on=box.querySelector(".btn-col-toggle.is-on");'
         'show(on&&on.getAttribute("data-pool")?on.getAttribute("data-pool"):"kids");})'
-        '.fail(function(){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};'
+        '.fail(function(xhr){var volWarn="Unavailable";'
+        'try{var failBody=JSON.parse(xhr&&xhr.responseText?xhr.responseText:"");if(failBody&&failBody.detail)volWarn=failBody.detail;}catch(e){}'
+        'volCache={littles:{roster:[],roles:[],untagged:[],warn:volWarn},kids:{roster:[],roles:[],untagged:[],warn:volWarn}};'
         'show("kids");});'
         'function setProspect(id, count, orgId){var el=document.getElementById(id);if(!el)return;'
         'var n=el.querySelector(".vol-prospect-n");'
@@ -1973,15 +1976,34 @@ def _json_error(msg):
 
 
 def _tile_fail(ex):
-    if _posted('debug') == '1' and _is_admin():
+    if _is_admin():
         print json.dumps({'error': 'tile failed', 'detail': _s(_ex_msg(ex))})
     else:
         print '{"error": "tile failed"}'
 
 
+def _json_ready(val):
+    """Plain values only, so json.dumps cannot fail on a SQL row type."""
+    if val is None or val is True or val is False:
+        return val
+    if isinstance(val, dict):
+        out = {}
+        for key in val:
+            out[_s(key)] = _json_ready(val[key])
+        return out
+    if isinstance(val, (list, tuple)):
+        out = []
+        for item in val:
+            out.append(_json_ready(item))
+        return out
+    if isinstance(val, (int, long, float)):
+        return val
+    return _s(val)
+
+
 def _run(fn):
     try:
-        print json.dumps(fn())
+        print json.dumps(_json_ready(fn()))
     except Exception, ex:
         _tile_fail(ex)
 
@@ -2144,13 +2166,11 @@ def _leader_rows(org_ids):
         "ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName, '') + ' ' + ISNULL(pe.LastName, '')))) AS PersonName, "
         "ISNULL(pe.LastName, '') AS LastName, ISNULL(pe.FirstName, '') AS FirstName, "
         'om.OrganizationId, '
-        "ISNULL(STUFF(("
-        "SELECT ', ' + mt.Name FROM dbo.OrgMemMemTags omt "
-        'INNER JOIN dbo.MemberTags mt ON mt.Id = omt.MemberTagId AND mt.OrgId = omt.OrgId '
-        'WHERE omt.OrgId = om.OrganizationId AND omt.PeopleId = om.PeopleId '
-        "FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS GroupNames "
+        "ISNULL(mt.Name, '') AS GroupNames "
         'FROM dbo.OrganizationMembers om '
         'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'LEFT JOIN dbo.OrgMemMemTags omt ON omt.OrgId = om.OrganizationId AND omt.PeopleId = om.PeopleId '
+        'LEFT JOIN dbo.MemberTags mt ON mt.Id = omt.MemberTagId AND mt.OrgId = omt.OrgId '
         'WHERE om.OrganizationId IN (' + ','.join(parts) + ') '
         'AND ISNULL(pe.IsDeceased, 0) = 0'
     )
