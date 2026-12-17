@@ -2306,6 +2306,21 @@ def _view_config(cfg, qtext):
             html += '</tr>'
         html += '</tbody></table></div>'
     html += '</div>'
+    html += _raw_config_block(CONFIG_CONTENT_NAME, _raw_content_text(CONFIG_CONTENT_NAME))
+    return html
+
+
+def _raw_config_block(name, raw):
+    """Read-only copy of the config file as stored. Config is already Admin-only."""
+    html = '<div class="er-card"><h2>Raw file contents</h2>'
+    html += '<p class="er-lead">Readonly view of Special Content Text <code>' + _html(name) + '</code>'
+    if raw:
+        html += ' · ' + str(len(raw)) + ' characters. The file as stored. Edit with the form above.</p>'
+        shown = raw.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        html += '<textarea readonly rows="18" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e4e2d6;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
+    else:
+        html += '.</p><p class="er-lead">No body found. Save the form above to create the file.</p>'
+    html += '</div>'
     return html
 
 

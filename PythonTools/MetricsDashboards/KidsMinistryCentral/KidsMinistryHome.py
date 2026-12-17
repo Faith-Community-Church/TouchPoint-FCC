@@ -934,7 +934,7 @@ def _cfg_field(cfg, key, label, hint, wide=False):
     )
 
 
-def _config_form(cfg):
+def _config_form(cfg, raw):
     logo = _logo_url(cfg)
     parts = [
         '<form method="post" action="' + _script_path() + '">',
@@ -967,7 +967,22 @@ def _config_form(cfg):
     ))
     parts.append('<button type="submit" class="btn-primary">Save config</button>')
     parts.append('</div></form>')
+    parts.append(_raw_config_block(CONFIG_NAME, raw))
     return ''.join(parts)
+
+
+def _raw_config_block(name, raw):
+    """Read-only copy of the config file as stored. Config is already Admin-only."""
+    html = '<div class="vbs-card"><h3>Raw file contents</h3>'
+    html += '<p class="meta-line">Readonly view of Special Content Text <code>' + _html(name) + '</code>'
+    if raw:
+        html += ' · ' + str(len(raw)) + ' characters. The file as stored. Edit with the form above.</p>'
+        shown = raw.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        html += '<textarea readonly rows="18" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e4e2d6;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
+    else:
+        html += '.</p><p class="meta-line">No body found. Save the form above to create the file.</p>'
+    html += '</div>'
+    return html
 
 
 def _brand_decls(css):
@@ -1481,7 +1496,7 @@ def main():
         view = 'home'
     msg = _posted('msg')
     if view == 'config':
-        body = _config_form(cfg)
+        body = _config_form(cfg, raw)
     else:
         body = _home_shell(_posted('drill'))
     _show(_shell(view, body, msg, is_admin, cfg))

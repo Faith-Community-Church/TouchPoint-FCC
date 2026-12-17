@@ -268,6 +268,7 @@ A slow widget delays **its own box** and holds a **server thread**. It does not 
 |---|---|---|---|
 | CFG-01 | Settings (role names, fund IDs, thresholds) live in **one text or JSON Special Content item**, read **once per request**. No hard-coded IDs scattered through the script. | One place to change. Safer hand-off. | ADVISE |
 | CFG-02 | Saved searches are referenced **by exact name** (`q.QueryCount('Name')`), not by `/Query/{guid}` URL. Keep the name in config (CFG-01), and rename the search and the config together. | Names survive edits; GUID links are fragile. `q.QueryCount` matches `Queries.Name` exactly. If it misses, the string is parsed as query-builder code and **can throw**. It does not return 0. | ADVISE |
+| CFG-03 | A Config tab that saves a Special Content file shows that file **exactly as stored**, in a read-only box. Include the content name and the character count. Anyone who can open Config can see it. Do not pretty-print. | Admins need to confirm the save wrote the file they expect, including a body that does not parse. The look of the box is not a style-guide concern. | BLOCK |
 
 ---
 
@@ -529,6 +530,7 @@ Copy this into the PR description or commit notes. Every **BLOCK** item must be 
 ### Config
 - [ ] **CFG-01** (ADVISE) Settings in one Special Content item
 - [ ] **CFG-02** (ADVISE) Saved searches by exact name, kept in config
+- [ ] **CFG-03** (BLOCK) Config tab shows the stored file, read-only, with its name and character count. Not pretty-printed.
 
 ### Measured (Section 4)
 - [ ] GET, each POST, and the widget measured: 3 runs, median recorded in the script's perf comment
@@ -608,6 +610,7 @@ Each one is added **only if its name appears in the SQL text**.
 |---|---|
 | 2026-12-15 | Sections 0–2 drafted |
 | 2026-12-16 | Sections 0–3 corrected and verified against the bvcms codebase. Sections 4–6 and Appendices A–B drafted, then verified the same day. Renamed to the runtime standard. Scope widened to User Tools and Admin Tools. SEC-01a and SEC-09 added. |
+| 2026-12-17 | CFG-03: a Config tab shows the saved Special Content file exactly as stored. |
 
 ### Sources
 - TouchPoint Docs – Python Forms (`model.Form`, `model.Script`, `model.HttpMethod`): https://docs.touchpointsoftware.com/CustomProgramming/Python/Model/Forms.html

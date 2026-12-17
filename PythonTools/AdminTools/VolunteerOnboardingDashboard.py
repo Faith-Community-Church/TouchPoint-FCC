@@ -5921,11 +5921,8 @@ def _render_config_page(cfg, msg, msg_code=''):
     html += '<h3 style="margin:22px 0 8px;font-size:15px;color:#012B58">Raw file contents</h3>'
     html += '<p style="font-size:12px;color:#666677;margin:0 0 8px">Readonly view of Special Content Text <code>' + _html(CONFIG_CONTENT_NAME) + '</code>'
     if raw:
-        html += ' · ' + str(len(raw)) + ' characters. Prefer the forms above for edits.</p>'
-        pretty = _json_pretty_text(raw)
-        if not pretty:
-            pretty = raw
-        shown = _content_body_as_text(pretty)
+        html += ' · ' + str(len(raw)) + ' characters. The file as stored. Prefer the forms above for edits.</p>'
+        shown = _content_body_as_text(raw)
         shown = shown.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
         html += '<textarea readonly rows="18" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e4e2d6;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
     else:
