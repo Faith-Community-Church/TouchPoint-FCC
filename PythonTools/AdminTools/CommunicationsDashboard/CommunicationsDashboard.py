@@ -1057,6 +1057,9 @@ table.cd .chk { width: 36px; text-align: center; }
 .cd-collapse-body { display: none; margin-top: 12px; }
 .cd-collapse-body.open { display: block; }
 .cd-tools-launch { margin-bottom: 16px; }
+.cd-btn .cd-launch-icon { display: inline-block; width: 14px; height: 14px; margin-left: 8px; vertical-align: -2px; }
+.cd-list-write { margin: 0 0 12px; }
+.cd-collapse-toggle.cd-list-toggle { border: 0; padding: 0; background: transparent; }
 @media (max-width: 720px) {
   .cd-root { padding: 10px 10px 32px; }
   .cd-row, .list-actions, .cd-tabs { flex-direction: column; align-items: stretch; }
@@ -1100,12 +1103,18 @@ def _shell():
     html.append('<div class="cd-empty">SMS metrics will land here.</div></div></div>')
 
     html.append('<div class="cd-panel" id="cd-panel-sites">')
-    html.append('<div class="cd-card"><h2 class="cd-section-title">Published in Sites</h2><div id="cd-sites">Open this tab to load.</div></div>')
-    html.append('<div class="cd-card"><h2 class="cd-section-title">Mobile Events (3.10)</h2><div id="cd-mobile">Open this tab to load.</div></div>')
+    html.append('<div class="cd-card">')
+    html.append('<button type="button" class="cd-collapse-toggle cd-list-toggle" id="cd-sites-toggle" aria-expanded="true"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Published in Sites</button>')
+    html.append('<div class="cd-collapse-body open" id="cd-sites-body"><div id="cd-sites">Open this tab to load.</div></div>')
+    html.append('</div>')
+    html.append('<div class="cd-card">')
+    html.append('<button type="button" class="cd-collapse-toggle cd-list-toggle" id="cd-mobile-toggle" aria-expanded="true"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Mobile Events (3.10)</button>')
+    html.append('<div class="cd-collapse-body open" id="cd-mobile-body"><div id="cd-mobile">Open this tab to load.</div></div>')
+    html.append('</div>')
     html.append('</div>')
 
     html.append('<div class="cd-panel" id="cd-panel-tools"><div class="cd-card">')
-    html.append('<div class="cd-tools-launch"><a class="cd-btn cd-btn-primary" href="' + MEDIA_PATH + '" target="_blank" rel="noopener">Media &amp; Resources</a></div>')
+    html.append('<div class="cd-tools-launch"><a class="cd-btn cd-btn-primary" href="' + MEDIA_PATH + '" target="_blank" rel="noopener">Launch Media and Resources <svg class="cd-launch-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M9 1h6v6h-2V4.41L7.7 9.7 6.3 8.3 11.59 3H9V1zM3 3h5v2H5v6h6V8h2v5H3V3z"/></svg></a></div>')
     html.append('<button type="button" class="cd-collapse-toggle" id="cd-sermon-toggle" aria-expanded="false"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Sermon Guide Sort Order</button>')
     html.append('<div class="cd-collapse-body" id="cd-sermon-body"><div id="cd-sermon">Open this section to load.</div></div>')
     html.append('</div></div>')
@@ -1198,7 +1207,8 @@ def _script():
   }
   function orgTable(rows, emptyMsg, kind) {
     if (!rows || !rows.length) return '<div class="cd-empty">' + esc(emptyMsg) + '</div>';
-    var html = '<div class="list-actions"><p>' + rows.length + ' involvements. Click a header to sort.</p></div>';
+    var html = '<p class="cd-list-write"><button type="button" class="cd-btn cd-btn-go cd-unpublish" data-kind="' + esc(kind) + '">Unpublish selected</button></p>';
+    html += '<div class="list-actions"><p>' + rows.length + ' involvements. Click a header to sort.</p></div>';
     html += '<div class="cd-table-wrap"><table class="cd"><thead><tr>';
     html += '<th class="chk"><input type="checkbox" class="cd-check-all" data-kind="' + esc(kind) + '" title="Select all" /></th>';
     html += '<th class="col-sort" data-sort="text">Involvement</th>';
@@ -1223,7 +1233,6 @@ def _script():
       html += '</tr>';
     });
     html += '</tbody></table></div>';
-    html += '<p style="margin-top:12px;"><button type="button" class="cd-btn cd-btn-go cd-unpublish" data-kind="' + esc(kind) + '">Unpublish selected</button></p>';
     return html;
   }
   function selectedOrgIds(kind) {
@@ -1324,6 +1333,17 @@ def _script():
     });
     $(document).on('click', '.cd-other-toggle', function () {
       $(this).next('.cd-other-variants').toggleClass('open');
+    });
+    $(document).on('click', '#cd-sites-toggle, #cd-mobile-toggle', function () {
+      var bodyId = String($(this).attr('id') || '').replace('-toggle', '-body');
+      var open = $('#' + bodyId).hasClass('open');
+      if (open) {
+        $('#' + bodyId).removeClass('open');
+        $(this).attr('aria-expanded', 'false');
+      } else {
+        $('#' + bodyId).addClass('open');
+        $(this).attr('aria-expanded', 'true');
+      }
     });
     $(document).on('click', '#cd-sermon-toggle', function () {
       var open = $('#cd-sermon-body').hasClass('open');
