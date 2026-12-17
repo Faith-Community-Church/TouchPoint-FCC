@@ -90,6 +90,7 @@ model.Form = _brand_css('.sm-root') + r'''
 .hdr-actions { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
 .role-pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; background: rgba(255,255,255,.2); border: 1px solid rgba(255,255,255,.35); color: #FFFFFF; }
 .btn-refresh { display: inline-block; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 700; background: #FFFFFF; color: #14283C !important; text-decoration: none !important; border: 1px solid rgba(255,255,255,.55); }
+.btn-refresh:hover { background: #EEF0F2; }
 .dash-nav { text-align: center; margin: 0 0 14px; background: #FFFFFF; border: 1px solid #EEF0F2; border-radius: 10px; padding: 8px 10px; box-shadow: 0 1px 4px rgba(20,40,60,.06); }
 .dash-nav-segment { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin: 0 0 4px; }
 .sm-root .dash-tab { display: inline-block; border: 1px solid #EEF0F2; background: #FFFFFF; color: #14283C !important; padding: 4px 10px; border-radius: 6px; font-weight: 600; font-size: 12px; text-decoration: none !important; margin: 1px 2px; }
@@ -181,7 +182,7 @@ model.Form = _brand_css('.sm-root') + r'''
     <h1>Header 1</h1>
     <div class="hdr-actions">
       <span class="role-pill">Role</span>
-      <a class="btn-refresh" href="/PyScriptForm/MetricsDashboardPreview">Refresh</a>
+      <a class="btn-refresh" href="/PyScriptForm/MetricsDashboardPreview" title="Reload this page"><i class="fa fa-refresh" aria-hidden="true"></i> Refresh</a>
     </div>
   </div>
   <nav class="dash-nav" aria-label="Preview tabs">

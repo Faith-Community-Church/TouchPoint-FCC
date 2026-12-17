@@ -35,12 +35,22 @@ Order on the page:
 1. `dashboard-header`, centered, max-width 960px. Navy fill, 12px corners, shadow `0 4px 15px rgba(20,40,60,.25)`.
 2. Optional `sm-header-hero` image, max-height 110px, centered.
 3. `h1` at 18px, weight 600, white.
-4. `hdr-actions`: a `role-pill` (translucent white, 11px) and a white `btn-refresh` with a Font Awesome refresh icon.
+4. `hdr-actions`, centered under the title. Every Metrics Dashboard shows the `role-pill` and the Refresh pill here, on every view. See Refresh.
 5. `dash-nav`: white bar, 1px Gray border, 10px corners, centered. A `dash-nav-caret` collapses `dash-nav-body`.
 6. Tabs in two rows when the page has a Home/Config row and a section row. Class `dash-tab`. Inactive tabs are white with a Gray border, 12px, weight 600. The active tab is Navy with white text.
 7. The view. Home is the default, and it follows the home stack below. A later view may be shorter. It still uses these type styles.
 
-On a phone (720px and under), padding is 10px. The header is full width, with padding 14px 12px and a 15px title. The logo caps at 72px tall. Tabs are full width and centered. The attendance row and the other stat grids are one column. A hero card uses 20px 12px padding and a 40px number. Section rows collapse behind their caret. The filter bar and `list-actions` stack, and inputs are full width. The people table is 12px inside `table-scroll`, which scrolls sideways on touch.
+On a phone (720px and under), padding is 10px. The header is full width, with padding 14px 12px and a 15px title. The logo caps at 72px tall. The Refresh pill stays in the header. Tabs are full width and centered. The attendance row and the other stat grids are one column. A hero card uses 20px 12px padding and a 40px number. Section rows collapse behind their caret. The filter bar and `list-actions` stack, and inputs are full width. The people table is 12px inside `table-scroll`, which scrolls sideways on touch.
+
+## Refresh
+
+Every Metrics Dashboard shows Refresh. It is the white pill in the navy header, the same control Student Ministry Central uses. It is on Home, on every other view, and on Config.
+
+`hdr-actions` is a centered row, 10px gap, under the title. The `role-pill` is first: translucent white, 11px, weight 600, 12px corners. Refresh is `a.btn-refresh` beside it.
+
+The pill is white, Navy text, weight 700, 12px type, padding 4px 12px, 12px corners, border `1px solid rgba(255,255,255,.55)`. The label is a Font Awesome `fa-refresh` icon and the word Refresh. The link title is "Reload this page". Hover fills Gray (`#EEF0F2`).
+
+The href reloads this script at `/PyScriptForm/{name}`, keeps the current view, and keeps the filters and drill already on the URL. It adds `refresh=1`.
 
 ## Home view
 
