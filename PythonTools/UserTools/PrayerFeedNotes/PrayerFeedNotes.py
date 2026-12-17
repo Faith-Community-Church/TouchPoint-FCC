@@ -1,6 +1,7 @@
 #Roles=Admin
+# Category: User Tool
 # Script: PrayerFeedNotes.py
-# Purpose: Mobile page for one person to write a prayer note and to approve
+# Purpose: User tool for one person to write a prayer note and to approve
 #   prayer requests that arrive from the mobile app.
 #   With Make Task Owner set, the app saves those requests as tasks. The
 #   prayer text is on the task. This page lists tasks and notes tagged
@@ -9,27 +10,30 @@
 #   approved. The app reads that post. TouchPoints does this on its own save;
 #   this page writes the post because a Python save does not.
 # Author: Jake Pierson
-# Date: 2026-11-19
+# Date: 2026-12-17
 #
 # Install: Special Content -> Python Scripts -> name PrayerFeedNotes
 # Run: /PyScriptForm/PrayerFeedNotes
 #
-# The first line limits the page to Admin. Change that role if the one
-# manager should not be an Admin, and give the role only to that person.
+# The first line and ROLES are the same set. /PyScriptForm ignores the
+# header, so the script also calls model.UserIsInRole before any query.
 # Set MANAGER_PEOPLE_ID to their PeopleId to lock the page to them.
 #
 # New prayers written here are notes. Inbound app prayers are usually tasks.
 #
 # IronPython 2.7 (TouchPoint):
 #   print without parentheses; except Exception, ex
-#   model.Form on GET. A POST prints only REDIRECT= so the next GET
-#   comes back inside the TouchPoint menu. Do not print the page on POST.
+#   GET paints the shell only. Lists, search, and writes are POST
+#   tiles. A POST prints JSON and does not replace the page.
 #   Reads use q.QuerySql and model.DynamicData. Do not assign to q.
 #   model.ExecuteSql is debug-only. Writes use CMSDataContext.
 #   Do not import System.Data. That import fails here with
 #   "No module named Data".
 
-# 0 leaves the page open to anyone with the role on the first line.
+# Same names as the #Roles= line. Any one of them may open the page.
+ROLES = ('Admin',)
+
+# 0 leaves the page open to anyone with a role in ROLES.
 # Set this to the manager's PeopleId to lock the page to that person.
 MANAGER_PEOPLE_ID = 0
 
@@ -53,21 +57,7 @@ STATUS_ARCHIVED = 3
 # TaskNote.StatusId for a finished task. Notes use a different status.
 TASK_COMPLETE = 1
 
-BRAND = {
-    'black-pearl': '#001429',
-    'downriver': '#012B58',
-    'azure': '#019CFF',
-    'hawkes': '#CCEBFF',
-    'linen': '#F5F4E8',
-    'forest': '#005C3B',
-    'deep-copper': '#801D13',
-    'vermillion': '#E52300',
-    'crusta': '#FF7941',
-}
-
 SCRIPT_PATH = '/PyScriptForm/PrayerFeedNotes'
-# Session holds the note draft and the one-time banner across the redirect.
-SESSION_PREFIX = 'pfnotes.'
 SCRIPT_NAME = 'PrayerFeedNotes'
 
 
@@ -180,6 +170,17 @@ def _user_pid():
         return _i(model.UserPeopleId, 0)
     except:
         return 0
+
+
+def _role_ok():
+    # SEC-01: /PyScriptForm does not read #Roles=. Check the same names.
+    for name in ROLES:
+        try:
+            if model.UserIsInRole(name):
+                return True
+        except:
+            return False
+    return False
 
 
 def _allowed(people_id):
@@ -463,8 +464,8 @@ def _queue(mobile_ids, feed_id, anon_id):
 SELECT TOP """ + str(int(QUEUE_CAP)) + """
     tn.TaskNoteId,
     tn.CreatedDate,
-    tn.Notes,
-    tn.Instructions,
+    LEFT(tn.Notes, 180) AS Notes,
+    LEFT(tn.Instructions, 180) AS Instructions,
     tn.AboutPersonId,
     ISNULL(tn.IsNote, 0) AS IsNote,
     COALESCE(
@@ -879,291 +880,460 @@ def _save(user_id, person, note, in_feed, keywords):
     return 'Saved a note for ' + name + ' and included it in the prayer feed.', '', True
 
 
-def _styles():
-    b = BRAND
-    # Desktop is the default. Container queries follow the TouchPoint content
-    # well, not the browser window, so a side menu does not crush the columns.
+# User Tool shell. Colors that FccBrandStyle names use those variables.
+# Ink, slate, meta, line, and wash are the User Tool standard neutrals.
+
+_BRAND_FALLBACK = (
+    '--fcc-black-pearl:#001429;'
+    '--fcc-downriver:#012B58;'
+    '--fcc-azure:#019CFF;'
+    '--fcc-hawkes:#CCEBFF;'
+    '--fcc-linen:#F5F4E8;'
+    '--fcc-light-gray:#F5F5F5;'
+    '--fcc-forest:#005C3B;'
+    '--fcc-deep-copper:#801D13;'
+    '--fcc-vermillion:#E52300;'
+    '--fcc-crusta:#FF7941;'
+    '--fcc-white:#ffffff;'
+    '--fcc-ink:var(--fcc-black-pearl);'
+    '--fcc-header:var(--fcc-downriver, #012B58);'
+    '--fcc-link:var(--fcc-azure, #019CFF);'
+    '--fcc-fill:var(--fcc-light-gray);'
+    '--fcc-chip:var(--fcc-hawkes, #CCEBFF);'
+    '--fcc-ok:var(--fcc-forest);'
+    '--fcc-alert:var(--fcc-vermillion);'
+    '--fcc-warm:var(--fcc-crusta, #FF7941);'
+)
+
+
+def _brand_decls(css):
+    decls = []
+    i = 0
+    n = len(css)
+    while i < n:
+        j = css.find('--fcc-', i)
+        if j < 0:
+            break
+        k = css.find(';', j)
+        if k < 0:
+            break
+        piece = css[j:k + 1]
+        name, _, value = piece.partition(':')
+        name = name.strip()
+        if (not value) or ('<' in piece) or ('{' in piece) or ('}' in piece) or ('\n' in piece) or ('\r' in piece) or (' ' in name) or ('(' in name):
+            i = j + 6
+            continue
+        decls.append(piece.strip())
+        i = k + 1
+    return decls
+
+
+def _brand_css():
+    # Read FccBrandStyle. Do not copy a second palette into this script.
+    css = ''
+    try:
+        css = model.TextContent('FccBrandStyle') or ''
+    except:
+        css = ''
+    try:
+        css = unicode(css).strip()
+    except:
+        css = str(css).strip()
+    extracted = ''.join(_brand_decls(css))
+    note = ''
+    if not extracted:
+        note = '<p class="pf-brand-note">FccBrandStyle was not read from Special Content. This page is using the built-in palette.</p>'
+    tokens = ':root,.dashboard-container{' + _BRAND_FALLBACK + extracted + '}'
+    raw = ''
+    if css and '<' not in css:
+        raw = css
+    return note + '<style type="text/css">' + tokens + raw + '</style>'
+
+
+def _tool_css():
     return """
 <style>
-.pf-root, .pf-root * { box-sizing: border-box; }
-.pf-root {
-  container-type: inline-size;
-  container-name: prayerfeed;
-  width: 100%;
-  max-width: 76rem;
-  margin: 0 auto;
-  padding: 20px 20px 28px;
-  color: """ + b['black-pearl'] + """;
-  background: """ + b['linen'] + """;
-  border-radius: 16px;
-  font-size: 16px;
-  line-height: 1.45;
-}
-.pf-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px 24px;
-  margin: 0 0 16px;
-}
-.pf-root h1 {
-  margin: 0 0 4px;
-  font-size: 1.85rem;
-  line-height: 1.15;
-  color: """ + b['downriver'] + """;
-}
-.pf-lead { margin: 0; max-width: 40rem; }
-.pf-stats {
-  display: flex;
-  gap: 10px;
-  margin: 0;
-  flex: 0 0 auto;
-}
-.pf-stats span {
-  display: block;
-  min-width: 7.5rem;
-  padding: 8px 12px;
-  background: #fff;
-  border-radius: 10px;
-  color: """ + b['black-pearl'] + """;
-  line-height: 1.2;
-}
-.pf-stats b {
-  display: block;
-  color: """ + b['downriver'] + """;
-  font-size: 1.35rem;
-}
-.pf-layout {
-  display: grid;
-  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-.pf-compose, .pf-queues { min-width: 0; }
-.pf-queues {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  align-items: start;
-}
-.pf-card {
-  background: #fff;
-  border: 1px solid """ + b['hawkes'] + """;
-  border-radius: 12px;
-  padding: 16px;
-  margin: 0 0 16px;
-}
-.pf-compose .pf-card:last-child { margin-bottom: 0; }
-.pf-queues .pf-card { margin: 0; }
-.pf-card h2 {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0 0 12px;
-  font-size: 1.05rem;
-  color: """ + b['downriver'] + """;
-}
-.pf-num {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: """ + b['hawkes'] + """;
-  color: """ + b['downriver'] + """;
-  font-size: 0.85rem;
-}
-.pf-field { display: block; margin: 0 0 10px; font-weight: 600; }
-.pf-root input[type="text"], .pf-root textarea {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-  padding: 10px 12px;
-  font: inherit;
-  color: """ + b['black-pearl'] + """;
-  background: #fff;
-  border: 1px solid """ + b['downriver'] + """;
-  border-radius: 10px;
-}
-.pf-root textarea { min-height: 160px; resize: vertical; }
-.pf-btn {
-  display: inline-block;
-  width: auto;
-  min-height: 40px;
-  margin: 0;
-  padding: 8px 14px;
-  font: inherit;
-  font-weight: 700;
-  line-height: 1.2;
-  text-align: center;
-  text-decoration: none;
-  color: #fff;
-  background: """ + b['downriver'] + """;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.pf-compose .pf-btn:not(.pf-quiet) { display: block; width: 100%; }
-.pf-btn.pf-azure { background: """ + b['azure'] + """; color: """ + b['black-pearl'] + """; }
-.pf-btn.pf-danger {
-  color: """ + b['deep-copper'] + """;
-  background: #fff;
-  border-color: """ + b['deep-copper'] + """;
-}
-.pf-btn.pf-quiet {
-  min-height: 0;
-  padding: 8px 0 0;
-  color: """ + b['deep-copper'] + """;
-  background: transparent;
-  font-weight: 600;
-}
-.pf-person {
-  display: block;
-  width: 100%;
-  margin: 0 0 8px;
-  padding: 10px 12px;
-  text-align: left;
-  font: inherit;
-  color: """ + b['black-pearl'] + """;
-  background: """ + b['linen'] + """;
-  border: 1px solid """ + b['hawkes'] + """;
-  border-radius: 10px;
-  cursor: pointer;
-}
-.pf-person.is-on {
-  color: #fff;
-  background: """ + b['downriver'] + """;
-  border-color: """ + b['downriver'] + """;
-}
-.pf-person-name { display: block; font-weight: 700; }
-.pf-person-meta, .pf-meta { display: block; margin-top: 2px; font-size: 0.9rem; font-weight: 400; }
-.pf-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
-.pf-meta-row .pf-meta { display: inline; margin: 0; }
-.pf-matches { margin-top: 12px; }
-.pf-chip {
-  margin: 12px 0 0;
-  padding: 12px;
-  background: """ + b['hawkes'] + """;
-  border-radius: 10px;
-}
-.pf-chip strong { display: block; }
-.pf-check {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 12px 0;
-  padding: 12px;
-  background: """ + b['linen'] + """;
-  border-radius: 10px;
-  font-weight: 700;
-}
-.pf-check input { width: 22px; height: 22px; margin: 0; flex: 0 0 auto; }
-.pf-help { margin: 0 0 12px; font-size: 0.95rem; }
-.pf-note {
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-}
-.pf-note.ok { background: #fff; color: """ + b['forest'] + """; border: 1px solid """ + b['hawkes'] + """; }
-.pf-note.bad { background: #fff; color: """ + b['deep-copper'] + """; border: 1px solid """ + b['vermillion'] + """; }
-.pf-empty { margin: 0; }
-.pf-item {
-  padding: 14px 0;
-  border-top: 1px solid """ + b['hawkes'] + """;
-  overflow-wrap: anywhere;
-}
-.pf-item:first-of-type { border-top: 0; padding-top: 0; }
-.pf-item p { margin: 8px 0 0; }
-.pf-item-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-  margin-top: 10px;
-}
-.pf-badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: """ + b['hawkes'] + """;
-  color: """ + b['downriver'] + """;
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-.pf-badge.off { background: """ + b['linen'] + """; color: """ + b['black-pearl'] + """; }
-.pf-badge.pf-status { display: none; }
-.pf-link { color: """ + b['azure'] + """; font-weight: 700; text-decoration: none; }
-.pf-link:hover { text-decoration: underline; }
-.pf-count { margin: 4px 0 0; text-align: right; font-size: 0.85rem; }
-@container prayerfeed (max-width: 980px) {
-  .pf-layout { grid-template-columns: 1fr; }
-  .pf-compose {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
-  .pf-compose .pf-card { margin: 0; }
-}
-@container prayerfeed (max-width: 680px) {
-  .pf-root { padding: 12px 10px 24px; border-radius: 12px; }
-  .pf-root h1 { font-size: 1.45rem; }
-  .pf-head { display: block; }
-  .pf-stats { margin-top: 12px; }
-  .pf-stats span { flex: 1 1 0; min-width: 0; }
-  .pf-compose, .pf-queues { display: block; }
-  .pf-queues { order: 1; }
-  .pf-compose { order: 2; }
-  .pf-compose .pf-card, .pf-queues .pf-card { margin: 0 0 12px; }
-  .pf-root textarea { min-height: 120px; }
-  .pf-item-actions { flex-direction: column; align-items: stretch; }
-  .pf-item-actions .pf-badge { align-self: flex-start; }
-  .pf-root .pf-btn { display: block; width: 100%; min-height: 48px; white-space: normal; }
-  .pf-btn.pf-quiet { min-height: 44px; }
-  .pf-person { min-height: 48px; }
-  .pf-badge.pf-status { display: inline-block; }
-  .pf-link { display: inline-block; padding: 4px 0; }
-}
-@supports not (container-type: inline-size) {
-  @media (max-width: 720px) {
-    .pf-root { padding: 12px 10px 24px; }
-    .pf-head, .pf-compose, .pf-queues, .pf-layout { display: block; }
-    .pf-stats { margin-top: 12px; }
-    .pf-compose { display: block; }
-    .pf-compose .pf-card, .pf-queues .pf-card { margin: 0 0 12px; }
-    .pf-item-actions { display: block; }
-    .pf-root .pf-btn { display: block; width: 100%; min-height: 48px; white-space: normal; }
-    .pf-badge.pf-status { display: inline-block; }
-  }
+.dashboard-container { max-width: 1400px; margin: 0 auto; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; }
+.pf-brand-note { font-size: 13px; background: #fff8e8; color: #1e293b; padding: 8px 16px; border-bottom: 1px solid #e2e8f0; margin: 0 0 12px; }
+.selector-card, .section, .stat-card { background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+.selector-card { padding: 25px; margin-bottom: 20px; }
+.selector-card h2 { margin: 0 0 20px 0; color: #1e293b; font-size: 24px; }
+.search-wrap { position: relative; }
+.search-row { display: flex; gap: 10px; align-items: stretch; }
+.search-row input[type="text"], .pf-note-box { flex: 1; min-width: 0; margin: 0; width: 100%; padding: 12px 14px; font-size: 16px; border: 2px solid #e2e8f0; border-radius: 8px; box-sizing: border-box; font-family: inherit; color: #1e293b; }
+.search-row input[type="text"]:focus, .pf-note-box:focus { outline: none; border-color: var(--fcc-azure, #019CFF); }
+.btn-search { flex-shrink: 0; background: var(--fcc-downriver, #012B58); color: #fff; border: none; border-radius: 8px; padding: 12px 22px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.search-results { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); margin-top: 8px; }
+.search-result-item { padding: 12px 14px; }
+button.search-result-item { display: block; width: 100%; text-align: left; background: #fff; border: 0; border-bottom: 1px solid #f1f5f9; padding: 12px 14px; cursor: pointer; font: inherit; }
+button.search-result-item:last-child { border-bottom: none; }
+button.search-result-item:hover, .search-result-item.active { background: #f8fafc; }
+.search-result-name { font-weight: 600; color: #1e293b; }
+.search-result-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
+.search-hint { font-size: 13px; color: #64748b; margin: 8px 0 0; }
+.pf-clear { margin-top: 8px; background: transparent; border: 0; padding: 0; color: var(--fcc-deep-copper, #801D13); font-weight: 600; cursor: pointer; }
+.dashboard-container .dashboard-header { background: linear-gradient(135deg, var(--fcc-downriver, #012B58) 0%, var(--fcc-downriver, #012B58) 25%, var(--fcc-azure, #019CFF) 100%); color: #fff; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(1, 43, 88, 0.35); overflow: hidden; }
+.dashboard-header-body { padding: 24px 30px 30px; display: flex; align-items: center; gap: 18px; }
+.dashboard-header-badge { flex-shrink: 0; width: 64px; height: 64px; border-radius: 12px; background: rgba(255,255,255,.15); border: 2px solid rgba(255,255,255,.35); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.dashboard-container .dashboard-header h1 { margin: 0 0 10px 0; font-size: 32px; color: #fff !important; }
+.dashboard-container .dashboard-header p { margin: 0; opacity: 0.9; color: #fff; }
+.dash-tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.dashboard-container .dash-tab, .dashboard-container .dash-tab-refresh { border: 2px solid #e2e8f0; background: #fff; color: #475569; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; font: inherit; }
+.dashboard-container .dash-tab.active { border-color: var(--fcc-downriver, #012B58); background: var(--fcc-downriver, #012B58); color: var(--fcc-linen, #F5F4E8); }
+.dash-tab-refresh { margin-left: auto; }
+.dash-tab-refresh:hover { border-color: var(--fcc-azure, #019CFF); color: var(--fcc-downriver, #012B58); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 20px; }
+.stats-grid > :only-child { max-width: 50%; }
+.stat-card { padding: 25px; text-align: center; }
+a.stat-card { display: block; text-decoration: none; color: inherit; }
+.stat-card-clickable { cursor: pointer; border: 2px solid transparent; }
+.stat-card-clickable:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(0,0,0,0.12); border-color: var(--fcc-azure, #019CFF); }
+.stat-card-clickable.active { border-color: var(--fcc-downriver, #012B58); background: #eef6ff; }
+.stat-value { font-size: 36px; font-weight: bold; color: var(--fcc-downriver, #012B58); margin: 10px 0; }
+.stat-label { color: #64748b; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; }
+.stat-drill-hint { font-size: 11px; color: #64748b; margin-top: 4px; }
+.section { padding: 25px; margin-bottom: 20px; }
+.section-title { font-size: 20px; font-weight: 600; margin: 0 0 20px 0; color: #1e293b; }
+.pf-banner { margin: 0 0 16px; padding: 12px 14px; border-radius: 8px; background: #fff; }
+.pf-banner.ok { color: var(--fcc-forest, #005C3B); border: 1px solid var(--fcc-hawkes, #CCEBFF); }
+.pf-banner.bad { color: var(--fcc-deep-copper, #801D13); border: 1px solid var(--fcc-vermillion, #E52300); }
+.pf-field { display: block; margin: 0 0 10px; font-weight: 600; color: #1e293b; }
+.pf-note-box { display: block; min-height: 140px; resize: vertical; }
+.pf-count { margin: 4px 0 0; text-align: right; font-size: 13px; color: #64748b; }
+.pf-check { display: flex; align-items: center; gap: 12px; margin: 12px 0; font-weight: 700; }
+.pf-check input { width: 22px; height: 22px; margin: 0; }
+.list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.list-actions p { margin: 0; color: #64748b; font-size: 13px; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.people-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.people-table th, .people-table td { text-align: left; padding: 8px; border-bottom: 1px solid #eeeeee; vertical-align: top; }
+.people-table th { color: var(--fcc-downriver, #012B58); font-size: 12px; letter-spacing: 0.04em; }
+.col-sort { cursor: pointer; }
+.col-sort[data-dir="asc"]::after { content: " \\2191"; }
+.col-sort[data-dir="desc"]::after { content: " \\2193"; }
+.people-table a { color: var(--fcc-azure, #019CFF); font-weight: 600; text-decoration: none; }
+.btn-tag-add { background: #fff; color: var(--fcc-downriver, #012B58); border: 1px solid #e4e2d6; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.pf-row-btn { padding: 8px 12px; font-size: 14px; }
+.pf-remove { background: #fff; color: var(--fcc-deep-copper, #801D13); border: 1px solid var(--fcc-deep-copper, #801D13); border-radius: 8px; padding: 8px 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.pf-anon { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: #f5f4e8; color: #1e293b; font-size: 12px; font-weight: 700; }
+.tag-modal-overlay { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(1,43,88,.45); z-index: 50; align-items: center; justify-content: center; }
+.tag-modal-overlay.visible { display: flex; }
+.tag-modal { background: #fff; border-radius: 12px; max-width: 420px; width: calc(100% - 32px); overflow: hidden; }
+.tag-modal-header { background: var(--fcc-downriver, #012B58); color: #fff; padding: 14px 16px; font-weight: 700; }
+.tag-modal-body { padding: 16px; }
+.tag-modal-body input[type="text"] { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #e2e8f0; border-radius: 8px; }
+.tag-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.tag-modal-note { font-size: 12px; color: #64748b; margin: 8px 0 0; }
+.pf-cancel { background: #fff; border: 1px solid #cbd5e1; color: #334155; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+@media (max-width: 720px) {
+  .dashboard-container { padding: 10px; }
+  .search-row { flex-direction: column; }
+  .btn-search { width: 100%; }
+  .dashboard-header-body { flex-direction: column; align-items: flex-start; padding: 16px; }
+  .dashboard-container .dashboard-header h1 { font-size: 24px; }
+  .dash-tab-refresh { margin-left: 0; }
+  .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid > :only-child { max-width: none; }
+  .list-actions { flex-direction: column; align-items: stretch; }
+  .btn-tag-add { width: 100%; }
+  .people-table { font-size: 12px; }
 }
 </style>
 """
 
 
-def _script():
-    return """
-<script>
-function pfEnter(e) {
-  var key = e.keyCode || e.which;
-  if (key === 13) {
-    if (e.preventDefault) e.preventDefault();
-    var btn = document.getElementById('pf-search');
-    if (btn) btn.click();
-    return false;
-  }
-  return true;
+def _json_text(val):
+    if val is None:
+        return u''
+    try:
+        if isinstance(val, unicode):
+            return val
+    except:
+        return val
+    if isinstance(val, str):
+        try:
+            return val.decode('utf-8')
+        except:
+            return val.decode('latin-1', 'replace')
+    return val
+
+
+def _json_ready(obj):
+    if isinstance(obj, dict):
+        ready = {}
+        for key in obj:
+            ready[_json_text(key)] = _json_ready(obj[key])
+        return ready
+    if isinstance(obj, (list, tuple)):
+        return [_json_ready(item) for item in obj]
+    if isinstance(obj, (bool, int, float)):
+        return obj
+    return _json_text(obj)
+
+
+def _json_out(obj):
+    try:
+        import json
+        print json.dumps(_json_ready(obj))
+    except:
+        print '{"error":"Could not build a response."}'
+
+
+def _parse_people_ids(raw):
+    ids = []
+    seen = {}
+    for part in _s(raw).split(','):
+        pid = _i(part, 0)
+        if pid > 0 and pid not in seen:
+            seen[pid] = 1
+            ids.append(pid)
+    return ids
+
+
+def _add_people_to_tag(people_ids_raw, tag_name, clear_first):
+    owner_id = _user_pid()
+    if owner_id <= 0:
+        return {'error': 'You must be signed in to add people to a tag.'}
+    tag_name = _s(tag_name).replace('!', '_').strip()
+    if not tag_name:
+        return {'error': 'Tag name is required.'}
+    if len(tag_name) > 50:
+        return {'error': 'Tag name is too long (max 50 characters).'}
+    people_ids = _parse_people_ids(people_ids_raw)
+    if not people_ids:
+        return {'error': 'No people to add to the tag.'}
+    clear = _s(clear_first).lower() in ('1', 'true', 'yes', 'clear')
+    query = "peopleids='" + ','.join([str(pid) for pid in people_ids]) + "'"
+    model.AddTag(query, tag_name, int(owner_id), clear)
+    try:
+        import urllib
+        tag_q = urllib.quote(tag_name.encode('utf-8'))
+    except:
+        tag_q = tag_name.replace(' ', '%20')
+    return {
+        'ok': True,
+        'tag_name': tag_name,
+        'count': len(people_ids),
+        'tag_url': '/Tags?tag=' + tag_q,
+    }
+
+
+def _sort_stamp(val):
+    try:
+        return val.ToString('yyyyMMddHHmmss')
+    except:
+        return _s(val)
+
+
+def _people_ids_csv(rows):
+    ids = []
+    seen = {}
+    for row in rows:
+        pid = _i(_row(row, 'AboutPersonId'), 0)
+        if pid > 0 and pid not in seen:
+            seen[pid] = 1
+            ids.append(str(pid))
+    return ','.join(ids)
+
+
+def _search_html(rows):
+    if not rows:
+        return '<p class="search-hint">No one matched that search.</p>'
+    parts = ['<div class="search-results">']
+    for row in rows:
+        pid = _i(_row(row, 'PeopleId'), 0)
+        name = _s(_row(row, 'PersonName')) or ('Person ' + str(pid))
+        meta = _person_meta(row)
+        parts.append(
+            '<button type="button" class="search-result-item" data-id="' + str(pid)
+            + '" data-name="' + _html(name) + '" data-meta="' + _html(meta) + '">'
+            + '<div class="search-result-name">' + _html(name) + '</div>'
+        )
+        if meta:
+            parts.append('<div class="search-result-meta">' + _html(meta) + '</div>')
+        parts.append('</button>')
+    parts.append('</div>')
+    if len(rows) >= SEARCH_CAP:
+        parts.append('<p class="search-hint">Showing the first ' + str(SEARCH_CAP) + '. Add more of the name if you do not see them.</p>')
+    return ''.join(parts)
+
+
+def _list_html(rows, empty, can_include, approval_required, cap, suggest):
+    total = len(rows)
+    shown = rows
+    extra = ''
+    if cap and total > cap:
+        shown = rows[:cap]
+        extra = ' Showing the ' + str(cap) + ' most recent.'
+    count_line = str(total) + ' request'
+    if total != 1:
+        count_line += 's'
+    count_line += '. Click a header to sort.' + extra
+    parts = ['<div class="list-actions"><p>' + _html(count_line) + '</p>']
+    csv = _people_ids_csv(shown)
+    if csv:
+        parts.append(
+            '<button type="button" class="btn-tag-add" data-people-ids="' + _html(csv)
+            + '" data-tag-suggest="' + _html(suggest) + '">Add to Tag</button>'
+        )
+    parts.append('</div>')
+    if not shown:
+        parts.append('<p class="search-hint">' + _html(empty) + '</p>')
+        return ''.join(parts)
+    parts.append('<div class="table-scroll"><table class="people-table"><thead><tr>')
+    parts.append('<th class="col-sort" data-sort="text">Person</th>')
+    parts.append('<th class="col-sort" data-sort="text">Kind</th>')
+    parts.append('<th class="col-sort" data-sort="text">When</th>')
+    parts.append('<th class="col-sort" data-sort="text">Prayer</th>')
+    parts.append('<th class="col-sort" data-sort="text">Status</th>')
+    parts.append('<th></th></tr></thead><tbody>')
+    for row in shown:
+        tid = _i(_row(row, 'TaskNoteId'), 0)
+        about = _i(_row(row, 'AboutPersonId'), 0)
+        name = _s(_row(row, 'PersonName')) or 'Unknown person'
+        kind = 'Note' if _i(_row(row, 'IsNote'), 0) == 1 else 'Task'
+        when = _when(_row(row, 'CreatedDate'))
+        stamp = _sort_stamp(_row(row, 'CreatedDate'))
+        preview = _preview(_body(row))
+        in_feed = _in_feed(row, approval_required)
+        status = 'In the feed' if in_feed else 'Waiting'
+        if about > 0:
+            person = '<a href="/Person2/' + str(about) + '" target="_blank" rel="noopener">' + _html(name) + '</a>'
+        else:
+            person = _html(name)
+        anon = ''
+        if _i(_row(row, 'IsAnonymous'), 0) == 1:
+            anon = '<div class="pf-anon">Anonymous in the app</div>'
+        if in_feed and can_include:
+            action = '<button type="button" class="pf-remove" data-remove="' + str(tid) + '">Take out of the feed</button>'
+        elif can_include:
+            action = '<button type="button" class="btn-search pf-row-btn" data-include="' + str(tid) + '">Approve for the feed</button>'
+        else:
+            action = ''
+        parts.append(
+            '<tr><td data-value="' + _html(name) + '">' + person + '</td>'
+            + '<td data-value="' + _html(kind) + '">' + _html(kind) + '</td>'
+            + '<td data-value="' + _html(stamp) + '">' + _html(when) + '</td>'
+            + '<td data-value="' + _html(preview) + '">' + _html(preview) + '</td>'
+            + '<td data-value="' + _html(status) + '">' + _html(status) + anon + '</td>'
+            + '<td>' + action + '</td></tr>'
+        )
+    parts.append('</tbody></table></div>')
+    return ''.join(parts)
+
+
+def _tile_queue():
+    try:
+        keywords = _keywords()
+        approval = _setting_true('MobilePrayerFeedRequireApproval')
+        can_include = keywords['feed_id'] > 0 and len(keywords['mobile_ids']) > 0
+        rows = _queue(keywords['mobile_ids'], keywords['feed_id'], keywords['anon_id'])
+        waiting, posted = _split_queue(rows, approval)
+        watched = ', '.join(keywords['labels']) if keywords['labels'] else 'Mobile App, Mobile Prayer App, or Mobile Prayer Request'
+        missing = ''
+        if keywords['missing']:
+            missing = 'Missing keyword'
+            if len(keywords['missing']) != 1:
+                missing += 's'
+            missing += ': ' + ', '.join(keywords['missing']) + '. Add '
+            missing += 'it' if len(keywords['missing']) == 1 else 'them'
+            missing += ' under Admin, Lookup Codes, Keywords before using the feed.'
+        _json_out({
+            'waiting_html': _list_html(waiting, 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.', can_include, approval, 0, 'Prayer feed waiting'),
+            'feed_html': _list_html(posted, 'Nothing from those keywords is in the feed yet.', can_include, approval, FEED_SHOW, 'Prayer feed'),
+            'waiting': len(waiting),
+            'feed': len(posted),
+            'missing': missing,
+        })
+    except:
+        _json_out({'error': 'The lists could not be loaded.'})
+
+
+def _tile_search():
+    try:
+        find = _form_val('find')[:80]
+        if len(_s(find)) < SEARCH_MIN:
+            _json_out({'html': '<p class="search-hint">Type at least two letters.</p>', 'count': 0})
+            return
+        rows = _search_people(find)
+        _json_out({'html': _search_html(rows), 'count': len(rows)})
+    except:
+        _json_out({'error': 'The search could not be run.'})
+
+
+def _action_save():
+    try:
+        keywords = _keywords()
+        person = _person(_i(_form_val('peopleid'), 0))
+        note = _form_val('note')
+        if len(note) > NOTE_LIMIT:
+            note = note[:NOTE_LIMIT]
+        notice, error, clear_form = _save(
+            _user_pid(), person, note, _form_val('infeed') == '1', keywords)
+        if error:
+            _json_out({'error': error})
+        else:
+            _json_out({'ok': True, 'notice': notice, 'clear': True if clear_form else False})
+    except:
+        _json_out({'error': 'The note could not be saved.'})
+
+
+def _action_include():
+    try:
+        keywords = _keywords()
+        if keywords['feed_id'] <= 0 or not keywords['mobile_ids']:
+            _json_out({'error': 'The feed keyword is missing, so the prayer request was not approved.'})
+            return
+        task_id = _i(_form_val('includeid'), 0)
+        owned, guard = _guard_item(task_id, keywords['mobile_ids'], keywords['anon_id'])
+        if guard:
+            _json_out({'error': guard})
+            return
+        _publish_row(owned, _user_pid(), keywords['feed_id'])
+        _json_out({'ok': True, 'notice': 'Approved for the prayer feed.'})
+    except:
+        _json_out({'error': 'That prayer request could not be approved.'})
+
+
+def _action_remove():
+    try:
+        keywords = _keywords()
+        if keywords['feed_id'] <= 0 or not keywords['mobile_ids']:
+            _json_out({'error': 'The feed keyword is missing, so the prayer request was left as it is.'})
+            return
+        task_id = _i(_form_val('removeid'), 0)
+        owned, guard = _guard_item(task_id, keywords['mobile_ids'], keywords['anon_id'])
+        if guard:
+            _json_out({'error': guard})
+            return
+        _unpublish(task_id, _user_pid(), keywords['feed_id'])
+        _json_out({'ok': True, 'notice': 'Taken out of the prayer feed. The task or note is still on the person record.'})
+    except:
+        _json_out({'error': 'That prayer request could not be removed from the feed.'})
+
+
+def _action_tag():
+    try:
+        _json_out(_add_people_to_tag(
+            _form_val('people_ids'),
+            _form_val('tag_name'),
+            _form_val('clear_first')))
+    except:
+        _json_out({'error': 'Those people could not be added to the tag.'})
+
+
+TILES = {
+    'queue': _tile_queue,
+    'search': _tile_search,
 }
-function pfCount() {
-  var box = document.getElementById('pf-note');
-  var out = document.getElementById('pf-count');
-  if (!box || !out) return;
-  out.innerHTML = box.value.length + ' / 2000';
+ACTIONS = {
+    'save': _action_save,
+    'include': _action_include,
+    'remove': _action_remove,
+    'add_to_tag': _action_tag,
 }
-function pfBoot() {
-  pfCount();
-  var n = document.getElementById('pf-notice');
-  if (n && n.scrollIntoView) n.scrollIntoView();
-}
-</script>
-"""
 
 
 def _feed_help():
@@ -1176,280 +1346,233 @@ def _feed_help():
     return text
 
 
-def _person_button(row, selected_id):
-    pid = _i(_row(row, 'PeopleId'), 0)
-    name = _s(_row(row, 'PersonName')) or ('Person ' + str(pid))
-    meta = _person_meta(row)
-    cls = 'pf-person'
-    if pid == selected_id:
-        cls += ' is-on'
-    html = '<button type="submit" class="' + cls + '" name="pickid" value="' + str(pid) + '">'
-    html += '<span class="pf-person-name">' + _html(name) + '</span>'
-    if meta:
-        html += '<span class="pf-person-meta">' + _html(meta) + '</span>'
-    html += '</button>'
-    return html
-
-
-def _item_html(row, can_include, approval_required):
-    tid = _i(_row(row, 'TaskNoteId'), 0)
-    name = _s(_row(row, 'PersonName')) or 'Unknown person'
-    about = _i(_row(row, 'AboutPersonId'), 0)
-    kind = 'Note' if _i(_row(row, 'IsNote'), 0) == 1 else 'Task'
-    html = '<article class="pf-item">'
-    html += '<strong>' + _html(name) + '</strong>'
-    html += '<div class="pf-meta-row"><span class="pf-meta">' + _html(kind) + ' · ' + _html(_when(_row(row, 'CreatedDate'))) + '</span>'
-    if _i(_row(row, 'IsAnonymous'), 0) == 1:
-        html += '<span class="pf-badge off">Anonymous in the app</span>'
-    html += '</div>'
-    preview = _preview(_body(row))
-    if preview:
-        html += '<p>' + _html(preview) + '</p>'
-    html += '<div class="pf-item-actions">'
-    if _in_feed(row, approval_required):
-        html += '<span class="pf-badge pf-status">In the feed</span>'
-        if can_include:
-            html += '<button type="submit" class="pf-btn pf-danger" name="removeid" value="' + str(tid) + '" '
-            html += 'onclick="return confirm(\'Take this prayer request out of the prayer feed?\');">Take out of the feed</button>'
-    else:
-        html += '<span class="pf-badge off pf-status">Waiting</span>'
-        if can_include:
-            html += '<button type="submit" class="pf-btn pf-azure" name="includeid" value="' + str(tid) + '">Approve for the feed</button>'
-    if about > 0:
-        html += '<a class="pf-link" href="/Person2/' + str(about) + '">Open person</a>'
-    html += '</div></article>'
-    return html
-
-
-def _queue_section(title, rows, empty, can_include, approval_required, cap):
-    html = '<section class="pf-card"><h2><span>' + _html(title) + '</span>'
-    html += '<span class="pf-num">' + str(len(rows)) + '</span></h2>'
-    if not rows:
-        html += '<p class="pf-meta pf-empty">' + _html(empty) + '</p></section>'
-        return html
-    shown = rows
-    if cap and len(rows) > cap:
-        shown = rows[:cap]
-    for row in shown:
-        html += _item_html(row, can_include, approval_required)
-    if cap and len(rows) > cap:
-        html += '<p class="pf-meta">Showing the ' + str(cap) + ' most recent.</p>'
-    html += '</section>'
-    return html
-
-
-def _queue_html(waiting, posted, labels, can_include, approval_required):
-    watched = ', '.join(labels) if labels else 'Mobile App, Mobile Prayer App, or Mobile Prayer Request'
-    empty = 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.'
-    html = _queue_section('Waiting for approval', waiting, empty, can_include, approval_required, 0)
-    html += _queue_section(
-        'In the feed', posted,
-        'Nothing from those keywords is in the feed yet.',
-        can_include, approval_required, FEED_SHOW)
-    return html
-
-
-def _page(notice, error, missing, person, matches, find, note, in_feed, waiting, posted, labels, can_include, searched, approval_required):
-    checked = ' checked' if in_feed else ''
-    selected_id = 0
-    if person is not None:
-        selected_id = person['id']
-    html = _styles()
-    html += '<div class="pf-root">'
-    html += '<div class="pf-head"><div>'
-    html += '<h1>Prayer feed</h1>'
-    html += '<p class="pf-lead">Approve prayer requests from the app, or write a new one.</p>'
-    html += '</div><p class="pf-stats">'
-    html += '<span><b>' + str(len(waiting)) + '</b> waiting</span>'
-    html += '<span><b>' + str(len(posted)) + '</b> in the feed</span>'
-    html += '</p></div>'
-    if error or notice:
-        html += '<div id="pf-notice">'
-        if error:
-            html += '<div class="pf-note bad">' + _html(error) + '</div>'
-        if notice:
-            html += '<div class="pf-note ok">' + _html(notice) + '</div>'
-        html += '</div>'
-    if missing:
-        html += '<div class="pf-note bad">Missing keyword'
-        if len(missing) != 1:
-            html += 's'
-        html += ': ' + _html(', '.join(missing)) + '. Add '
-        if len(missing) == 1:
-            html += 'it'
-        else:
-            html += 'them'
-        html += ' under Admin, Lookup Codes, Keywords before using the feed.</div>'
-    html += '<form method="post" action="' + _html(SCRIPT_PATH) + '">'
-    html += '<input type="hidden" name="pyscript" value="' + _html(SCRIPT_NAME) + '" />'
-    html += '<input type="hidden" name="peopleid" value="' + str(selected_id) + '" />'
-    html += '<div class="pf-layout"><div class="pf-compose">'
-    html += '<section class="pf-card"><h2>Who is this about?</h2>'
-    html += '<label class="pf-field">Search by name'
-    html += '<input type="text" name="find" value="' + _html(find) + '" maxlength="80" '
-    html += 'autocomplete="off" enterkeyhint="search" onkeydown="return pfEnter(event)" />'
-    html += '</label>'
-    html += '<button type="submit" class="pf-btn" id="pf-search" name="action" value="search">Search</button>'
-    if person is not None:
-        html += '<div class="pf-chip"><strong>' + _html(person['name']) + '</strong>'
-        if person['meta']:
-            html += '<span class="pf-meta">' + _html(person['meta']) + '</span>'
-        html += '<button type="submit" class="pf-btn pf-quiet" name="action" value="clear">Choose someone else</button></div>'
-    if searched and len(_s(find)) < SEARCH_MIN:
-        html += '<p class="pf-meta">Type at least two letters.</p>'
-    elif searched and not matches:
-        html += '<p class="pf-meta">No one matched that search.</p>'
-    elif matches:
-        html += '<div class="pf-matches">'
-        for row in matches:
-            html += _person_button(row, selected_id)
-        if len(matches) >= SEARCH_CAP:
-            html += '<p class="pf-meta">Showing the first ' + str(SEARCH_CAP) + '. Add more of the name if you do not see them.</p>'
-        html += '</div>'
-    html += '</section>'
-    html += '<section class="pf-card"><h2>Note</h2>'
-    html += '<label class="pf-field">What should people pray about?'
-    html += '<textarea id="pf-note" name="note" maxlength="2000" oninput="pfCount()" onkeyup="pfCount()">'
-    html += _html(note)
-    html += '</textarea></label>'
-    html += '<p class="pf-count" id="pf-count">0 / 2000</p>'
-    html += '<label class="pf-check"><input type="checkbox" name="infeed" value="1"' + checked + ' />'
-    html += '<span>Include in the prayer feed</span></label>'
-    html += '<p class="pf-help">' + _html(_feed_help()) + '</p>'
-    html += '<button type="submit" class="pf-btn" name="action" value="save">Save note</button>'
-    html += '</section></div><div class="pf-queues">'
-    html += _queue_html(waiting, posted, labels, can_include, approval_required)
-    html += '</div></div></form>'
-    html += _script()
-    html += '<script>pfBoot();</script>'
-    html += '</div>'
-    return html
-
-
-def _locked_page(people_id):
-    html = _styles()
-    html += '<div class="pf-root"><h1>Prayer feed</h1>'
-    if people_id <= 0:
-        html += '<div class="pf-note bad">Your login is not linked to a people record.</div>'
-    else:
-        html += '<div class="pf-note bad">This page is limited to the prayer-feed manager.</div>'
-    html += '</div>'
-    return html
-
-
-def _session():
-    try:
-        from System.Web import HttpContext
-        ctx = HttpContext.Current
-        if ctx is None:
-            return None
-        return ctx.Session
-    except:
-        return None
-
-
-def _sess(session, key, default=''):
-    try:
-        v = session[SESSION_PREFIX + key]
-    except:
-        return default
-    return _s(v, default)
-
-
-def _remember(notice, error, find, note, peopleid, infeed, searched):
-    # The note can be 2000 characters. A query string that long is rejected.
-    session = _session()
-    if session is None:
-        return False
-    try:
-        session[SESSION_PREFIX + 'notice'] = _s(notice)[:400]
-        session[SESSION_PREFIX + 'error'] = _s(error)[:400]
-        session[SESSION_PREFIX + 'find'] = _s(find)[:80]
-        session[SESSION_PREFIX + 'note'] = _s(note)[:NOTE_LIMIT]
-        session[SESSION_PREFIX + 'peopleid'] = str(_i(peopleid, 0))
-        session[SESSION_PREFIX + 'infeed'] = '1' if infeed else '0'
-        session[SESSION_PREFIX + 'searched'] = '1' if searched else '0'
-        session[SESSION_PREFIX + 'pending'] = '1'
-    except:
-        return False
-    return True
-
-
-def _recall():
-    session = _session()
-    if session is None:
-        return None
-    flag = _sess(session, 'pending')
-    if flag != '1' and flag != 'draft':
-        return None
-    data = {
-        'notice': _sess(session, 'notice')[:400],
-        'error': _sess(session, 'error')[:400],
-        'find': _sess(session, 'find')[:80],
-        'note': _sess(session, 'note')[:NOTE_LIMIT],
-        'peopleid': _i(_sess(session, 'peopleid'), 0),
-        'infeed': _sess(session, 'infeed') != '0',
-        'searched': _sess(session, 'searched') == '1',
-    }
-    # The banner shows once. The draft stays for a refresh.
-    if flag == '1':
-        try:
-            session[SESSION_PREFIX + 'notice'] = ''
-            session[SESSION_PREFIX + 'error'] = ''
-            session[SESSION_PREFIX + 'pending'] = 'draft'
-        except:
-            pass
-    else:
-        data['notice'] = ''
-        data['error'] = ''
-    return data
-
-
-def _url_enc(val):
-    text = _s(val)
-    try:
-        return _s(model.UrlEncode(text))
-    except:
-        pass
-    import urllib
-    try:
-        return urllib.quote(text.encode('utf-8'))
-    except:
-        return urllib.quote(text)
-
-
-def _redirect(notice='', error='', find='', note='', peopleid=0, infeed=True, searched=False):
-    # REDIRECT= must be the only output. Anything before it stays on the page
-    # and TouchPoint will not return to the site layout.
-    if _remember(notice, error, find, note, peopleid, infeed, searched):
-        print 'REDIRECT=' + SCRIPT_PATH
-        return
+def _shell():
     parts = []
-    if notice:
-        parts.append('notice=' + _url_enc(_s(notice)[:400]))
-    if error:
-        parts.append('error=' + _url_enc(_s(error)[:400]))
-    if find:
-        parts.append('find=' + _url_enc(_s(find)[:80]))
-    if _i(peopleid, 0) > 0:
-        parts.append('peopleid=' + str(_i(peopleid, 0)))
-    parts.append('infeed=' + ('1' if infeed else '0'))
-    if searched:
-        parts.append('searched=1')
-    # Keep the address short enough for the server to accept.
-    if note and len(_s(note)) <= 500:
-        parts.append('note=' + _url_enc(note))
-    url = SCRIPT_PATH
-    if parts:
-        url += '?' + '&'.join(parts)
-    print 'REDIRECT=' + url
+    parts.append('<div class="dashboard-container">')
+    parts.append('<div class="dashboard-header"><div class="dashboard-header-body">')
+    parts.append('<div class="dashboard-header-badge">Pray</div><div>')
+    parts.append('<h1>Prayer feed</h1>')
+    parts.append('<p>Approve prayer requests from the app, or write a new one.</p>')
+    parts.append('</div></div></div>')
+    parts.append('<div id="pf-notice"></div><div id="pf-missing"></div>')
+    parts.append('<div class="stats-grid">')
+    parts.append('<a class="stat-card stat-card-clickable" id="stat-waiting" href="#drill-waiting">')
+    parts.append('<div class="stat-value" id="n-waiting">...</div>')
+    parts.append('<div class="stat-label">Waiting</div>')
+    parts.append('<div class="stat-drill-hint">Show these requests</div></a>')
+    parts.append('<a class="stat-card stat-card-clickable" id="stat-feed" href="#drill-feed">')
+    parts.append('<div class="stat-value" id="n-feed">...</div>')
+    parts.append('<div class="stat-label">In the feed</div>')
+    parts.append('<div class="stat-drill-hint">Show these requests</div></a>')
+    parts.append('</div>')
+    parts.append('<div class="dash-tabs">')
+    parts.append('<button type="button" class="dash-tab active" data-tab="queues">Requests</button>')
+    parts.append('<button type="button" class="dash-tab" data-tab="write">Write a note</button>')
+    parts.append('<button type="button" class="dash-tab dash-tab-refresh" id="pf-refresh">Refresh</button>')
+    parts.append('</div>')
+    parts.append('<div class="tab-panel active" id="drill-list" data-panel="queues">')
+    parts.append('<section class="section" id="drill-waiting"><h2 class="section-title">Waiting for approval</h2><div id="list-waiting">Loading...</div></section>')
+    parts.append('<section class="section" id="drill-feed"><h2 class="section-title">In the feed</h2><div id="list-feed">Loading...</div></section>')
+    parts.append('</div>')
+    parts.append('<div class="tab-panel" id="panel-write" data-panel="write">')
+    parts.append('<div class="selector-card"><h2><i class="fa fa-search" aria-hidden="true"></i> Who is this about?</h2><div class="search-wrap">')
+    parts.append('<div class="search-row">')
+    parts.append('<input type="text" id="pf-find" maxlength="80" autocomplete="off" enterkeyhint="search" />')
+    parts.append('<button type="button" class="btn-search" id="pf-search">Search</button>')
+    parts.append('</div><p class="search-hint">Type at least 2 letters, then search.</p>')
+    parts.append('<div id="pf-chosen"></div><div id="pf-results"></div></div></div>')
+    parts.append('<section class="section"><h2 class="section-title">Note</h2>')
+    parts.append('<label class="pf-field">What should people pray about?')
+    parts.append('<textarea id="pf-note" class="pf-note-box" maxlength="2000"></textarea></label>')
+    parts.append('<p class="pf-count" id="pf-count">0 / 2000</p>')
+    parts.append('<label class="pf-check"><input type="checkbox" id="pf-infeed" checked="checked" />')
+    parts.append('<span>Include in the prayer feed</span></label>')
+    parts.append('<p class="search-hint">' + _html(_feed_help()) + '</p>')
+    parts.append('<button type="button" class="btn-search" id="pf-save">Save note</button>')
+    parts.append('</section></div>')
+    parts.append('<div class="tag-modal-overlay" id="pf-tag-modal"><div class="tag-modal">')
+    parts.append('<div class="tag-modal-header">Add to tag</div><div class="tag-modal-body">')
+    parts.append('<p id="pf-tag-count"></p>')
+    parts.append('<label>Tag name<input type="text" id="pf-tag-name" maxlength="50" /></label>')
+    parts.append('<label class="pf-check"><input type="checkbox" id="pf-tag-clear" /><span>Clear the tag first</span></label>')
+    parts.append('<label class="pf-check"><input type="checkbox" id="pf-tag-open" /><span>Open the tag when finished</span></label>')
+    parts.append('<p class="tag-modal-note" id="pf-tag-error"></p></div>')
+    parts.append('<div class="tag-modal-footer">')
+    parts.append('<button type="button" class="pf-cancel" id="pf-tag-cancel">Cancel</button>')
+    parts.append('<button type="button" class="btn-search" id="pf-tag-confirm">Add</button>')
+    parts.append('</div></div></div></div>')
+    return ''.join(parts)
 
 
-def _show(html):
-    if _is_post():
-        print 'REDIRECT=' + SCRIPT_PATH
-    else:
-        model.Form = html
+def _client_script():
+    return r"""<script>
+$(function () {
+  var peopleId = 0;
+  var tagIds = '';
+  function banner(kind, text) {
+    var box = $('#pf-notice');
+    if (!text) { box.empty(); return; }
+    box.html('<div class="pf-banner ' + kind + '"></div>');
+    box.find('.pf-banner').text(text);
+  }
+  function post(data, done) {
+    data.pyscript = 'PrayerFeedNotes';
+    $.post(window.location.pathname, data).done(function (raw) {
+      var body;
+      try { body = JSON.parse(raw); }
+      catch (e) { banner('bad', 'That request could not be read.'); return; }
+      if (body.error) { banner('bad', body.error); }
+      else if (body.notice) { banner('ok', body.notice); }
+      if (done) done(body);
+    }).fail(function () { banner('bad', 'That request could not be completed.'); });
+  }
+  function loadQueue() {
+    $('#list-waiting, #list-feed').text('Loading...');
+    post({ tile: 'queue' }, function (body) {
+      if (body.error) {
+        $('#n-waiting, #n-feed').text('Unavailable');
+        $('#list-waiting, #list-feed').text('Unavailable');
+        return;
+      }
+      $('#n-waiting').text(body.waiting);
+      $('#n-feed').text(body.feed);
+      $('#list-waiting').html(body.waiting_html || '');
+      $('#list-feed').html(body.feed_html || '');
+      if (body.missing) {
+        $('#pf-missing').html('<div class="pf-banner bad"></div>');
+        $('#pf-missing .pf-banner').text(body.missing);
+      } else {
+        $('#pf-missing').empty();
+      }
+    });
+  }
+  function showTab(name) {
+    $('.dash-tab').removeClass('active');
+    $('.dash-tab[data-tab="' + name + '"]').addClass('active');
+    $('.tab-panel').removeClass('active');
+    $('.tab-panel[data-panel="' + name + '"]').addClass('active');
+  }
+  function choose(id, name, meta) {
+    peopleId = id;
+    var html = '<div class="search-results"><div class="search-result-item active">'
+      + '<div class="search-result-name"></div>'
+      + '<div class="search-result-meta"></div>'
+      + '<button type="button" class="pf-clear" id="pf-clear">Choose someone else</button></div></div>';
+    $('#pf-chosen').html(html);
+    $('#pf-chosen .search-result-name').text(name);
+    if (meta) { $('#pf-chosen .search-result-meta').text(meta); }
+    else { $('#pf-chosen .search-result-meta').remove(); }
+    $('#pf-results').empty();
+  }
+  $('#pf-refresh').on('click', function () { banner('', ''); loadQueue(); });
+  $('.dash-tab[data-tab]').on('click', function () { showTab($(this).attr('data-tab')); });
+  $('.stat-card').on('click', function () {
+    $('.stat-card').removeClass('active');
+    $(this).addClass('active');
+    showTab('queues');
+  });
+  $('#pf-search').on('click', function () {
+    post({ tile: 'search', find: $('#pf-find').val() }, function (body) {
+      if (!body.error) { $('#pf-results').html(body.html || ''); }
+    });
+  });
+  $('#pf-find').on('keydown', function (e) {
+    if (e.which === 13) { e.preventDefault(); $('#pf-search').click(); }
+  });
+  $('#pf-results').on('click', '.search-result-item', function () {
+    choose(parseInt($(this).attr('data-id'), 10) || 0, $(this).attr('data-name') || '', $(this).attr('data-meta') || '');
+  });
+  $('#pf-chosen').on('click', '#pf-clear', function () {
+    peopleId = 0;
+    $('#pf-chosen').empty();
+  });
+  $('#pf-note').on('input keyup', function () {
+    $('#pf-count').text(($('#pf-note').val() || '').length + ' / 2000');
+  });
+  $('#pf-save').on('click', function () {
+    if (!window.confirm('Save this note?')) return;
+    post({
+      action: 'save',
+      peopleid: String(peopleId),
+      note: $('#pf-note').val() || '',
+      infeed: $('#pf-infeed').is(':checked') ? '1' : '0'
+    }, function (body) {
+      if (body.ok) {
+        $('#pf-note').val('');
+        $('#pf-count').text('0 / 2000');
+        peopleId = 0;
+        $('#pf-chosen').empty();
+        showTab('queues');
+        loadQueue();
+      }
+    });
+  });
+  $('#drill-list').on('click', '[data-include]', function () {
+    if (!window.confirm('Approve this prayer request for the feed?')) return;
+    post({ action: 'include', includeid: $(this).attr('data-include') }, function (body) {
+      if (body.ok) loadQueue();
+    });
+  });
+  $('#drill-list').on('click', '[data-remove]', function () {
+    if (!window.confirm('Take this prayer request out of the prayer feed?')) return;
+    post({ action: 'remove', removeid: $(this).attr('data-remove') }, function (body) {
+      if (body.ok) loadQueue();
+    });
+  });
+  $(document).on('click', 'th.col-sort', function () {
+    var th = this;
+    var table = $(th).closest('table');
+    var idx = $(th).index();
+    var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+    table.find('th.col-sort').removeAttr('data-dir');
+    th.setAttribute('data-dir', dir);
+    var rows = table.find('tbody tr').get();
+    rows.sort(function (a, b) {
+      var av = $(a).children().eq(idx).attr('data-value') || '';
+      var bv = $(b).children().eq(idx).attr('data-value') || '';
+      av = av.toLowerCase();
+      bv = bv.toLowerCase();
+      if (av < bv) return dir === 'asc' ? -1 : 1;
+      if (av > bv) return dir === 'asc' ? 1 : -1;
+      return 0;
+    });
+    $.each(rows, function (_, row) { table.children('tbody').append(row); });
+  });
+  $(document).on('click', '.btn-tag-add', function (e) {
+    e.preventDefault();
+    tagIds = $(this).attr('data-people-ids') || '';
+    var n = tagIds ? tagIds.split(',').length : 0;
+    $('#pf-tag-count').text(n + (n === 1 ? ' person will be added.' : ' people will be added.'));
+    $('#pf-tag-name').val($(this).attr('data-tag-suggest') || 'Prayer feed');
+    $('#pf-tag-error').text('');
+    $('#pf-tag-clear, #pf-tag-open').prop('checked', false);
+    $('#pf-tag-modal').addClass('visible');
+  });
+  $('#pf-tag-cancel').on('click', function () { $('#pf-tag-modal').removeClass('visible'); });
+  $('#pf-tag-confirm').on('click', function () {
+    post({
+      action: 'add_to_tag',
+      people_ids: tagIds,
+      tag_name: $('#pf-tag-name').val() || '',
+      clear_first: $('#pf-tag-clear').is(':checked') ? '1' : '0'
+    }, function (body) {
+      if (body.ok) {
+        $('#pf-tag-modal').removeClass('visible');
+        if ($('#pf-tag-open').is(':checked') && body.tag_url) {
+          window.open(body.tag_url, '_blank', 'noopener');
+        }
+      } else if (body.error) {
+        $('#pf-tag-error').text(body.error);
+      }
+    });
+  });
+  loadQueue();
+});
+</script>"""
+
+
+def _denied():
+    return _brand_css() + _tool_css() + '<div class="dashboard-container"><div class="dashboard-header"><div class="dashboard-header-body"><div><h1>Prayer feed</h1><p>You do not have access to this page.</p></div></div></div></div>'
 
 
 model.Header = 'Prayer feed'
@@ -1457,138 +1580,33 @@ model.Title = 'Prayer feed'
 
 try:
     _bind_script_path()
-    user_id = _user_pid()
-    if not _allowed(user_id):
-        _show(_locked_page(user_id))
-    else:
-        keywords = _keywords()
-        missing = keywords['missing']
-        can_include = keywords['feed_id'] > 0 and len(keywords['mobile_ids']) > 0
-        approval_required = _setting_true('MobilePrayerFeedRequireApproval')
-
+    if not _role_ok():
         if _is_post():
-            # Run the action, then leave. Printing the page here would replace
-            # the TouchPoint menu with the script output alone.
-            action = _form_val('action')
-            pick_id = _i(_form_val('pickid'), 0)
-            include_id = _i(_form_val('includeid'), 0)
-            remove_id = _i(_form_val('removeid'), 0)
-            if include_id > 0:
-                action = 'include'
-            elif remove_id > 0:
-                action = 'remove'
-            elif pick_id > 0 and action != 'save':
-                action = 'pick'
-
-            find = _form_val('find')[:80]
-            note = _form_val('note')
-            if len(note) > NOTE_LIMIT:
-                note = note[:NOTE_LIMIT]
-            in_feed = _form_val('infeed') == '1'
-            selected_id = _i(_form_val('peopleid'), 0)
-            notice = ''
-            error = ''
-            clear_form = False
-
-            if action == 'clear':
-                selected_id = 0
-            elif action == 'pick':
-                chosen = _person(pick_id)
-                if chosen is None:
-                    error = 'That person is not available.'
-                else:
-                    selected_id = chosen['id']
-            elif action == 'save':
-                try:
-                    notice, error, clear_form = _save(
-                        user_id, _person(selected_id), note, in_feed, keywords)
-                except Exception, ex:
-                    error = _ex_msg(ex)
-            elif action == 'include':
-                if not can_include:
-                    error = 'The feed keyword is missing, so the prayer request was not approved.'
-                else:
-                    owned, guard = _guard_item(include_id, keywords['mobile_ids'], keywords['anon_id'])
-                    if guard:
-                        error = guard
-                    else:
-                        try:
-                            _publish_row(owned, user_id, keywords['feed_id'])
-                            notice = 'Approved for the prayer feed.'
-                        except Exception, ex:
-                            error = _ex_msg(ex)
-            elif action == 'remove':
-                if not can_include:
-                    error = 'The feed keyword is missing, so the prayer request was left as it is.'
-                else:
-                    owned, guard = _guard_item(remove_id, keywords['mobile_ids'], keywords['anon_id'])
-                    if guard:
-                        error = guard
-                    else:
-                        try:
-                            _unpublish(remove_id, user_id, keywords['feed_id'])
-                            notice = 'Taken out of the prayer feed. The task or note is still on the person record.'
-                        except Exception, ex:
-                            error = _ex_msg(ex)
-
-            if clear_form:
-                selected_id = 0
-                note = ''
-                find = ''
-                in_feed = True
-            searched = action == 'search' and not clear_form
-            # A name left in the box still lists matches when nobody is chosen.
-            if (not searched and not clear_form and selected_id <= 0
-                    and find and len(_s(find)) >= SEARCH_MIN):
-                searched = True
-            _redirect(notice, error, find, note, selected_id, in_feed, searched)
+            _json_out({'error': 'Not authorized'})
         else:
-            remembered = _recall()
-            if remembered is not None:
-                notice = remembered['notice']
-                error = remembered['error']
-                find = remembered['find']
-                note = remembered['note']
-                selected_id = remembered['peopleid']
-                in_feed = remembered['infeed']
-                searched = remembered['searched']
-            else:
-                notice = _form_val('notice')[:400]
-                error = _form_val('error')[:400]
-                find = _form_val('find')[:80]
-                note = _form_val('note')
-                if len(note) > NOTE_LIMIT:
-                    note = note[:NOTE_LIMIT]
-                selected_id = _i(_form_val('peopleid'), 0)
-                in_feed = True
-                if _form_val('infeed') != '':
-                    in_feed = _form_val('infeed') == '1'
-                searched = _form_val('searched') == '1'
-
-            person = _person(selected_id) if selected_id > 0 else None
-            matches = []
-            if searched and find and len(_s(find)) >= SEARCH_MIN:
-                matches = _search_people(find)
-            else:
-                searched = False
-            rows = _queue(keywords['mobile_ids'], keywords['feed_id'], keywords['anon_id'])
-            waiting, posted = _split_queue(rows, approval_required)
-            model.Form = _page(
-                notice, error, missing, person, matches, find, note, in_feed,
-                waiting, posted, keywords['labels'], can_include, searched, approval_required)
-except Exception, ex:
-    try:
-        _bind_script_path()
-    except:
-        pass
-    msg = _ex_msg(ex)
-    fail = _styles()
-    fail += '<div class="pf-root"><h1>Prayer feed</h1>'
-    fail += '<div class="pf-note bad">' + _html(msg) + '</div></div>'
-    if _is_post():
-        try:
-            _redirect('', msg, '', '', 0, True, False)
-        except:
-            model.Form = fail
+            model.Form = _denied()
     else:
-        model.Form = fail
+        user_id = _user_pid()
+        if not _allowed(user_id):
+            if _is_post():
+                _json_out({'error': 'This page is limited to the prayer-feed manager.'})
+            else:
+                model.Form = _denied()
+        elif _is_post():
+            tile = _form_val('tile')
+            action = _form_val('action')
+            if tile in TILES:
+                TILES[tile]()
+            elif action in ACTIONS:
+                ACTIONS[action]()
+            else:
+                _json_out({'error': 'Unknown request.'})
+        else:
+            model.Form = _brand_css() + _tool_css() + _shell()
+            model.Script = _client_script()
+except Exception, ex:
+    if _is_post():
+        print '{"error":"That request could not be completed."}'
+    else:
+        model.Header = 'Prayer feed'
+        model.Form = '<div class="dashboard-container"><p>This page could not be opened.</p></div>'
