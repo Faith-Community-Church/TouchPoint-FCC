@@ -18,9 +18,10 @@
 #   Paste over KidsMinistryCentral so /PyScriptForm/KidsMinistryCentral
 #   runs this file.
 # Config: Special Content -> Text -> KidsMinistryCentralConfig
-#   Saving updates class Org#s, leader Org#s, subgroup names, the prospect
-#   list, the volunteer program, the onboarding link, week start, and the
-#   header logo URL. Other saved settings stay.
+#   Saving updates class Org#s, leader Org#s, subgroup names, the Faith
+#   Littles and Faith Kids prospect lists, the volunteer program, the
+#   onboarding link, week start, and the header logo URL. Other saved
+#   settings stay.
 # Brand: Special Content -> Text -> FccBrandStyle
 #
 # IronPython 2.7: print without parentheses; except Exception, ex
@@ -46,7 +47,6 @@ HEADER_LOGO_URL = (
 )
 ROLES = ['Access']
 VOLUNTEER_PROGRAM_ID = 1120
-VOLUNTEER_LIST_ORGID = 85
 ONBOARDING_URL = '/PyScriptForm/VolunteerOnboardingDashboard'
 # key, config field, default SubGroup name, card id
 ROLE_SPECS = (
@@ -407,8 +407,8 @@ def _save_owned(existing):
     cfg['leaders_orgid'] = _i(_form_val('leaders_orgid', '0'), 0)
     for _key, cfg_key, fallback, _cid in ROLE_SPECS:
         cfg[cfg_key] = _s(_form_val(cfg_key)) or fallback
-    listed = _i(_form_val('volunteer_list_orgid', '0'), 0)
-    cfg['volunteer_list_orgid'] = listed if listed > 0 else VOLUNTEER_LIST_ORGID
+    cfg['littles_prospect_orgid'] = _i(_form_val('littles_prospect_orgid', '0'), 0)
+    cfg['kids_prospect_orgid'] = _i(_form_val('kids_prospect_orgid', '0'), 0)
     prog = _i(_form_val('volunteer_program_id', '0'), 0)
     cfg['volunteer_program_id'] = prog if prog > 0 else VOLUNTEER_PROGRAM_ID
     cfg['onboarding_url'] = _safe_href(_form_val('onboarding_url')) or ONBOARDING_URL
@@ -1056,8 +1056,6 @@ def _config_form(cfg, raw):
         show[k] = cfg[k]
     if not _s(show.get('onboarding_url')):
         show['onboarding_url'] = ONBOARDING_URL
-    if _cfg_i(show, 'volunteer_list_orgid') <= 0:
-        show['volunteer_list_orgid'] = str(VOLUNTEER_LIST_ORGID)
     if _cfg_i(show, 'volunteer_program_id') <= 0:
         show['volunteer_program_id'] = str(VOLUNTEER_PROGRAM_ID)
     parts.append('<h3>Volunteers</h3>')
@@ -1078,9 +1076,19 @@ def _config_form(cfg, raw):
             show[cfg_key] = fallback
         parts.append(_cfg_field(show, cfg_key, fallback + ' subgroup', 'Default: ' + fallback))
     parts.append(_cfg_field(
-        show, 'volunteer_list_orgid', 'Prospect list Org#',
-        'Living people whose member type is Prospect. Default 85.',
+        show, 'littles_prospect_orgid', 'Faith Littles prospect list Org#',
+        'Living people whose member type is Prospect on the Faith Littles list.',
     ))
+    parts.append(_cfg_field(
+        show, 'kids_prospect_orgid', 'Faith Kids prospect list Org#',
+        'Living people whose member type is Prospect on the Faith Kids list.',
+    ))
+    old_list = _cfg_i(cfg, 'volunteer_list_orgid')
+    if old_list > 0 and _cfg_i(show, 'littles_prospect_orgid') <= 0 and _cfg_i(show, 'kids_prospect_orgid') <= 0:
+        parts.append(
+            '<p class="meta-line">The earlier single prospect list was Org# '
+            + str(old_list) + '. Enter each list above.</p>'
+        )
     parts.append(_cfg_field(
         show, 'volunteer_program_id', 'Volunteer program id',
         'Kids enrolled in a class who also serve in this program. Default 1120.',
@@ -1192,7 +1200,7 @@ def _css():
         '.home-band{padding:16px 16px 10px;border-radius:12px;margin:0 0 14px}'
         '.home-band-b{background:#EEF0F2}'
         '.home-row-title{margin:0 0 8px;color:#14283C;font-size:16px}'
-        '.home-row-title-artisan{color:#DD5B58;font-weight:700}'
+        '.sm-root h3.home-row-title-artisan{color:#DD5B58;font-weight:700}'
         '.home-att-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px}'
         '.home-att-head .home-row-title{margin:0}'
         '.home-att-toggles{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
@@ -1518,14 +1526,19 @@ def _page_script():
         'for(i=0;i<roles.length;i++){box.appendChild(volCard(roles[i].id,roles[i].label,roles[i].people||[],"Kids "+roles[i].label,roles[i].note||""));}'
         'box.appendChild(volCard("km-vol-untagged","No role yet",r.untagged||[],"Kids volunteers",r.untagged_note||""));})'
         '.fail(function(){renderPeople(box,"Volunteers",[],"Kids","Unavailable");});'
+        'function setProspect(id, count, orgId){var el=document.getElementById(id);if(!el)return;'
+        'var n=el.querySelector(".vol-prospect-n");'
+        'if(n)n.textContent=orgId?String(count):"-";'
+        'if(el.tagName==="A"&&orgId)el.href="/Org/"+orgId;}'
+        'function prospectFail(){var ids=["km-prospect-littles","km-prospect-kids"],i,n;'
+        'for(i=0;i<ids.length;i++){n=document.querySelector("#"+ids[i]+" .vol-prospect-n");'
+        'if(n)n.textContent="Unavailable";}}'
         '$.post(window.location.pathname,{tile:"prospects"})'
-        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return;}'
-        'if(!r||r.error)return;'
-        'var n=document.querySelector("#km-prospect .vol-prospect-n");'
-        'if(n)n.textContent=String(r.count);'
-        'var a=document.getElementById("km-prospect");'
-        'if(a&&r.org_id)a.href="/Org/"+r.org_id;})'
-        '.fail(function(){var n=document.querySelector("#km-prospect .vol-prospect-n");if(n)n.textContent="Unavailable";});'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return prospectFail();}'
+        'if(!r||r.error)return prospectFail();'
+        'setProspect("km-prospect-littles", r.littles, r.littles_org_id);'
+        'setProspect("km-prospect-kids", r.kids, r.kids_org_id);})'
+        '.fail(function(){prospectFail();});'
         '$.post(window.location.pathname,{tile:"serving"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
         'var host=document.getElementById("km-vol-serving");'
@@ -1714,17 +1727,30 @@ def _tag_modal():
     )
 
 
+def _prospect_tile(el_id, oid, label):
+    inner = (
+        '<span class="vol-prospect-n">' + ('...' if oid > 0 else '-') + '</span>'
+        '<span class="vol-prospect-l">' + _html(label) + '</span>'
+    )
+    if oid > 0:
+        return (
+            '<a class="vol-prospect-tile" id="' + el_id + '" href="/Org/' + str(oid)
+            + '" target="_blank" rel="noopener">' + inner + '</a>'
+        )
+    return '<span class="vol-prospect-tile" id="' + el_id + '">' + inner + '</span>'
+
+
 def _volunteers_shell(cfg):
     """Volunteers page. Numbers and lists load after the shell, each on its own request."""
-    oid = _cfg_i(cfg, 'volunteer_list_orgid') or VOLUNTEER_LIST_ORGID
+    littles_oid = _cfg_i(cfg, 'littles_prospect_orgid')
+    kids_oid = _cfg_i(cfg, 'kids_prospect_orgid')
     return ''.join([
         '<div class="cover-head cover-head-center"><h2>Volunteers</h2>',
         '<p class="meta-line">Greeters, Supervisors, Teachers, and Shepherds. '
         'A person can be in more than one. Faith Littles uses its own leaders involvement.</p></div>',
         '<div class="cover-cta">',
-        '<a class="vol-prospect-tile" id="km-prospect" href="/Org/' + str(oid) + '" target="_blank" rel="noopener">',
-        '<span class="vol-prospect-n">...</span>',
-        '<span class="vol-prospect-l">Prospects</span></a>',
+        _prospect_tile('km-prospect-littles', littles_oid, 'Faith Littles'),
+        _prospect_tile('km-prospect-kids', kids_oid, 'Faith Kids'),
         '<a class="btn-primary" href="' + _html(_onboarding_url(cfg)) + '" target="_blank" rel="noopener">'
         'Open Volunteer Onboarding</a>',
         '</div>',
@@ -2033,21 +2059,44 @@ def _volunteers_payload(cfg):
 
 
 def _prospects_payload(cfg):
-    oid = _cfg_i(cfg, 'volunteer_list_orgid') or VOLUNTEER_LIST_ORGID
+    """One count for both prospect lists. Each number is living Prospects on that Org#."""
+    littles = _cfg_i(cfg, 'littles_prospect_orgid')
+    kids = _cfg_i(cfg, 'kids_prospect_orgid')
+    empty = {
+        'littles': 0, 'kids': 0,
+        'littles_org_id': littles, 'kids_org_id': kids, 'warn': '',
+    }
+    if littles <= 0 and kids <= 0:
+        empty['warn'] = 'Set the Faith Littles and Faith Kids prospect list Org#s on the Config tab.'
+        return empty
+    lit_sql = '0'
+    kid_sql = '0'
+    where_ids = []
+    if littles > 0:
+        lit_sql = 'SUM(CASE WHEN om.OrganizationId = @plit THEN 1 ELSE 0 END)'
+        where_ids.append('@plit')
+    if kids > 0:
+        kid_sql = 'SUM(CASE WHEN om.OrganizationId = @pkid THEN 1 ELSE 0 END)'
+        where_ids.append('@pkid')
     sql = (
-        'SELECT COUNT(*) AS Cnt '
+        'SELECT ' + lit_sql + ' AS Littles, ' + kid_sql + ' AS Kids '
         'FROM dbo.OrganizationMembers om '
         'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
         'INNER JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId '
-        'WHERE om.OrganizationId = @oid '
+        'WHERE om.OrganizationId IN (' + ','.join(where_ids) + ') '
         'AND ISNULL(pe.IsDeceased, 0) = 0 '
         "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) = 'PROSPECT'"
     )
     p = _dd()
-    p.AddValue('oid', oid)
+    if littles > 0:
+        p.AddValue('plit', littles)
+    if kids > 0:
+        p.AddValue('pkid', kids)
     rows = list(q.QuerySql(sql, p))
-    count = _i(rows[0].Cnt) if rows else 0
-    return {'count': count, 'org_id': oid}
+    if rows:
+        empty['littles'] = _i(rows[0].Littles)
+        empty['kids'] = _i(rows[0].Kids)
+    return empty
 
 
 def _sql_org_in_program(org_alias, div_alias, prog_param):
