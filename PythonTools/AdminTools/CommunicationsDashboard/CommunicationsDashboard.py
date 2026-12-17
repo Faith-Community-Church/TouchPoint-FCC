@@ -1,4 +1,4 @@
-#Roles=Admin
+#Roles=Staff,Communications
 # Category: Admin Tool
 # Runtime: Standards/RUNTIME_STANDARD.md
 # Look: Standards/StyleGuides/ADMIN_TOOL_STANDARD.md
@@ -16,8 +16,12 @@
 # Install: Special Content -> Python Scripts -> name CommunicationsDashboard
 # Run: /PyScriptForm/CommunicationsDashboard
 #
-# Admin only. GET paints the shell (PAGE-02). Each list is its own POST.
-# Resort writes Resource.DisplayOrder after the admin confirms (SEC-09).
+# Access: Staff AND Communications. The header lists both roles.
+#   /PyScriptForm ignores the header, so the script also requires both
+#   roles in code on GET and POST. Admin Tool standard defaults to Admin;
+#   Staff + Communications is the narrower audience for this page.
+# GET paints the shell (PAGE-02). Each list is its own POST.
+# Resort writes Resource.DisplayOrder after the user confirms (SEC-09).
 #
 # IronPython notes (TouchPoint embeds IronPython 2.7):
 #   - Use print without parentheses; except Exception, ex
@@ -52,7 +56,7 @@ SERMON_TAB_NAME = 'Sermon Notes'
 SERMON_GROUP_NAME = 'Sermon Outline and Conversation Guides'
 MEDIA_PATH = '/Media/'
 
-ROLES = ['Admin']
+ROLES = ['Staff', 'Communications']
 
 TABS = (
     ('home', 'Home'),
@@ -162,13 +166,15 @@ def _form_val(name, default=''):
 
 
 def _allowed():
+    # Both roles are required. Header roles are any-of on /PyScript;
+    # this page is /PyScriptForm and checks Staff AND Communications.
     for r in ROLES:
         try:
-            if model.UserIsInRole(r):
-                return True
+            if not model.UserIsInRole(r):
+                return False
         except:
-            pass
-    return False
+            return False
+    return True
 
 
 def _is_post():
@@ -1324,7 +1330,7 @@ try:
         if _is_post():
             print '{"error": "not authorized"}'
         else:
-            model.Form = _styles() + '<div class="cd-root"><div class="cd-note bad">Admin role is required.</div></div>'
+            model.Form = _styles() + '<div class="cd-root"><div class="cd-note bad">Staff and Communications roles are required.</div></div>'
     elif not _is_post():
         model.Form = _shell()
         model.Script = _script()

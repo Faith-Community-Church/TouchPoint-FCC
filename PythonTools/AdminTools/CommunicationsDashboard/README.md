@@ -6,7 +6,7 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 |---|---|
 | **Look** | Admin Tool |
 | **Runtime** | `Standards/RUNTIME_STANDARD.md` |
-| **Role** | Admin |
+| **Role** | Staff **and** Communications |
 | **Run** | `/PyScriptForm/CommunicationsDashboard` |
 
 ## What it does
@@ -19,6 +19,8 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 ## Write risk
 
 The sort button changes `Resource.DisplayOrder` (and `UpdateDate`) for that group only. It asks before it runs. It does not rename resources or change start dates.
+
+A user must have both **Staff** and **Communications**. One of those roles is not enough.
 
 ## Install
 
