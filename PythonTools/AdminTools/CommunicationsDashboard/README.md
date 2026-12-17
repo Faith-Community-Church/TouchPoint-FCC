@@ -11,7 +11,7 @@ Admin Tool for instance communication lists and a few Media housekeeping actions
 
 ## What it does
 
-- **Home** keeps the centered date range and the combined **How did you hear about this event?** report across Registration Form involvements.
+- **Home** keeps the centered date range on the combined **How did you hear about this event?** report. The date range sits below the navigation and applies only to that chart.
 - **Email** and **SMS** are placeholders for later metrics.
 - **Sites & Mobile** lists active involvements with **Show in Sites**, and a separate list of involvements with **Mobile Events** enabled (mobile 3.10). Check rows and use **Unpublish selected** to clear that flag.
 - **Tools** opens [Media & Resources](/Media/). **Sermon Guide Sort Order** lists resources on the Sermon Notes tab in the Sermon Outline and Conversation Guides group. **Sort newest start date first** rewrites `DisplayOrder` so the newest start date is at the top.

@@ -4,7 +4,7 @@
 # Look: Standards/StyleGuides/ADMIN_TOOL_STANDARD.md
 # Script: CommunicationsDashboard.py
 # Purpose: Communications Admin Tool for a TouchPoint instance.
-#   Home keeps the date-range filter and the aggregated
+#   Home has the date-range filter on the aggregated
 #   "How did you hear about this event?" registration report.
 #   Sites & Mobile lists involvements published in Sites and
 #   Mobile Events (3.10), and can unpublish selected rows.
@@ -1002,7 +1002,7 @@ def _styles():
 .cd-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }
 .cd-head p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--fcc-hawkes, #CCEBFF); }
 .cd-card { background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
-.cd-date { max-width: 560px; margin: 0 auto 16px auto; text-align: center; }
+.cd-date { max-width: 560px; margin: 0 auto 16px auto; text-align: center; padding-bottom: 16px; border-bottom: 1px solid #eee; }
 .cd-date .cd-date-label { font-size: 12px; font-weight: 600; color: #667; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; }
 .cd-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: center; }
 .cd-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; text-align: left; }
@@ -1076,14 +1076,14 @@ def _shell():
     html.append('<div class="cd-root fcc fcc-admin">')
     html.append('<div class="cd-head"><h1>Communications Dashboard</h1>')
     html.append('<p>Home keeps the hear-about report. Sites and Mobile list published involvements and can unpublish selected rows. Unpublish clears Show in Sites or Mobile Events and leaves the involvement in place. Tools can open Media and resort sermon guides. Resorting changes Media display order.</p></div>')
-    html.append('<div class="cd-card cd-date"><p class="cd-date-label">Date range</p><div class="cd-row">')
+    html.append('<div class="cd-tabs" role="tablist">' + ''.join(tabs) + '</div>')
+
+    html.append('<div class="cd-panel active" id="cd-panel-home"><div class="cd-card">')
+    html.append('<div class="cd-date"><p class="cd-date-label">Date range</p><div class="cd-row">')
     html.append('<label class="cd-field">From<input type="date" id="cd-start" value="' + _html(start) + '" /></label>')
     html.append('<label class="cd-field">To<input type="date" id="cd-end" value="' + _html(end) + '" /></label>')
     html.append('<button type="button" class="cd-btn cd-btn-primary" id="cd-apply">Apply</button>')
     html.append('</div><p class="cd-meta" style="margin-top:10px;">Filters completed registration answers by completion date. Clear either date for open-ended.</p></div>')
-    html.append('<div class="cd-tabs" role="tablist">' + ''.join(tabs) + '</div>')
-
-    html.append('<div class="cd-panel active" id="cd-panel-home"><div class="cd-card">')
     html.append('<h2 class="cd-section-title">How did you hear about this event?</h2>')
     html.append('<div id="cd-hear">Loading...</div></div></div>')
 
