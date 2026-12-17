@@ -50,11 +50,10 @@ BRAND = {
     'crusta': '#FF7941',
 }
 
-# Shared Admin-style page subtitle (what this tool changes / leaves alone)
+# Shared Admin-style page subtitle
 PAGE_SUB = (
-    'Tracks Prospect onboarding steps per person. Writes Extra Values, notes, '
-    'and background-check approval. Does not change Involvement membership '
-    'until you move someone Ready for HR to Member.'
+    'Tracks Prospect in respective involvements. '
+    'Launch each ministry below using the "Open" button.'
 )
 
 # Last config-load diagnostic shown on Config tab (parse ok / fail reason)
@@ -434,12 +433,64 @@ def _msg_html(msg, code=''):
     return '<div class="' + cls + '">' + _html(msg) + '</div>'
 
 
-def _page_header_html(subtitle=''):
-    """Admin Tool head: Downriver bar, Hawkes subtitle."""
+def _access_roles_for_header(cfg=None):
+    """Roles that explain this user's access (header pills).
+
+    Admin → Admin only. Everyone else → Staff and/or Elders plus each
+    matching ministry/list role from config (e.g. Next Gen, Safety Team).
+    """
+    if _is_admin():
+        return ['Admin']
+    roles = []
+    if _has_role('Staff'):
+        roles.append('Staff')
+    if _has_role('Elders'):
+        roles.append('Elders')
+    ministry = []
+    try:
+        areas = (cfg or {}).get('areas') or {}
+        for ak in areas.keys():
+            area = areas.get(ak) or {}
+            for r in (area.get('roles') or []):
+                rs = _s(r)
+                if rs and rs not in ('Admin', 'Staff', 'Elders', 'Access') and rs not in ministry:
+                    if _has_role(rs):
+                        ministry.append(rs)
+            lists = area.get('lists') or {}
+            for lk in lists.keys():
+                lc = lists.get(lk) or {}
+                for r in (lc.get('roles') or []):
+                    rs = _s(r)
+                    if rs and rs not in ('Admin', 'Staff', 'Elders', 'Access') and rs not in ministry:
+                        if _has_role(rs):
+                            ministry.append(rs)
+    except:
+        pass
+    # Prefer a stable order: known CSP/ministry names first, then the rest
+    prefer = ['Next Gen', 'Safety Team', 'Adult Min', 'Missional Communities',
+              'Worship Ministry', 'Outreach Ministry', 'Missions']
+    ordered = []
+    for p in prefer:
+        if p in ministry:
+            ordered.append(p)
+    for m in ministry:
+        if m not in ordered:
+            ordered.append(m)
+    return roles + ordered
+
+
+def _page_header_html(subtitle='', cfg=None):
+    """Centered Downriver head + Hawkes subtitle + role-access pills."""
     sub = _s(subtitle) or PAGE_SUB
     html = '<div class="vod-header">'
     html += '<h1>Volunteer Onboarding</h1>'
     html += '<p class="sub">' + _html(sub) + '</p>'
+    pills = _access_roles_for_header(cfg)
+    if pills:
+        html += '<div class="vod-role-pills">'
+        for r in pills:
+            html += '<span class="vod-role-pill">' + _html(r) + '</span>'
+        html += '</div>'
     html += '</div>'
     return html
 
@@ -4043,9 +4094,14 @@ def _styles():
 /* Admin Tool skin (Rejoin Past Members palette) — keep vod-* structure / step cards */
 .vod-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
 .vod-root * { box-sizing: border-box; }
-.vod-header { background: ''' + dr + '''; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; text-align: left; }
+.vod-header { background: ''' + dr + '''; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; text-align: center; }
 .vod-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }
 .vod-header .sub, .vod-header p.sub { margin: 0; font-size: 14px; line-height: 1.45; color: ''' + hk + '''; opacity: 1; }
+.vod-role-pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 12px; }
+.vod-role-pill {
+  display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600;
+  background: rgba(255,255,255,.2); border: 1px solid rgba(255,255,255,.35); color: #fff;
+}
 .vod-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; margin-bottom: 14px; }
 .vod-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; background: #fff; border: 1px solid #e4e2d6; color: ''' + dr + '''; text-decoration: none; font-weight: 600; font-size: 13px; }
 .vod-tab .fa-home { font-size: 14px; }
@@ -5519,7 +5575,7 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0, msg_code=''):
 
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
-    html += _page_header_html()
+    html += _page_header_html(cfg=cfg)
     html += _nav(cfg, area_key, list_key)
     html += _msg_html(msg, msg_code)
 
@@ -5695,7 +5751,7 @@ def _render_home_page(cfg, msg, msg_code=''):
     """GET shell only — tiles load via POST action=tile_home (PAGE-02)."""
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
-    html += _page_header_html()
+    html += _page_header_html(cfg=cfg)
     html += _nav(cfg, 'home', '')
     html += _msg_html(msg, msg_code)
 
@@ -5717,7 +5773,8 @@ def _render_config_page(cfg, msg, msg_code=''):
     html += '<div class="vod-root">'
     html += _page_header_html(
         'Admin config for Volunteer Onboarding. Edits the Special Content JSON only — '
-        'does not change people or Involvement membership.'
+        'does not change people or Involvement membership.',
+        cfg=cfg
     )
     html += _nav(cfg, 'config', '')
     html += _msg_html(msg, msg_code)
