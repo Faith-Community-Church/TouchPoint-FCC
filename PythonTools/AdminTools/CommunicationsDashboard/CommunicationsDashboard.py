@@ -990,6 +990,8 @@ table.cd .num { text-align: right; }
 .cd-other-variants { display: none; margin: 4px 0 12px 12px; padding-left: 8px; border-left: 3px solid #cbd5e1; }
 .cd-other-variants.open { display: block; }
 .cd-collapse-toggle { width: 100%; text-align: left; background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 12px 14px; font: inherit; font-weight: 650; color: var(--fcc-downriver, #012B58); cursor: pointer; }
+.cd-collapse-caret { display: inline-block; width: 1em; margin-right: 8px; transition: transform .15s ease; }
+.cd-collapse-toggle[aria-expanded="true"] .cd-collapse-caret { transform: rotate(90deg); }
 .cd-collapse-body { display: none; margin-top: 12px; }
 .cd-collapse-body.open { display: block; }
 .cd-tools-launch { margin-bottom: 16px; }
@@ -1043,7 +1045,7 @@ def _shell():
 
     html.append('<div class="cd-panel" id="cd-panel-tools"><div class="cd-card">')
     html.append('<div class="cd-tools-launch"><a class="cd-btn cd-btn-primary" href="' + MEDIA_PATH + '" target="_blank" rel="noopener">Media &amp; Resources</a></div>')
-    html.append('<button type="button" class="cd-collapse-toggle" id="cd-sermon-toggle" aria-expanded="false">Sermon Guide Sort Order</button>')
+    html.append('<button type="button" class="cd-collapse-toggle" id="cd-sermon-toggle" aria-expanded="false"><span class="cd-collapse-caret" aria-hidden="true">&#9656;</span>Sermon Guide Sort Order</button>')
     html.append('<div class="cd-collapse-body" id="cd-sermon-body"><div id="cd-sermon">Open this section to load.</div></div>')
     html.append('</div></div>')
     html.append('</div>')
@@ -1162,7 +1164,8 @@ def _script():
   }
   function sermonTable(rows) {
     if (!rows || !rows.length) return '<div class="cd-empty">No resources in Sermon Notes / Sermon Outline and Conversation Guides.</div>';
-    var html = '<div class="list-actions"><p>' + rows.length + ' resources. Click a header to sort.</p></div>';
+    var html = '<p style="margin:0 0 12px;"><button type="button" class="cd-btn cd-btn-go" id="cd-sermon-resort">Sort newest start date first</button></p>';
+    html += '<div class="list-actions"><p>' + rows.length + ' resources. Click a header to sort.</p></div>';
     html += '<div class="cd-table-wrap"><table class="cd"><thead><tr>';
     html += '<th class="col-sort" data-sort="num">Order</th>';
     html += '<th class="col-sort" data-sort="text">Resource</th>';
@@ -1176,7 +1179,6 @@ def _script():
       html += '</tr>';
     });
     html += '</tbody></table></div>';
-    html += '<p style="margin-top:12px;"><button type="button" class="cd-btn cd-btn-go" id="cd-sermon-resort">Sort newest start date first</button></p>';
     return html;
   }
   function bindSort(root) {
