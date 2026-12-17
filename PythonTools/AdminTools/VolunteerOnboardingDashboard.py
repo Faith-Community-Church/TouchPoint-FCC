@@ -5,6 +5,9 @@
 #   Extra Value / Note / BackgroundCheck writebacks, Admin config JSON.
 # Author: Jake Pierson
 # Date: 2026-08-18
+# Updated: 2026-12-17 — Volunteer #tab-volunteer; Faith Kids minor Safety Training EV;
+#   BC approval via writable CMSDataContext; surface note EV failures; batched step
+#   status + PAGE-02 shell GET / tile POST for Home and list pages.
 #
 # Install: Special Content -> Python Scripts -> name VolunteerOnboardingDashboard
 # Run: /PyScriptForm/VolunteerOnboardingDashboard
@@ -19,6 +22,7 @@
 #   - Prefer model.DynamicData() for SQL params
 #   - Prefer token replace / concat over .format() for large HTML
 #   - No f-strings, no pathlib, no requests
+#   - model.ExecuteSql is debug-only — use CMSDataContext.ExecuteCommand for writes
 
 SCRIPT_PATH = '/PyScriptForm/VolunteerOnboardingDashboard'
 CONFIG_CONTENT_NAME = 'VolunteerOnboardingDashboardConfig'
@@ -369,6 +373,7 @@ FLASH = {
     'ok_ev': 'Date saved.',
     'ok_approval': 'Approval updated.',
     'ok_member': 'Moved to Member.',
+    'err_note_ev': 'Note created, but Extra Values did not save. Open the note and set answers again.',
     'err_confirm': 'Application already sent. Use Re-send and confirm to send again.',
     'err_template': 'Email template missing or has no HTML body. Check Config / Special Content.',
     'err_template_unset': 'No application email template selected in Config for this list.',
@@ -658,6 +663,7 @@ LIST_FIELD_DEFS = [
     ('ev_app_reviewed', 'EV: Application Reviewed'),
     ('ev_handbook', 'EV: Handbook Signed'),
     ('ev_training', 'EV: In Person Training'),
+    ('ev_minor_training', 'EV: Minor In-Person Safety Training'),
     ('kw_interview', 'Keyword: Interview (marks complete)'),
     ('kw_references', 'Keyword: References (marks complete)'),
     ('kw_shadowing', 'Keyword: Shadowing (marks complete)'),
@@ -691,6 +697,7 @@ def _empty_list_cfg(label=''):
         'ev_app_reviewed': '',
         'ev_handbook': '',
         'ev_training': '',
+        'ev_minor_training': '',
         'kw_interview': '',
         'kw_references': '',
         'kw_shadowing': '',
@@ -771,6 +778,7 @@ def _default_config():
                         'ev_app_reviewed': 'KIDS MIN Volunteer Application Reviewed',
                         'ev_handbook': 'Kids Handbook Signed',
                         'ev_training': 'Kids In Person Training',
+                        'ev_minor_training': 'Minor_Child_Protection_Training_Date',
                         'kw_interview': 'CSP KM: Faith Kids Interview Complete',
                         'kw_references': 'CSP KM: Faith Kids Reference Check Complete',
                         'kw_shadowing': 'CSP KM: Faith Kids Shadowing Complete',
@@ -1153,6 +1161,7 @@ def _py_to_json_walk(obj, indent=0):
                   'keyword', 'ev_question', 'option_map',
                   'orgid', 'email_template', 'adult_reg_url', 'minor_reg_url',
                   'ev_app_sent', 'ev_app_reviewed', 'ev_handbook', 'ev_training',
+                  'ev_minor_training',
                   'kw_interview', 'kw_references', 'kw_shadowing', 'kw_fl_training',
                   'track', 'has_fl_training', 'csp']
         keys = list(obj.keys())
@@ -1622,6 +1631,9 @@ def _normalize_list_cfg(lc, key=''):
         out['track'] = 'full'
     if not _s(out.get('label')):
         out['label'] = _s(key) or 'List'
+    # Faith Kids minors: soft-default Safety Training EV when unset in stored JSON
+    if _s(key) == 'kids' and not _s(out.get('ev_minor_training')):
+        out['ev_minor_training'] = 'Minor_Child_Protection_Training_Date'
     return out
 
 
@@ -1686,16 +1698,20 @@ def _area_metrics(cfg, area_key, area_cfg, configured):
             people = _load_prospects(orgid)
         except:
             people = []
-        for person in people:
-            row['prospects'] += 1
-            is_minor = _person_is_minor(person)
-            if is_minor:
-                row['minors'] += 1
-            steps = _build_steps(person, area_cfg, lc, is_minor)
-            if _required_complete(steps):
-                row['ready'] += 1
-            if cpp_ev and _ev_any(_i(person.PeopleId), cpp_ev):
-                row['flagged'] += 1
+        try:
+            _begin_step_cache([_i(p.PeopleId) for p in people], lc, area_cfg)
+            for person in people:
+                row['prospects'] += 1
+                is_minor = _person_is_minor(person)
+                if is_minor:
+                    row['minors'] += 1
+                steps = _build_steps(person, area_cfg, lc, is_minor)
+                if _required_complete(steps):
+                    row['ready'] += 1
+                if cpp_ev and _ev_any(_i(person.PeopleId), cpp_ev):
+                    row['flagged'] += 1
+        finally:
+            _end_step_cache()
         metrics['prospects'] += row['prospects']
         metrics['ready'] += row['ready']
         metrics['minors'] += row['minors']
@@ -1791,15 +1807,19 @@ def _csp_pipeline_metrics(cfg):
             people = _load_prospects(orgid)
         except:
             people = []
-        for person in people:
-            pipeline += 1
-            is_minor = _person_is_minor(person)
-            try:
-                steps = _build_steps(person, area_cfg, lc, is_minor)
-                if _required_complete(steps):
-                    ready += 1
-            except:
-                pass
+        try:
+            _begin_step_cache([_i(p.PeopleId) for p in people], lc, area_cfg)
+            for person in people:
+                pipeline += 1
+                is_minor = _person_is_minor(person)
+                try:
+                    steps = _build_steps(person, area_cfg, lc, is_minor)
+                    if _required_complete(steps):
+                        ready += 1
+                except:
+                    pass
+        finally:
+            _end_step_cache()
     # If SQL returned 0 but Python dots would count some, prefer the higher signal
     if stale <= 0 and pipeline > 0:
         py_stale = 0
@@ -1858,10 +1878,18 @@ def _export_csp_widget_metrics():
 # Data access
 # ---------------------------------------------------------------------------
 
+_KEYWORD_ID_CACHE = {}
+# Per-request prefetch for list/home step status (SQL-01). None = uncached path.
+_STEP_CACHE = None
+
+
 def _keyword_id(description):
     desc = _s(description)
     if not desc:
         return 0
+    global _KEYWORD_ID_CACHE
+    if desc in _KEYWORD_ID_CACHE:
+        return _KEYWORD_ID_CACHE[desc]
     sql = """
 SELECT TOP 1 KeywordId
 FROM dbo.Keyword
@@ -1870,14 +1898,169 @@ WHERE Description = @desc
     p = _dd()
     p.AddValue('desc', desc)
     rows = list(q.QuerySql(sql, p))
-    if not rows:
-        return 0
-    return _i(rows[0].KeywordId, 0)
+    kid = 0
+    if rows:
+        kid = _i(rows[0].KeywordId, 0)
+    _KEYWORD_ID_CACHE[desc] = kid
+    return kid
+
+
+def _pid_inlist(people_ids):
+    ids = []
+    seen = set()
+    for x in people_ids or []:
+        i = _i(x, 0)
+        if i > 0 and i not in seen:
+            seen.add(i)
+            ids.append(i)
+    return ids
+
+
+def _end_step_cache():
+    global _STEP_CACHE
+    _STEP_CACHE = None
+
+
+def _begin_step_cache(people_ids, list_cfg, area_cfg=None):
+    """One/few SQL round-trips for EV dates, keyword notes, and BackgroundChecks."""
+    global _STEP_CACHE
+    pids = _pid_inlist(people_ids)
+    list_cfg = list_cfg or {}
+    fields = []
+    for k in ('ev_app_sent', 'ev_app_reviewed', 'ev_handbook', 'ev_training', 'ev_minor_training'):
+        f = _s(list_cfg.get(k))
+        if f and f not in fields:
+            fields.append(f)
+    if area_cfg:
+        cpp = _s(area_cfg.get('cpp_violation_ev'))
+        if cpp and cpp not in fields:
+            fields.append(cpp)
+    kws = []
+    for k in ('kw_interview', 'kw_references', 'kw_shadowing', 'kw_fl_training'):
+        d = _s(list_cfg.get(k))
+        if d and d not in kws:
+            kws.append(d)
+    ev_date = {}
+    ev_any = {}
+    notes = {}
+    bg = {}
+    _STEP_CACHE = {
+        'ev_date': ev_date,
+        'ev_any': ev_any,
+        'notes': notes,
+        'bg': bg,
+        'pids': set(pids),
+    }
+    if not pids:
+        return
+
+    in_pids = ','.join([str(i) for i in pids])
+    if fields:
+        # Quote-escape field names for IN list (config-owned, not raw user text)
+        field_parts = []
+        for f in fields:
+            field_parts.append("'" + f.replace("'", "''") + "'")
+        in_fields = ','.join(field_parts)
+        sql = """
+SELECT pe.PeopleId, pe.Field, pe.Type, pe.DateValue, pe.StrValue, pe.Data,
+       pe.BitValue, pe.IntValue
+FROM dbo.PeopleExtra pe
+WHERE pe.PeopleId IN (""" + in_pids + """)
+  AND pe.Field IN (""" + in_fields + """)
+"""
+        try:
+            for r in q.QuerySql(sql):
+                pid = _i(r.PeopleId, 0)
+                field = _s(r.Field)
+                if pid <= 0 or not field:
+                    continue
+                key = (pid, field)
+                ev_date[key] = _ev_row_date(r)
+                ev_any[key] = _ev_row_any(r)
+        except:
+            pass
+
+    kids = []
+    kid_by_desc = {}
+    for d in kws:
+        kid = _keyword_id(d)
+        if kid > 0:
+            kids.append(kid)
+            kid_by_desc[d] = kid
+    if kids:
+        in_kids = ','.join([str(i) for i in kids])
+        sql = """
+SELECT tn.AboutPersonId AS PeopleId, tnk.KeywordId, tn.CreatedDate
+FROM dbo.TaskNote tn
+JOIN dbo.TaskNoteKeyword tnk ON tnk.TaskNoteId = tn.TaskNoteId
+WHERE tn.AboutPersonId IN (""" + in_pids + """)
+  AND tnk.KeywordId IN (""" + in_kids + """)
+  AND ISNULL(tn.IsArchived, 0) = 0
+ORDER BY tn.CreatedDate DESC, tn.TaskNoteId DESC
+"""
+        try:
+            seen_nk = set()
+            for r in q.QuerySql(sql):
+                pid = _i(r.PeopleId, 0)
+                kid = _i(r.KeywordId, 0)
+                nk = (pid, kid)
+                if nk in seen_nk:
+                    continue
+                seen_nk.add(nk)
+                notes[nk] = (True, _fmt_date(r.CreatedDate))
+        except:
+            pass
+        # Map keyword description lookups used by _has_keyword_note
+        _STEP_CACHE['kid_by_desc'] = kid_by_desc
+
+    sql = """
+SELECT *
+FROM (
+    SELECT
+        bg.PeopleID AS PeopleId,
+        bg.ReportTypeID AS ReportTypeId,
+        bg.ID AS BgId,
+        bg.Created,
+        bg.Updated,
+        bg.StatusID,
+        bg.ReportLink,
+        bg.ApprovalStatus,
+        bg.ErrorMessages,
+        bg.ServiceCode,
+        (SELECT COUNT(*) FROM dbo.BackgroundChecks x
+         WHERE x.PeopleID = bg.PeopleID AND x.ReportTypeID = bg.ReportTypeID) AS RunCount,
+        ROW_NUMBER() OVER (
+            PARTITION BY bg.PeopleID, bg.ReportTypeID
+            ORDER BY bg.Created DESC, bg.ID DESC
+        ) AS rn
+    FROM dbo.BackgroundChecks bg
+    WHERE bg.PeopleID IN (""" + in_pids + """)
+      AND bg.ReportTypeID IN (@pmm, @train)
+) t
+WHERE t.rn = 1
+"""
+    p = _dd()
+    p.AddValue('pmm', REPORT_TYPE_PMM)
+    p.AddValue('train', REPORT_TYPE_MS_TRAINING)
+    try:
+        for r in q.QuerySql(sql, p):
+            pid = _i(r.PeopleId, 0)
+            rtype = _i(r.ReportTypeId, 0)
+            if pid > 0 and rtype > 0:
+                bg[(pid, rtype)] = r
+    except:
+        pass
 
 
 def _has_keyword_note(people_id, keyword_desc):
+    global _STEP_CACHE
     kid = _keyword_id(keyword_desc)
     if kid <= 0:
+        return False, ''
+    if _STEP_CACHE is not None:
+        hit = _STEP_CACHE.get('notes', {}).get((_i(people_id), kid))
+        if hit:
+            return hit[0], hit[1]
         return False, ''
     sql = """
 SELECT TOP 1 tn.TaskNoteId, tn.CreatedDate, tn.Notes, tn.Instructions
@@ -2571,27 +2754,12 @@ def _save_note_extra_answers(task_note_id, keyword_desc, pn_step='', pn_opt=0):
     return True
 
 
-def _ev_date(people_id, field):
-    """Return formatted date only when PeopleExtra has a real DateValue."""
-    field = _s(field)
-    if not field:
+def _ev_row_date(r):
+    """Format a PeopleExtra row as a date string (shared by cache + single lookup)."""
+    if r is None:
         return ''
-    sql = """
-SELECT TOP 1 pe.Type, pe.DateValue, pe.StrValue, pe.Data
-FROM dbo.PeopleExtra pe
-WHERE pe.PeopleId = @pid
-  AND pe.Field = @field
-"""
-    p = _dd()
-    p.AddValue('pid', people_id)
-    p.AddValue('field', field)
-    rows = list(q.QuerySql(sql, p))
-    if not rows:
-        return ''
-    r = rows[0]
     if r.DateValue is not None and not _is_null(r.DateValue):
         return _fmt_date(r.DateValue)
-    # Some churches store dates as Code/Text — only accept parseable date strings
     typ = _s(r.Type).lower()
     if typ in ('code', 'text'):
         raw = _s(r.StrValue) or _s(r.Data)
@@ -2607,34 +2775,10 @@ WHERE pe.PeopleId = @pid
     return ''
 
 
-def _ev_any(people_id, field):
-    """True only when the Extra Value has a real affirmative value.
-
-    Bit fields: model.ExtraValue returns 'False' as a string when unchecked — that
-    must NOT count as flagged. Null / missing / empty / False / 0 = not flagged.
-    """
-    field = _s(field)
-    if not field:
+def _ev_row_any(r):
+    """Affirmative PeopleExtra row? (shared by cache + single lookup)."""
+    if r is None:
         return False
-    sql = """
-SELECT TOP 1
-    pe.Type,
-    pe.StrValue,
-    pe.Data,
-    pe.DateValue,
-    pe.BitValue,
-    pe.IntValue
-FROM dbo.PeopleExtra pe
-WHERE pe.PeopleId = @pid
-  AND pe.Field = @field
-"""
-    p = _dd()
-    p.AddValue('pid', people_id)
-    p.AddValue('field', field)
-    rows = list(q.QuerySql(sql, p))
-    if not rows:
-        return False
-    r = rows[0]
     typ = _s(r.Type).lower()
     if typ == 'bit':
         try:
@@ -2658,19 +2802,88 @@ WHERE pe.PeopleId = @pid
         if v.lower() in ('false', 'no', '0', 'n', 'none', 'null'):
             return False
         return True
-    # Data / unknown — require a meaningful non-empty, non-false signal
-    v = _s(model.ExtraValue(people_id, field))
+    v = _s(r.StrValue) or _s(r.Data)
     if not v:
         return False
     if v.lower() in ('false', 'no', '0', 'n', 'none', 'null', ';;false;;', ';false;'):
         return False
-    # Bit-style dump from Data type often looks like ";;False;;"
     if 'false' in v.lower() and 'true' not in v.lower():
         return False
     return True
 
 
+def _ev_date(people_id, field):
+    """Return formatted date only when PeopleExtra has a real DateValue."""
+    field = _s(field)
+    if not field:
+        return ''
+    global _STEP_CACHE
+    if _STEP_CACHE is not None:
+        return _STEP_CACHE.get('ev_date', {}).get((_i(people_id), field), '')
+    sql = """
+SELECT TOP 1 pe.Type, pe.DateValue, pe.StrValue, pe.Data
+FROM dbo.PeopleExtra pe
+WHERE pe.PeopleId = @pid
+  AND pe.Field = @field
+"""
+    p = _dd()
+    p.AddValue('pid', people_id)
+    p.AddValue('field', field)
+    rows = list(q.QuerySql(sql, p))
+    if not rows:
+        return ''
+    return _ev_row_date(rows[0])
+
+
+def _ev_any(people_id, field):
+    """True only when the Extra Value has a real affirmative value.
+
+    Bit fields: model.ExtraValue returns 'False' as a string when unchecked — that
+    must NOT count as flagged. Null / missing / empty / False / 0 = not flagged.
+    """
+    field = _s(field)
+    if not field:
+        return False
+    global _STEP_CACHE
+    if _STEP_CACHE is not None:
+        return bool(_STEP_CACHE.get('ev_any', {}).get((_i(people_id), field), False))
+    sql = """
+SELECT TOP 1
+    pe.Type,
+    pe.StrValue,
+    pe.Data,
+    pe.DateValue,
+    pe.BitValue,
+    pe.IntValue
+FROM dbo.PeopleExtra pe
+WHERE pe.PeopleId = @pid
+  AND pe.Field = @field
+"""
+    p = _dd()
+    p.AddValue('pid', people_id)
+    p.AddValue('field', field)
+    rows = list(q.QuerySql(sql, p))
+    if not rows:
+        return False
+    r = rows[0]
+    typ = _s(r.Type).lower()
+    if typ not in ('bit', 'date', 'int', 'code', 'text', ''):
+        # Data / unknown — fall back to model.ExtraValue string (legacy path)
+        v = _s(model.ExtraValue(people_id, field))
+        if not v:
+            return False
+        if v.lower() in ('false', 'no', '0', 'n', 'none', 'null', ';;false;;', ';false;'):
+            return False
+        if 'false' in v.lower() and 'true' not in v.lower():
+            return False
+        return True
+    return _ev_row_any(r)
+
+
 def _latest_bg(people_id, report_type_id):
+    global _STEP_CACHE
+    if _STEP_CACHE is not None:
+        return _STEP_CACHE.get('bg', {}).get((_i(people_id), _i(report_type_id)), None)
     sql = """
 SELECT TOP 1
     bg.ID AS BgId,
@@ -2854,7 +3067,8 @@ def _build_steps(person, area_cfg, list_cfg, is_minor):
     steps.append({'type': 'stack', 'title': 'Application', 'children': stacked})
 
     if is_minor:
-        # Interview + References + optional FL training (Littles) + Handbook
+        # Interview + References + optional FL training (Littles)
+        # Faith Kids: dedicated In-Person Safety Training EV, then Training/Handbook stack
         kw_i = _s(list_cfg.get('kw_interview'))
         ok, when = _has_keyword_note(pid, kw_i)
         steps.append({'type': 'single', 'step': _step('interview', 'Interview', ok, when,
@@ -2868,6 +3082,12 @@ def _build_steps(person, area_cfg, list_cfg, is_minor):
             ok, when = _has_keyword_note(pid, kw)
             steps.append({'type': 'single', 'step': _step('fl_training', 'FL Diapering / Potty Training', ok, when,
                          'complete' if ok else 'empty', {'keyword': kw})})
+        ev_ms = _s(list_cfg.get('ev_minor_training'))
+        if ev_ms:
+            ms_dt = _ev_date(pid, ev_ms)
+            steps.append({'type': 'single', 'step': _step(
+                'minor_safety', 'In-Person Safety Training', bool(ms_dt), ms_dt,
+                'complete' if ms_dt else 'empty', {'ev': ev_ms})})
         _append_training_handbook_steps(steps, list_cfg, pid)
         return steps
 
@@ -3574,16 +3794,64 @@ def _action_add_note(people_id, keyword_desc, note_text):
         # All keywords (Progress Note, Interview, References, Shadowing, FL Training, …)
         # share this path: GET-packed do=snote → CreateTaskNote → TaskNoteEdit for EVs
         if tnid > 0 and keyword_desc:
+            expect_ev = bool(pn_step) or pn_opt > 0
+            if not expect_ev:
+                try:
+                    expect_ev = bool(_posted_kev_map())
+                except:
+                    expect_ev = False
             try:
-                _save_note_extra_answers(tnid, keyword_desc, pn_step, pn_opt)
-            except:
-                pass
+                ev_ok = _save_note_extra_answers(tnid, keyword_desc, pn_step, pn_opt)
+            except Exception, ex:
+                if expect_ev:
+                    _flash_detail_set('Note #' + str(tnid) + '; EV error: ' + _s(ex)[:80])
+                    return 'err_note_ev'
+                ev_ok = True
+            if expect_ev and not ev_ok:
+                _flash_detail_set('Note #' + str(tnid) + ' created; Extra Values not saved')
+                return 'err_note_ev'
         return 'ok_note'
     except:
         return 'err_generic'
 
 
+def _writable_db():
+    """Writable church database. model.ExecuteSql only runs when TouchPoint is in debug."""
+    from System import Array, Object, Type
+    from System.Reflection import BindingFlags
+    t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        try:
+            import clr
+            clr.AddReference('CmsData')
+        except:
+            pass
+        t = Type.GetType('CmsData.CMSDataContext, CmsData')
+    if t is None:
+        raise Exception('Could not load CMSDataContext.')
+    host = _s(model.DatabaseName)
+    if not host:
+        raise Exception('Could not read the church database name.')
+    flags = BindingFlags.Public | BindingFlags.Static
+    chosen = None
+    for m in t.GetMethods(flags):
+        if m.Name != 'Create':
+            continue
+        ps = m.GetParameters()
+        if len(ps) == 2 and _s(ps[1].ParameterType.FullName) == 'System.Boolean':
+            chosen = m
+            break
+    if chosen is None:
+        raise Exception('Could not find CMSDataContext.Create.')
+    args = Array[Object]([host, False])
+    db = chosen.Invoke(None, args)
+    if db is None:
+        raise Exception('Could not open a writable database connection.')
+    return db
+
+
 def _action_set_approval(bg_id, approval):
+    """Update BackgroundChecks.ApprovalStatus via writable CMSDataContext (not ExecuteSql)."""
     bg_id = _i(bg_id, 0)
     approval = _s(approval)
     if bg_id <= 0 or not approval:
@@ -3591,14 +3859,22 @@ def _action_set_approval(bg_id, approval):
     allowed = ['Pending', 'Approved', 'Not Approved']
     if approval not in allowed:
         return 'err_generic'
-    sql = (
-        "UPDATE dbo.BackgroundChecks SET ApprovalStatus = '" + approval
-        + "', Updated = GETDATE() WHERE ID = " + str(bg_id)
-    )
     try:
-        model.ExecuteSql(sql)
+        db = _writable_db()
+        n = db.ExecuteCommand(
+            "UPDATE dbo.BackgroundChecks SET ApprovalStatus = {0}, Updated = GETDATE() WHERE ID = {1}",
+            approval, int(bg_id)
+        )
+        try:
+            db.Dispose()
+        except:
+            pass
+        if _i(n, 0) <= 0:
+            _flash_detail_set('no BackgroundChecks row updated for ID ' + str(bg_id))
+            return 'err_generic'
         return 'ok_approval'
-    except:
+    except Exception, ex:
+        _flash_detail_set(_s(ex)[:100])
         return 'err_generic'
 
 
@@ -4504,6 +4780,38 @@ document.addEventListener('keydown', function (e) {
     vodClosePnView();
   }
 });
+function vodLoadList() {
+  var el = document.getElementById('vod-list-body');
+  if (!el || !window.jQuery) return;
+  el.innerHTML = '<div class="vod-empty">Loading prospects…</div>';
+  jQuery.post(VOD_SCRIPT_PATH, {
+    action: 'tile_list',
+    area: el.getAttribute('data-area') || '',
+    list: el.getAttribute('data-list') || '',
+    filter_step: el.getAttribute('data-filter-step') || '',
+    filter_minor: el.getAttribute('data-filter-minor') || '',
+    open: el.getAttribute('data-open') || ''
+  }).done(function (html) {
+    el.innerHTML = html || '<div class="vod-empty">No Prospects.</div>';
+    if (typeof vodScrollOpenCard === 'function') vodScrollOpenCard();
+  }).fail(function () {
+    el.innerHTML = '<div class="vod-empty">Could not load list. Refresh and try again.</div>';
+  });
+}
+function vodLoadHome() {
+  var el = document.getElementById('vod-home-body');
+  if (!el || !window.jQuery) return;
+  el.innerHTML = '<div class="vod-empty">Loading pipeline…</div>';
+  jQuery.post(VOD_SCRIPT_PATH, { action: 'tile_home' }).done(function (html) {
+    el.innerHTML = html || '';
+  }).fail(function () {
+    el.innerHTML = '<div class="vod-empty">Could not load home metrics.</div>';
+  });
+}
+document.addEventListener('DOMContentLoaded', function () {
+  if (document.getElementById('vod-list-body')) vodLoadList();
+  if (document.getElementById('vod-home-body')) vodLoadHome();
+});
 </script>
 '''
 
@@ -4650,6 +4958,7 @@ def _short_label(key, label):
         'video_done': 'Complete',
         'training': 'In-person training',
         'handbook': 'Handbook signed',
+        'minor_safety': 'Safety Training',
     }
     return m.get(key, label)
 
@@ -4709,7 +5018,7 @@ def _render_step_actions(st, person, area_key, list_key, list_cfg, view_only, is
                 html += '<button type="submit" class="vod-btn vod-btn-muted">Save date</button>'
                 html += '</form>'
         html += '</div>'
-    elif key == 'app_reviewed' or key == 'handbook' or key == 'training':
+    elif key in ('app_reviewed', 'handbook', 'training', 'minor_safety'):
         ev = _s(meta.get('ev'))
         form = '<form method="post" action="' + SCRIPT_PATH + '" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">'
         form += '<input type="hidden" name="action" value="set_ev_date" />'
@@ -4728,6 +5037,7 @@ def _render_step_actions(st, person, area_key, list_key, list_cfg, view_only, is
         html += '</div>'
     elif key == 'bc_reviewed':
         bgid = _i(meta.get('bgid'), 0)
+        vol_url = _person_volunteer_tab_url(pid)
         if bgid:
             cur = _s(meta.get('approval')) or 'Pending'
             form = '<form method="post" action="' + SCRIPT_PATH + '" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">'
@@ -4748,6 +5058,7 @@ def _render_step_actions(st, person, area_key, list_key, list_cfg, view_only, is
                 html += _completed_edit_html('Change Approval Status', form)
             else:
                 html += form
+            html += ' <a class="vod-link vod-link-muted" href="' + _html(vol_url) + '" target="_blank" rel="noopener">Volunteer tab</a>'
             html += '</div>'
         rc = _i(meta.get('runcount'), 0)
         if rc > 1:
@@ -4770,6 +5081,11 @@ def _render_step_actions(st, person, area_key, list_key, list_cfg, view_only, is
     return html
 
 
+def _person_volunteer_tab_url(people_id):
+    """Person profile Volunteer tab (not the standalone /Volunteering page)."""
+    return '/Person2/' + str(_i(people_id)) + '#tab-volunteer'
+
+
 def _stack_footer_links(title, children, person, is_admin):
     """One shared Report / Volunteer link per BC or Video column."""
     pid = _i(person.PeopleId)
@@ -4784,7 +5100,7 @@ def _stack_footer_links(title, children, person, is_admin):
     html = '<div class="vod-links">'
     if link:
         html += '<a class="vod-link" href="' + _html(link) + '" target="_blank" rel="noopener">Report</a>'
-    html += '<a class="vod-link vod-link-muted" href="/Volunteering/' + str(pid) + '" target="_blank" rel="noopener">Volunteer tab</a>'
+    html += '<a class="vod-link vod-link-muted" href="' + _html(_person_volunteer_tab_url(pid)) + '" target="_blank" rel="noopener">Volunteer tab</a>'
     html += '</div>'
     return html
 
@@ -4976,15 +5292,11 @@ def _render_person_card(person, area_cfg, list_cfg, area_key, list_key, view_onl
     return html
 
 
-def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
-    area_cfg, list_cfg = _list_cfg(cfg, area_key, list_key)
-    orgid = _orgid(list_cfg)
-    view_only = _is_view_only(cfg, area_key)
-    is_admin = _is_admin()
+def _list_filters_from_request(open_pid=0):
+    """Read list filter / open-card query values (GET shell or POST tile)."""
     filter_step = _form_val('filter_step', _s(_get('filter_step', '')))
     filter_minor = _form_val('filter_minor', _s(_get('filter_minor', '')))
     open_pid = _i(open_pid, 0)
-    # Also accept querystring via Data on GET
     try:
         if not filter_step:
             filter_step = _s(Data.filter_step)
@@ -5002,17 +5314,23 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
         pass
     if not open_pid:
         open_pid = _i(_form_val('open'), 0)
+    return filter_step, filter_minor, open_pid
 
-    html = _styles() + _js(cfg)
-    html += '<div class="vod-root">'
-    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
-    html += '<div class="sub">Kids &amp; Student Ministry · Prospects only</div></div>'
 
-    html += _nav(cfg, area_key, list_key)
-
-    rows = []
-    if orgid > 0:
+def _render_list_cards_html(cfg, area_key, list_key, open_pid=0):
+    """POST tile: prospect cards + stale legend (batched step status). PAGE-02/SQL-01."""
+    area_cfg, list_cfg = _list_cfg(cfg, area_key, list_key)
+    orgid = _orgid(list_cfg)
+    view_only = _is_view_only(cfg, area_key)
+    is_admin = _is_admin()
+    filter_step, filter_minor, open_pid = _list_filters_from_request(open_pid)
+    if orgid <= 0:
+        return '<div class="vod-empty">This list has no Involvement # configured yet. Admins: open Config.</div>'
+    try:
         rows = _load_prospects(orgid)
+    except:
+        rows = []
+    html = ''
     has_stale = False
     for person in rows:
         if _prospect_over_months(person.ProspectSince, 3):
@@ -5020,6 +5338,44 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
             break
     if has_stale:
         html += _stale_legend_html()
+    if not rows:
+        html += '<div class="vod-empty">No Prospects on this Involvement.</div>'
+        return html
+    pn_map = _progress_notes_for_people([_i(p.PeopleId) for p in rows], cfg)
+    try:
+        _begin_step_cache([_i(p.PeopleId) for p in rows], list_cfg, area_cfg)
+        count = 0
+        for person in rows:
+            pid = _i(person.PeopleId)
+            card = _render_person_card(
+                person, area_cfg, list_cfg, area_key, list_key,
+                view_only, is_admin, filter_step, filter_minor, open_pid,
+                cfg, pn_map.get(pid) or {}
+            )
+            if card:
+                html += card
+                count += 1
+        if count == 0:
+            html += '<div class="vod-empty">No people match the current filters.</div>'
+        else:
+            html += '<div style="font-size:12px;color:#64748b;margin-top:8px;">Showing ' + str(count) + ' of ' + str(len(rows)) + ' Prospects (oldest first).</div>'
+    finally:
+        _end_step_cache()
+    return html
+
+
+def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
+    """GET shell only — cards load via POST action=tile_list (PAGE-02)."""
+    area_cfg, list_cfg = _list_cfg(cfg, area_key, list_key)
+    orgid = _orgid(list_cfg)
+    view_only = _is_view_only(cfg, area_key)
+    filter_step, filter_minor, open_pid = _list_filters_from_request(open_pid)
+
+    html = _styles() + _js(cfg)
+    html += '<div class="vod-root">'
+    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
+    html += '<div class="sub">Kids &amp; Student Ministry · Prospects only</div></div>'
+    html += _nav(cfg, area_key, list_key)
 
     if msg:
         html += '<div class="vod-msg">' + _html(msg) + '</div>'
@@ -5052,6 +5408,7 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
         ('references', 'Missing References'),
         ('shadowing', 'Missing Shadowing'),
         ('fl_training', 'Missing FL Training'),
+        ('minor_safety', 'Missing In-Person Safety Training'),
         ('training', 'Missing In-person training'),
         ('handbook', 'Missing Handbook signed'),
         ('ready', 'Ready for HR only'),
@@ -5068,27 +5425,10 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
     html += '<button type="submit" class="vod-btn vod-btn-muted">Apply</button>'
     html += '</form></div>'
 
-    pn_map = {}
-    if rows:
-        pn_map = _progress_notes_for_people([_i(p.PeopleId) for p in rows], cfg)
-    if not rows:
-        html += '<div class="vod-empty">No Prospects on this Involvement.</div>'
-    else:
-        count = 0
-        for person in rows:
-            pid = _i(person.PeopleId)
-            card = _render_person_card(
-                person, area_cfg, list_cfg, area_key, list_key,
-                view_only, is_admin, filter_step, filter_minor, open_pid,
-                cfg, pn_map.get(pid) or {}
-            )
-            if card:
-                html += card
-                count += 1
-        if count == 0:
-            html += '<div class="vod-empty">No people match the current filters.</div>'
-        else:
-            html += '<div style="font-size:12px;color:#64748b;margin-top:8px;">Showing ' + str(count) + ' of ' + str(len(rows)) + ' Prospects (oldest first).</div>'
+    html += '<div id="vod-list-body" data-area="' + _html(area_key) + '" data-list="' + _html(list_key) + '"'
+    html += ' data-filter-step="' + _html(filter_step) + '" data-filter-minor="' + _html(filter_minor) + '"'
+    html += ' data-open="' + str(_i(open_pid)) + '">'
+    html += '<div class="vod-empty">Loading prospects…</div></div>'
 
     html += '</div></div>'
     if not view_only:
@@ -5156,21 +5496,12 @@ def _home_tile_html(title, subtitle, prospects, ready, minors, flagged, has_cpp,
     return html
 
 
-def _render_home_page(cfg, msg):
-    html = _styles() + _js(cfg)
-    html += '<div class="vod-root">'
-    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
-    html += '<div class="sub">Home · pipeline totals for your areas</div></div>'
-    html += _nav(cfg, 'home', '')
-    if msg:
-        html += '<div class="vod-msg">' + _html(msg) + '</div>'
-
+def _render_home_tiles_html(cfg):
+    """POST tile: home metric tiles (batched ready counts). PAGE-02/SQL-01."""
     home_areas = _home_areas(cfg)
     if not home_areas:
-        html += '<div class="vod-panel vod-empty">No ministry areas are visible for your roles yet.</div></div>'
-        return html
-
-    html += '<div class="vod-home-grid">'
+        return '<div class="vod-panel vod-empty">No ministry areas are visible for your roles yet.</div>'
+    html = '<div class="vod-home-grid">'
     for ak, area_cfg, configured in home_areas:
         area_label = _s(area_cfg.get('label')) or ak
 
@@ -5190,7 +5521,6 @@ def _render_home_page(cfg, msg):
         m = _area_metrics(cfg, ak, area_cfg, configured)
         has_cpp = m['has_cpp']
 
-        # Kids / Student: one Home tile per list (same full-track mapping)
         if ak in ('kids', 'student') and len(m['lists']) > 0:
             for lr in m['lists']:
                 href = SCRIPT_PATH + '?area=' + ak + '&list=' + lr['key']
@@ -5204,7 +5534,6 @@ def _render_home_page(cfg, msg):
                 )
             continue
 
-        # Other areas: one roll-up tile
         first = m['lists'][0]['key'] if m['lists'] else ''
         href = SCRIPT_PATH + '?area=' + ak + '&list=' + first if first else ''
         ready_href = href + '&filter_step=ready' if href else ''
@@ -5215,7 +5544,27 @@ def _render_home_page(cfg, msg):
             href, ready_href
         )
 
-    html += '</div></div>'
+    html += '</div>'
+    return html
+
+
+def _render_home_page(cfg, msg):
+    """GET shell only — tiles load via POST action=tile_home (PAGE-02)."""
+    html = _styles() + _js(cfg)
+    html += '<div class="vod-root">'
+    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
+    html += '<div class="sub">Home · pipeline totals for your areas</div></div>'
+    html += _nav(cfg, 'home', '')
+    if msg:
+        html += '<div class="vod-msg">' + _html(msg) + '</div>'
+
+    home_areas = _home_areas(cfg)
+    if not home_areas:
+        html += '<div class="vod-panel vod-empty">No ministry areas are visible for your roles yet.</div></div>'
+        return html
+
+    html += '<div id="vod-home-body"><div class="vod-empty">Loading pipeline…</div></div>'
+    html += '</div>'
     return html
 
 
@@ -5436,6 +5785,19 @@ def main():
             return
 
         if model.HttpMethod == 'post' and action:
+            # PAGE-02 data tiles — raw print only (no layout / continue page)
+            if action == 'tile_list':
+                area = _form_val('area', area)
+                list_key = _form_val('list', list_key)
+                if not _can_see_area(cfg, area):
+                    print '<div class="vod-empty">Not authorized for this area.</div>'
+                    return
+                print _render_list_cards_html(cfg, area, list_key, _i(_form_val('open'), 0))
+                return
+            if action == 'tile_home':
+                print _render_home_tiles_html(cfg)
+                return
+
             result = 'err_generic'
             area = _form_val('area', area)
             list_key = _form_val('list', list_key)
