@@ -1226,9 +1226,13 @@ def _css():
         '.km-field input,.km-field select{display:block;width:100%;max-width:220px;margin-top:4px;padding:8px 10px;'
         'font:inherit;font-weight:400;font-size:13px;color:#14283C;background:#FFFFFF;'
         'border:1px solid #E2E5E8;border-radius:8px}'
-        '.km-vol-pick select{max-width:320px}'
         '.km-vol-pool{display:none}'
         '.km-vol-pool.is-on{display:block}'
+        '.km-vol-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 16px;padding:6px;'
+        'background:#EEF0F2;border-radius:12px}'
+        '.km-vol-nav-btn{border:none;background:transparent;color:#14283C;padding:8px 12px;border-radius:8px;'
+        'font-weight:600;cursor:pointer;font-size:13px;font-family:inherit}'
+        '.km-vol-nav-btn.is-on{background:#FFFFFF;color:#14283C;box-shadow:0 1px 3px rgba(20,40,60,.12)}'
         '.km-field-wide input{max-width:none}'
         '.km-field span{display:block;margin-top:2px;font-weight:400;font-size:12px;color:#565E66}'
         '.km-grade-row{display:grid;grid-template-columns:190px minmax(0,1fr) minmax(0,1fr);'
@@ -1290,6 +1294,7 @@ def _css():
         '.stat-card.stat-hero .stat-value{font-size:40px}'
         '.km-pool-tabs{flex-direction:column}'
         '.km-pool-tabs .btn-col-toggle{width:100%;box-sizing:border-box}'
+        '.km-vol-nav-btn{width:100%;box-sizing:border-box;text-align:left}'
         '.list-actions{flex-direction:column;align-items:stretch}'
         '.people-table{font-size:12px}'
         '.table-scroll{-webkit-overflow-scrolling:touch}'
@@ -1508,23 +1513,36 @@ def _page_script():
         'tb.appendChild(tr);}'
         'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);}'
         'var volCache=null;'
+        'function volCount(block, key){'
+        'if(key==="roster")return (block.roster||[]).length;'
+        'if(key==="untagged")return (block.untagged||[]).length;'
+        'var roles=block.roles||[],i;'
+        'for(i=0;i<roles.length;i++)if(roles[i].key===key)return (roles[i].people||[]).length;'
+        'return 0;}'
         'function fillVol(pool){'
-        'if(!volCache||!document.getElementById("km-vol-roster-"+pool))return;'
+        'if(!volCache||!document.getElementById("km-vol-list-"+pool))return;'
         'var block=volCache[pool]||{};'
         'var who=pool==="littles"?"Faith Littles":"Faith Kids";'
-        'renderPeople(document.getElementById("km-vol-roster-"+pool),who+" master roster",block.roster||[],who+" volunteers",block.warn||"");'
-        'var pick=document.getElementById("km-vol-pick-"+pool);'
-        'var key=pick?pick.value:"greeters";'
-        'var people=[],title=who,note="";'
-        'if(key==="untagged"){people=block.untagged||[];title=who+" - no role yet";note=block.untagged_note||"";}'
-        'else{var roles=block.roles||[],i;'
-        'for(i=0;i<roles.length;i++)if(roles[i].key===key){people=roles[i].people||[];title=who+" - "+roles[i].label;note=roles[i].note||"";}}'
-        'renderPeople(document.getElementById("km-vol-sub-"+pool),title,people,title,note);}'
+        'var nav=document.getElementById("km-vol-nav-"+pool);'
+        'var btns=nav?nav.querySelectorAll(".km-vol-nav-btn"):[];'
+        'var key="roster",i,label,listKey;'
+        'for(i=0;i<btns.length;i++){'
+        'listKey=btns[i].getAttribute("data-vol-list")||"roster";'
+        'if((" "+btns[i].className+" ").indexOf(" is-on ")>=0)key=listKey;'
+        'label=btns[i].getAttribute("data-vol-label")||"";'
+        'btns[i].textContent=label+" ("+volCount(block, listKey)+")";}'
+        'var people=block.roster||[],title=who+" master roster",note=block.warn||"";'
+        'if(key==="untagged"){people=block.untagged||[];title=who+" - no role yet";note=block.untagged_note||block.warn||"";}'
+        'else if(key!=="roster"){var roles=block.roles||[];'
+        'for(i=0;i<roles.length;i++)if(roles[i].key===key){people=roles[i].people||[];title=who+" - "+roles[i].label;note=roles[i].note||block.warn||"";}}'
+        'renderPeople(document.getElementById("km-vol-list-"+pool),title,people,title,note);}'
         'function loadVolunteers(){'
         'var box=document.getElementById("km-vol-lists");if(!box)return;'
-        'var picks=box.querySelectorAll("select");var s;'
-        'for(s=0;s<picks.length;s++){picks[s].onchange=function(){'
-        'fillVol(this.id.indexOf("littles")>=0?"littles":"kids");};}'
+        'var navBtns=box.querySelectorAll(".km-vol-nav-btn");var s;'
+        'for(s=0;s<navBtns.length;s++){navBtns[s].onclick=function(){'
+        'var nav=this.parentNode;var all=nav.querySelectorAll(".km-vol-nav-btn"),j;'
+        'for(j=0;j<all.length;j++)all[j].className=all[j]===this?"km-vol-nav-btn is-on":"km-vol-nav-btn";'
+        'fillVol(nav.id.indexOf("littles")>=0?"littles":"kids");};}'
         '$.post(window.location.pathname,{tile:"volunteers"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
         'if(!r||r.error){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};}'
@@ -1747,24 +1765,32 @@ def _prospect_tile(el_id, oid, label):
     return '<span class="vol-prospect-tile" id="' + el_id + '">' + inner + '</span>'
 
 
+def _vol_nav_btn(key, label, on):
+    cls = 'km-vol-nav-btn'
+    if on:
+        cls += ' is-on'
+    return (
+        '<button type="button" class="' + cls + '" data-vol-list="' + key
+        + '" data-vol-label="' + _html(label) + '">' + _html(label) + '</button>'
+    )
+
+
 def _vol_pool_shell(pool, on, cfg):
-    """One leaders involvement: master roster, then a subgroup menu."""
-    opts = []
+    """One leaders involvement. The top row picks the master roster or one subgroup."""
+    who = 'Faith Littles' if pool == 'littles' else 'Faith Kids'
+    buttons = [_vol_nav_btn('roster', 'Master roster', True)]
     for key, cfg_key, fallback, _cid in ROLE_SPECS:
-        opts.append(
-            '<option value="' + key + '">' + _html(_group_name(cfg, cfg_key, fallback)) + '</option>'
-        )
-    opts.append('<option value="untagged">No role yet</option>')
+        buttons.append(_vol_nav_btn(key, _group_name(cfg, cfg_key, fallback), False))
+    buttons.append(_vol_nav_btn('untagged', 'No role yet', False))
     cls = 'km-vol-pool'
     if on:
         cls += ' is-on'
     return ''.join([
         '<div class="' + cls + '" data-pool="' + pool + '">',
-        '<div class="vbs-card" id="km-vol-roster-' + pool + '"><h3>Master roster</h3>',
-        '<p class="meta-line">Loading...</p></div>',
-        '<label class="km-field km-vol-pick">Subgroup',
-        '<select id="km-vol-pick-' + pool + '">' + ''.join(opts) + '</select></label>',
-        '<div class="vbs-card" id="km-vol-sub-' + pool + '"><h3>Subgroup</h3>',
+        '<nav class="km-vol-nav" id="km-vol-nav-' + pool + '" aria-label="' + _html(who) + ' volunteer lists">',
+        ''.join(buttons),
+        '</nav>',
+        '<div class="vbs-card" id="km-vol-list-' + pool + '"><h3>Master roster</h3>',
         '<p class="meta-line">Loading...</p></div>',
         '</div>',
     ])
