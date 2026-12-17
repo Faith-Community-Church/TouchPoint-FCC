@@ -1,6 +1,6 @@
 #Roles=Admin
 # Category: User Tool
-# Script: PrayerFeedNotes.py
+# Script: PrayerFeedManager.py
 # Purpose: User tool for one person to write a prayer note and to approve
 #   prayer requests that arrive from the mobile app.
 #   With Make Task Owner set, the app saves those requests as tasks. The
@@ -12,8 +12,8 @@
 # Author: Jake Pierson
 # Date: 2026-12-17
 #
-# Install: Special Content -> Python Scripts -> name PrayerFeedNotes
-# Run: /PyScriptForm/PrayerFeedNotes
+# Install: Special Content -> Python Scripts -> name PrayerFeedManager
+# Run: /PyScriptForm/PrayerFeedManager
 #
 # The first line and ROLES are the same set. /PyScriptForm ignores the
 # header, so the script also calls model.UserIsInRole before any query.
@@ -57,8 +57,8 @@ STATUS_ARCHIVED = 3
 # TaskNote.StatusId for a finished task. Notes use a different status.
 TASK_COMPLETE = 1
 
-SCRIPT_PATH = '/PyScriptForm/PrayerFeedNotes'
-SCRIPT_NAME = 'PrayerFeedNotes'
+SCRIPT_PATH = '/PyScriptForm/PrayerFeedManager'
+SCRIPT_NAME = 'PrayerFeedManager'
 
 
 def _is_null(val):
@@ -213,7 +213,7 @@ def _bind_script_path():
     except:
         name = ''
     if not name:
-        name = 'PrayerFeedNotes'
+        name = 'PrayerFeedManager'
     SCRIPT_NAME = name
     try:
         import urllib
@@ -1405,21 +1405,30 @@ def _shell():
 
 
 def _client_script():
-    return r"""<script>
+    # The post names this script. The address bar is the fallback when the
+    # page is opened under PrayerFeedManager.
+    name = _s(SCRIPT_NAME) or 'PrayerFeedManager'
+    script = r"""<script>
 $(function () {
   var peopleId = 0;
   var tagIds = '';
+  var pathParts = (window.location.pathname || '').split('/');
+  var scriptName = pathParts[pathParts.length - 1] || '__PYSCRIPT__';
   function banner(kind, text) {
     var box = $('#pf-notice');
     if (!text) { box.empty(); return; }
     box.html('<div class="pf-banner ' + kind + '"></div>');
     box.find('.pf-banner').text(text);
   }
+  function readBody(raw) {
+    if (raw && typeof raw === 'object') return raw;
+    return JSON.parse((raw || '').replace(/^\s+/, ''));
+  }
   function post(data, done) {
-    data.pyscript = 'PrayerFeedNotes';
+    data.pyscript = scriptName;
     $.post(window.location.pathname, data).done(function (raw) {
       var body;
-      try { body = JSON.parse(raw); }
+      try { body = readBody(raw); }
       catch (e) { banner('bad', 'That request could not be read.'); return; }
       if (body.error) { banner('bad', body.error); }
       else if (body.notice) { banner('ok', body.notice); }
@@ -1569,6 +1578,7 @@ $(function () {
   loadQueue();
 });
 </script>"""
+    return script.replace('__PYSCRIPT__', name)
 
 
 def _denied():
