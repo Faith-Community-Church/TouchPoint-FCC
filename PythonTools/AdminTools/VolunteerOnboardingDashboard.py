@@ -1,4 +1,4 @@
-#Roles=Admin,Access,Staff,Elders
+#Roles=Admin,Staff,Elders
 # Script: VolunteerOnboardingDashboard.py
 # Purpose: Staff companion dashboard for volunteer onboarding (Kids + Student Ministry).
 #   Lists Prospects for configured Involvements, expandable step checklist,
@@ -7,7 +7,11 @@
 # Date: 2026-08-18
 # Updated: 2026-12-17 — Volunteer #tab-volunteer; Faith Kids minor Safety Training EV;
 #   BC approval via writable CMSDataContext; surface note EV failures; batched step
-#   status + PAGE-02 shell GET / tile POST for Home and list pages.
+#   status + PAGE-02 shell GET / tile POST; Admin Tool skin (cards/steps kept).
+#
+# Roles: Admin + Staff/Elders (not Access-only). Area ACL still requires the
+#   ministry role from config (e.g. Next Gen for Faith Littles / Kids / Students).
+#   Admin Tool standard defaults to Admin-only; Staff/Elders are intentional here.
 #
 # Install: Special Content -> Python Scripts -> name VolunteerOnboardingDashboard
 # Run: /PyScriptForm/VolunteerOnboardingDashboard
@@ -39,12 +43,19 @@ BRAND = {
     'downriver': '#012B58',
     'azure': '#019CFF',
     'hawkes': '#CCEBFF',
-    'linen': '#F5F4E8',
+    'linen': '#F5F5F5',  # Admin Tool Light Gray (page / muted pill fill)
     'forest': '#005C3B',
     'deep-copper': '#801D13',
     'vermillion': '#E52300',
     'crusta': '#FF7941',
 }
+
+# Shared Admin-style page subtitle (what this tool changes / leaves alone)
+PAGE_SUB = (
+    'Tracks Prospect onboarding steps per person. Writes Extra Values, notes, '
+    'and background-check approval. Does not change Involvement membership '
+    'until you move someone Ready for HR to Member.'
+)
 
 # Last config-load diagnostic shown on Config tab (parse ok / fail reason)
 _CONFIG_LOAD_INFO = ''
@@ -404,6 +415,35 @@ def _flash_detail_clear():
     _FLASH_DETAIL = ''
 
 
+def _msg_html(msg, code=''):
+    """Admin-style flash note: ok / bad / neutral."""
+    if not msg:
+        return ''
+    c = _s(code)
+    cls = 'vod-note'
+    if c.startswith('ok_'):
+        cls += ' ok'
+    elif c.startswith('err_'):
+        cls += ' bad'
+    else:
+        # Unknown / info (e.g. view-only banner)
+        if _s(msg).lower().startswith('view only') or 'not authorized' in _s(msg).lower():
+            cls += ' bad'
+        else:
+            cls += ' info'
+    return '<div class="' + cls + '">' + _html(msg) + '</div>'
+
+
+def _page_header_html(subtitle=''):
+    """Admin Tool head: Downriver bar, Hawkes subtitle."""
+    sub = _s(subtitle) or PAGE_SUB
+    html = '<div class="vod-header">'
+    html += '<h1>Volunteer Onboarding</h1>'
+    html += '<p class="sub">' + _html(sub) + '</p>'
+    html += '</div>'
+    return html
+
+
 def _flash_text(code):
     c = _s(code)
     if c in FLASH:
@@ -543,10 +583,12 @@ def _continue_page(next_url, flash_code):
     html += '<title>Volunteer Onboarding</title>'
     if not stay:
         html += '<script>window.setTimeout(function(){window.location.replace(' + _js_str(next_url) + ');},80);</script>'
-    html += '</head><body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:28px;color:#001429">'
-    html += '<p style="font-size:16px;font-weight:700">' + _html(msg) + '</p>'
-    html += '<p><a href="' + _html(next_url) + '" style="color:#00AEEF;font-weight:600">Continue</a></p>'
-    html += '</body></html>'
+    html += '</head><body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:28px;color:#001429;background:#f5f5f5">'
+    html += _styles()
+    html += '<div class="vod-root" style="max-width:640px">'
+    html += _msg_html(msg, code)
+    html += '<p><a class="vod-link" href="' + _html(next_url) + '">Continue</a></p>'
+    html += '</div></body></html>'
     try:
         model.Form = html
     except:
@@ -3899,25 +3941,32 @@ def _styles():
     hk = BRAND['hawkes']
     ln = BRAND['linen']
     fo = BRAND['forest']
+    dc = BRAND['deep-copper']
     vm = BRAND['vermillion']
+    cr = BRAND['crusta']
     css = '''
 <style>
-.vod-root { max-width: 100%; margin: 0 auto; padding: 16px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
-.vod-header { background: ''' + bp + '''; color: #fff; padding: 20px 28px; border-radius: 12px; margin-bottom: 14px; box-shadow: 0 4px 15px rgba(0,20,41,.35); text-align: center; }
-.vod-header h1 { margin: 0; font-size: 26px; font-weight: 700; color: #fff; }
-.vod-header .sub { margin-top: 6px; font-size: 13px; opacity: .9; }
-.vod-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 14px; }
-.vod-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; background: #fff; border: 1px solid #e2e8f0; color: ''' + dr + '''; text-decoration: none; font-weight: 600; font-size: 13px; }
+/* Admin Tool skin (Rejoin Past Members palette) — keep vod-* structure / step cards */
+.vod-root { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
+.vod-root * { box-sizing: border-box; }
+.vod-header { background: ''' + dr + '''; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; text-align: left; }
+.vod-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }
+.vod-header .sub, .vod-header p.sub { margin: 0; font-size: 14px; line-height: 1.45; color: ''' + hk + '''; opacity: 1; }
+.vod-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; margin-bottom: 14px; }
+.vod-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; background: #fff; border: 1px solid #e4e2d6; color: ''' + dr + '''; text-decoration: none; font-weight: 600; font-size: 13px; }
 .vod-tab .fa-home { font-size: 14px; }
 .vod-tab:hover { border-color: ''' + az + '''; color: ''' + az + '''; text-decoration: none; }
 .vod-tab.active { background: ''' + dr + '''; color: #fff; border-color: ''' + dr + '''; }
-.vod-panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,.04); margin-bottom: 14px; }
-.vod-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
-.vod-toolbar label { font-size: 12px; font-weight: 600; color: #64748b; margin: 0 4px 0 0; }
-.vod-toolbar select, .vod-toolbar input[type=text], .vod-toolbar input[type=date] { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
-.vod-msg { background: ''' + hk + '''; border: 1px solid ''' + az + '''; color: ''' + dr + '''; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; }
-.vod-card { border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 10px; background: #fff; overflow: hidden; }
-.vod-card.flag-red { border-color: ''' + vm + '''; background: #fff5f5; }
+.vod-panel { background: #fff; border: 1px solid #e4e2d6; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+.vod-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+.vod-toolbar label { font-size: 13px; font-weight: 600; color: ''' + bp + '''; margin: 0 0 4px 0; display: block; }
+.vod-toolbar select, .vod-toolbar input[type=text], .vod-toolbar input[type=date] { border: 1px solid #cfcabb; border-radius: 6px; padding: 7px 9px; font-size: 13px; color: ''' + bp + '''; }
+.vod-msg, .vod-note { border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+.vod-note.ok, .vod-msg.ok { background: #e7f5ee; color: ''' + fo + '''; border: none; }
+.vod-note.bad, .vod-msg.bad { background: #fdecea; color: ''' + dc + '''; border: none; }
+.vod-note.info, .vod-msg.info { background: ''' + hk + '''; color: ''' + dr + '''; border: none; }
+.vod-card { border: 1px solid #e4e2d6; border-radius: 10px; margin-bottom: 10px; background: #fff; overflow: hidden; }
+.vod-card.flag-red { border-color: ''' + vm + '''; background: #fdecea; }
 .vod-card-h { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; flex-wrap: wrap; }
 .vod-caret { width: 18px; color: #64748b; font-weight: 700; }
 .vod-stale-dot {
@@ -3927,19 +3976,19 @@ def _styles():
 .vod-legend {
   display: flex; align-items: center; gap: 8px;
   margin: 0 0 14px; padding: 8px 12px;
-  font-size: 12px; font-weight: 600; color: #64748b;
-  background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+  font-size: 12px; font-weight: 600; color: #666677;
+  background: #fff; border: 1px solid #e4e2d6; border-radius: 8px;
 }
 .vod-name { font-weight: 700; font-size: 15px; color: ''' + dr + '''; text-decoration: none; }
 .vod-name:hover { color: ''' + az + '''; }
-.vod-meta { font-size: 12px; color: #64748b; margin-left: auto; }
+.vod-meta { font-size: 12px; color: #666677; margin-left: auto; }
 .vod-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .vod-progress-wrap {
   display: flex; align-items: center; gap: 8px;
   flex: 0 1 160px; min-width: 110px; max-width: 200px;
 }
 .vod-progress {
-  flex: 1; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden;
+  flex: 1; height: 8px; background: ''' + ln + '''; border-radius: 999px; overflow: hidden;
 }
 .vod-progress > i {
   display: block; height: 100%; width: 0;
@@ -3947,14 +3996,14 @@ def _styles():
 }
 .vod-progress.is-ready > i { background: ''' + fo + '''; }
 .vod-progress.is-partial > i { background: ''' + az + '''; }
-.vod-progress.is-empty > i { background: #cbd5e1; width: 0 !important; }
-.vod-progress-lbl { font-size: 11px; font-weight: 700; color: #64748b; white-space: nowrap; }
-.vod-pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: ''' + ln + '''; color: ''' + dr + '''; }
-.vod-pill.minor { background: ''' + hk + '''; }
-.vod-pill.prior { background: #e2e8f0; }
-.vod-pill.ready { background: ''' + fo + '''; color: #fff; }
-.vod-pill.danger { background: ''' + vm + '''; color: #fff; }
-.vod-body { display: none; padding: 12px 14px 14px 14px; border-top: 1px solid #f1f5f9; }
+.vod-progress.is-empty > i { background: #cfcabb; width: 0 !important; }
+.vod-progress-lbl { font-size: 11px; font-weight: 700; color: #666677; white-space: nowrap; }
+.vod-pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: ''' + ln + '''; color: ''' + cr + '''; }
+.vod-pill.minor { background: ''' + hk + '''; color: ''' + dr + '''; }
+.vod-pill.prior { background: ''' + ln + '''; color: #666677; }
+.vod-pill.ready { background: #e7f5ee; color: ''' + fo + '''; }
+.vod-pill.danger { background: #fdecea; color: ''' + vm + '''; }
+.vod-body { display: none; padding: 12px 14px 14px 14px; border-top: 1px solid #eeeeee; }
 .vod-card.open .vod-body { display: block; }
 .vod-card.open .vod-caret:before { content: '\\25BC'; }
 .vod-card:not(.open) .vod-caret:before { content: '\\25B6'; }
@@ -3972,9 +4021,9 @@ def _styles():
   min-height: 200px;
   height: 100%;
   padding: 10px 10px 12px;
-  background: #f8fafc;
+  background: ''' + ln + ''';
   border-radius: 8px;
-  border: 2px solid #e2e8f0;
+  border: 2px solid #e4e2d6;
   box-sizing: border-box;
   text-align: center;
   display: flex;
@@ -4032,7 +4081,7 @@ def _styles():
 .vod-pn-view-text { font-size: 13px; color: ''' + bp + '''; white-space: pre-wrap; line-height: 1.4; }
 .vod-stack.done, .vod-step-col.done {
   border-color: ''' + fo + ''';
-  background: #f0faf5;
+  background: #e7f5ee;
   box-shadow: 0 0 0 1px ''' + fo + ''';
 }
 .vod-stack.done::before,
@@ -4055,12 +4104,12 @@ def _styles():
 }
 .vod-stack.danger, .vod-step-col.danger {
   border-color: ''' + vm + ''';
-  background: #fff5f5;
+  background: #fdecea;
 }
 .vod-stack h4, .vod-step-col .vod-col-title {
   margin: 0 0 10px 0;
   font-size: 11px;
-  color: ''' + az + ''';
+  color: ''' + dr + ''';
   text-transform: uppercase;
   letter-spacing: .04em;
   font-weight: 700;
@@ -4076,7 +4125,7 @@ def _styles():
   align-items: center;
   gap: 4px;
   padding: 6px 0;
-  border-bottom: 1px solid #eef2f7;
+  border-bottom: 1px solid #eeeeee;
   width: 100%;
 }
 .vod-step:last-child { border-bottom: none; }
@@ -4103,7 +4152,7 @@ def _styles():
 .vod-step-value {
   font-size: 11px;
   font-style: italic;
-  color: #64748b;
+  color: #666677;
   margin: 0;
   word-break: normal;
   overflow-wrap: anywhere;
@@ -4132,7 +4181,7 @@ def _styles():
 }
 .vod-link { color: ''' + az + '''; text-decoration: none; font-weight: 600; background: none; border: none; padding: 0; cursor: pointer; font-size: 11px; }
 .vod-link:hover { text-decoration: underline; }
-.vod-link-muted { color: #64748b; }
+.vod-link-muted { color: #666677; }
 .vod-edit-reveal { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
 .vod-edit-panel { display: none; width: 100%; justify-content: center; }
 .vod-edit-panel.open { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -4141,7 +4190,7 @@ def _styles():
   max-width: 180px;
   box-sizing: border-box;
   padding: 5px 7px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #cfcabb;
   border-radius: 6px;
   font-size: 11px;
   text-align: center;
@@ -4198,11 +4247,12 @@ def _styles():
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  border: 1px solid #cfcabb;
+  border-radius: 6px;
   font-size: 13px;
   margin-bottom: 12px;
   font-family: inherit;
+  color: ''' + bp + ''';
 }
 .vod-modal textarea { min-height: 110px; resize: vertical; }
 .vod-kev-box {
@@ -4240,13 +4290,13 @@ def _styles():
   justify-content: flex-end;
   margin-top: 4px;
 }
-.vod-btn { display: inline-block; border: none; border-radius: 6px; padding: 5px 8px; font-size: 11px; font-weight: 700; cursor: pointer; text-decoration: none; }
-.vod-btn-primary { background: ''' + az + '''; color: #fff; }
+.vod-btn { display: inline-block; border: 0; border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 650; cursor: pointer; text-decoration: none; font: inherit; }
+.vod-btn-primary { background: ''' + dr + '''; color: #fff; }
 .vod-btn-success { background: ''' + fo + '''; color: #fff; }
 .vod-btn-danger { background: ''' + vm + '''; color: #fff; }
-.vod-btn-muted { background: #e2e8f0; color: ''' + bp + '''; }
+.vod-btn-muted { background: #fff; color: ''' + dr + '''; border: 1px solid #e4e2d6; }
 .vod-btn:disabled { opacity: .55; cursor: not-allowed; }
-.vod-config details { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; padding: 8px 12px; background: #fff; }
+.vod-config details { border: 1px solid #e4e2d6; border-radius: 8px; margin-bottom: 10px; padding: 8px 12px; background: #fff; }
 .vod-config summary {
   font-weight: 700; color: ''' + dr + '''; cursor: pointer;
   list-style: none; display: flex; align-items: center; gap: 8px;
@@ -4260,7 +4310,7 @@ def _styles():
 .vod-config-area[open] > summary .vod-area-caret { transform: rotate(90deg); }
 .vod-config .grid { display: grid; grid-template-columns: 180px 1fr; gap: 8px; margin-top: 10px; align-items: center; }
 .vod-config label { font-size: 12px; color: #64748b; }
-.vod-config input, .vod-config select { width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.vod-config input, .vod-config select { width: 100%; padding: 7px 9px; border: 1px solid #cfcabb; border-radius: 6px; color: ''' + bp + '''; }
 .vod-config-add-list {
   display: flex; justify-content: center; margin-top: 12px; padding-top: 8px;
   border-top: 1px dashed #e2e8f0;
@@ -4285,10 +4335,9 @@ def _styles():
 }
 .vod-home-tile {
   background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  border: 1px solid #e4e2d6;
+  border-radius: 10px;
   padding: 16px 18px;
-  box-shadow: 0 1px 4px rgba(0,0,0,.04);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -4296,35 +4345,38 @@ def _styles():
 }
 .vod-home-tile.unconfigured { opacity: .72; border-style: dashed; }
 .vod-home-tile h3 { margin: 0; font-size: 16px; color: ''' + dr + '''; font-weight: 700; }
-.vod-home-tile .vod-home-sub { font-size: 12px; color: #64748b; margin-top: -6px; }
+.vod-home-tile .vod-home-sub { font-size: 12px; color: #666677; margin-top: -6px; }
 .vod-home-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vod-home-metric {
-  background: #f8fafc;
+  background: ''' + ln + ''';
   border-radius: 8px;
   padding: 10px 12px;
   text-align: center;
 }
 .vod-home-metric .n { display: block; font-size: 28px; font-weight: 700; color: ''' + bp + '''; line-height: 1.1; }
-.vod-home-metric .l { display: block; font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: .03em; margin-top: 4px; }
+.vod-home-metric .l { display: block; font-size: 11px; font-weight: 600; color: #666677; text-transform: uppercase; letter-spacing: .03em; margin-top: 4px; }
 .vod-home-metric.ready .n { color: ''' + fo + '''; }
 .vod-home-metric.flag .n { color: ''' + vm + '''; }
 .vod-home-metric.muted .n { color: #94a3b8; font-size: 22px; }
-.vod-home-lists { border-top: 1px solid #f1f5f9; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.vod-home-lists { border-top: 1px solid #eeeeee; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .vod-home-list-row {
   display: flex; justify-content: space-between; align-items: center;
   font-size: 13px; color: ''' + dr + '''; text-decoration: none;
   padding: 4px 0;
 }
 .vod-home-list-row:hover { color: ''' + az + '''; text-decoration: none; }
-.vod-home-list-row .counts { color: #64748b; font-size: 12px; font-weight: 600; }
+.vod-home-list-row .counts { color: #666677; font-size: 12px; font-weight: 600; }
 .vod-home-cta { margin-top: auto; }
-.vod-empty { text-align: center; color: #64748b; padding: 28px 12px; }
+.vod-empty { text-align: center; color: #666677; padding: 28px 12px; }
 .vod-readonly .vod-step-actions { display: none !important; }
 @media (max-width: 1100px) {
   .vod-steps-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 640px) {
+@media (max-width: 720px) {
+  .vod-root { padding: 10px 10px 32px; }
   .vod-steps-row { grid-template-columns: 1fr; }
+  .vod-toolbar { flex-direction: column; align-items: stretch; }
+  .vod-toolbar select, .vod-btn { width: 100%; }
 }
 </style>
 '''
@@ -5364,7 +5416,7 @@ def _render_list_cards_html(cfg, area_key, list_key, open_pid=0):
     return html
 
 
-def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
+def _render_list_page(cfg, area_key, list_key, msg, open_pid=0, msg_code=''):
     """GET shell only — cards load via POST action=tile_list (PAGE-02)."""
     area_cfg, list_cfg = _list_cfg(cfg, area_key, list_key)
     orgid = _orgid(list_cfg)
@@ -5373,19 +5425,16 @@ def _render_list_page(cfg, area_key, list_key, msg, open_pid=0):
 
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
-    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
-    html += '<div class="sub">Kids &amp; Student Ministry · Prospects only</div></div>'
+    html += _page_header_html()
     html += _nav(cfg, area_key, list_key)
-
-    if msg:
-        html += '<div class="vod-msg">' + _html(msg) + '</div>'
+    html += _msg_html(msg, msg_code)
 
     if orgid <= 0:
         html += '<div class="vod-panel vod-empty">This list has no Involvement # configured yet. Admins: open Config.</div></div>'
         return html
 
     if view_only:
-        html += '<div class="vod-msg">View only — edits are disabled for your role.</div>'
+        html += _msg_html('View only — edits are disabled for your role.', 'err_view')
 
     org_name = _org_name(orgid)
     html += '<div class="vod-panel">'
@@ -5548,15 +5597,13 @@ def _render_home_tiles_html(cfg):
     return html
 
 
-def _render_home_page(cfg, msg):
+def _render_home_page(cfg, msg, msg_code=''):
     """GET shell only — tiles load via POST action=tile_home (PAGE-02)."""
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
-    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1>'
-    html += '<div class="sub">Home · pipeline totals for your areas</div></div>'
+    html += _page_header_html()
     html += _nav(cfg, 'home', '')
-    if msg:
-        html += '<div class="vod-msg">' + _html(msg) + '</div>'
+    html += _msg_html(msg, msg_code)
 
     home_areas = _home_areas(cfg)
     if not home_areas:
@@ -5568,16 +5615,18 @@ def _render_home_page(cfg, msg):
     return html
 
 
-def _render_config_page(cfg, msg):
+def _render_config_page(cfg, msg, msg_code=''):
     """Config = Special Content text file. Forms are not the source of truth."""
     areas = cfg.get('areas') or {}
     raw = _raw_content_text(CONFIG_CONTENT_NAME)
     html = _styles() + _js(cfg)
     html += '<div class="vod-root">'
-    html += '<div class="vod-header"><h1>Volunteer Onboarding</h1><div class="sub">Admin Config</div></div>'
+    html += _page_header_html(
+        'Admin config for Volunteer Onboarding. Edits the Special Content JSON only — '
+        'does not change people or Involvement membership.'
+    )
     html += _nav(cfg, 'config', '')
-    if msg:
-        html += '<div class="vod-msg">' + _html(msg) + '</div>'
+    html += _msg_html(msg, msg_code)
     html += '<div class="vod-panel vod-config">'
 
     html += '<h2 style="margin:0 0 8px;font-size:18px;color:#012B58">Special Content config file</h2>'
@@ -5648,8 +5697,9 @@ def main():
     model.Header = 'Volunteer Onboarding'
 
     try:
-        if not (model.UserIsInRole('Admin') or model.UserIsInRole('Access') or model.UserIsInRole('Staff') or model.UserIsInRole('Elders')):
-            _show('<div class="alert alert-danger">Not authorized.</div>')
+        # SEC-01: same any-of set as #Roles= (Admin, Staff, Elders — not Access-only)
+        if not (model.UserIsInRole('Admin') or model.UserIsInRole('Staff') or model.UserIsInRole('Elders')):
+            _show(_styles() + '<div class="vod-root"><div class="vod-note bad">Not authorized.</div></div>')
             return
 
         cfg = _load_config()
@@ -5842,13 +5892,13 @@ def main():
         # GET defaults
         if area == 'config':
             if not _is_admin():
-                _show('<div class="alert alert-danger">Config is Admin only.</div>')
+                _show(_styles() + '<div class="vod-root">' + _msg_html('Config is Admin only.', 'err_auth') + '</div>')
                 return
-            _show(_render_config_page(cfg, msg))
+            _show(_render_config_page(cfg, msg, msg_code))
             return
 
         if not area or area == 'home':
-            _show(_render_home_page(cfg, msg))
+            _show(_render_home_page(cfg, msg, msg_code))
             return
 
         visible = _visible_areas(cfg)
@@ -5860,14 +5910,14 @@ def main():
                     list_key = ordered[0] if ordered else ''
                     break
             if not list_key:
-                _show(_render_home_page(cfg, msg or 'No lists configured for that area yet.'))
+                _show(_render_home_page(cfg, msg or 'No lists configured for that area yet.', msg_code or 'err_generic'))
                 return
 
         if not _can_see_area(cfg, area):
-            _show('<div class="alert alert-danger">Not authorized for this area.</div>')
+            _show(_styles() + '<div class="vod-root">' + _msg_html('Not authorized for this area.', 'err_auth') + '</div>')
             return
 
-        _show(_render_list_page(cfg, area, list_key, msg, _i(_form_val('open'), 0)))
+        _show(_render_list_page(cfg, area, list_key, msg, _i(_form_val('open'), 0), msg_code))
     except Exception, ex:
         import traceback
         err = _html(_s(ex))
@@ -5875,7 +5925,7 @@ def main():
             tb = _html(traceback.format_exc())
         except:
             tb = ''
-        html = '<div class="alert alert-danger"><strong>Volunteer Onboarding error</strong><pre style="white-space:pre-wrap">' + err + '\n' + tb + '</pre></div>'
+        html = _styles() + '<div class="vod-root"><div class="vod-note bad"><strong>Volunteer Onboarding error</strong><pre style="white-space:pre-wrap;margin:8px 0 0">' + err + '\n' + tb + '</pre></div></div>'
         # PyScriptForm POST returns stdout only — model.Form is ignored, which
         # otherwise produces a blank white page when an action throws.
         try:
