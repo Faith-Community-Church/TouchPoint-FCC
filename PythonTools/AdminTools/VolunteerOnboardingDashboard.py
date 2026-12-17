@@ -4041,7 +4041,7 @@ def _styles():
     css = '''
 <style>
 /* Admin Tool skin (Rejoin Past Members palette) — keep vod-* structure / step cards */
-.vod-root { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
+.vod-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
 .vod-root * { box-sizing: border-box; }
 .vod-header { background: ''' + dr + '''; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; text-align: left; }
 .vod-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }

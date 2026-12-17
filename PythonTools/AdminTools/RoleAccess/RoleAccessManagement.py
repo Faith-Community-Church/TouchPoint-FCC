@@ -369,7 +369,7 @@ def _href(pairs):
 def _styles():
     css = """
 <style>
-.ra-root { max-width: 1100px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: #f5f5f5; box-sizing: border-box; }
+.ra-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: #f5f5f5; box-sizing: border-box; }
 .ra-root * { box-sizing: border-box; }
 .ra-head { background: {{downriver}}; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
 .ra-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }

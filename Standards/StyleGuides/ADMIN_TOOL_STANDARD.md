@@ -24,7 +24,7 @@ The page background is Light Gray. Cards use a `#E4E2D6` border. Inputs use a `#
 
 ## Shell
 
-Root is `rj-root`: max-width 1100px, padding 16px 20px 40px, system font (`-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`), Black Pearl text, `#F5F5F5` background. Every element inside uses `border-box`.
+Root is `rj-root`: max-width 1400px, padding 16px 20px 40px, system font (`-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`), Black Pearl text, `#F5F5F5` background. Every element inside uses `border-box`.
 
 Order on the page:
 

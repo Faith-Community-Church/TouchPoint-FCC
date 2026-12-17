@@ -352,7 +352,7 @@ def _styles():
     css = """
 <style>
 .page-header { display: none !important; }
-.so-root { max-width: 1280px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: {{linen}}; box-sizing: border-box; }
+.so-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: {{linen}}; box-sizing: border-box; }
 .so-root * { box-sizing: border-box; }
 .so-head { background: {{downriver}}; color: #ffffff; border-radius: 12px; padding: 22px 28px; margin-bottom: 16px; }
 .so-head h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; }

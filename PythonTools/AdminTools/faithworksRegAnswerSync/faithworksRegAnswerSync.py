@@ -753,7 +753,7 @@ def _apply(person, questions, current_tags):
 def _styles():
     return """
 <style>
-.fw-root { font-family: Arial, Helvetica, sans-serif; color: #001429; max-width: 1100px; }
+.fw-root { font-family: Arial, Helvetica, sans-serif; color: #001429; max-width: 1400px; }
 .fw-root h1 { color: #012B58; font-size: 22px; margin: 0 0 8px 0; }
 .fw-root h2 { color: #012B58; font-size: 16px; margin: 0 0 8px 0; }
 .fw-root p { margin: 0 0 10px 0; line-height: 1.45; }

@@ -80,7 +80,7 @@ model.Form = _brand_css('.rj-root') + r'''
 <style>
 .preview-note { font: 13px/1.4 -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; background: #fff8e8; color: var(--fcc-black-pearl, #001429); padding: 8px 16px; border-bottom: 1px solid #e4e2d6; margin: 0 0 12px; }
 .preview-note a { color: var(--fcc-black-pearl, #001429); }
-.rj-root { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--fcc-black-pearl, #001429); background: var(--fcc-light-gray, #F5F5F5); box-sizing: border-box; }
+.rj-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--fcc-black-pearl, #001429); background: var(--fcc-light-gray, #F5F5F5); box-sizing: border-box; }
 .rj-root * { box-sizing: border-box; }
 .rj-head { background: var(--fcc-downriver, #012B58); color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
 .rj-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; color: #fff; }

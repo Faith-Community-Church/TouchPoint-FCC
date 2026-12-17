@@ -69,21 +69,21 @@
 }
 
 .fcc-dash {
-  max-width: 1200px;
+  max-width: 1400px;
   padding-top: 20px;
   padding-bottom: 40px;
   background: var(--fcc-white);
 }
 
 .fcc-user {
-  max-width: 720px;
+  max-width: 1400px;
   padding-top: 16px;
   padding-bottom: 48px;
   background: var(--fcc-white);
 }
 
 .fcc-admin {
-  max-width: 1100px;
+  max-width: 1400px;
   padding-top: 16px;
   padding-bottom: 48px;
   background: var(--fcc-light-gray);

@@ -24,7 +24,7 @@ Use `User Tool` or `Admin Tool` on that line.
 
 ## Desktop and phone
 
-Every page is laid out for a laptop and for a phone. The desktop layout is the shell in that category's standard. The phone layout starts at 720px wide and under, the breakpoint Student Ministry Central uses.
+Every page is laid out for a laptop and for a phone. On a desktop, Metric Dashboards, User Tools, and Admin Tools stop at 1400px and stay centered. The phone layout starts at 720px wide and under, the breakpoint Student Ministry Central uses.
 
 On a phone:
 

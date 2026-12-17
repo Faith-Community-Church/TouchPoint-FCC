@@ -707,7 +707,7 @@ def _page(sp, rows, templates, message, emailed_lookup, from_options):
 
     html = ''
     html += '<style>'
-    html += '.bdf-wrap{max-width:1280px;}'
+    html += '.bdf-wrap{max-width:1400px;}'
     html += '.bdf-wrap .filters .form-group{margin-right:12px;margin-bottom:10px;display:inline-block;vertical-align:top;}'
     html += '.bdf-wrap table{margin-top:12px;}'
     html += '.bdf-wrap .text-muted{color:#888;font-size:12px;}'

@@ -775,7 +775,7 @@ def _page(sp, rows, templates, message, emailed_lookup):
 
     html = ''
     html += '<style>'
-    html += '.iro-wrap{max-width:1200px;}'
+    html += '.iro-wrap{max-width:1400px;}'
     html += '.iro-wrap .filters .form-group{margin-right:12px;margin-bottom:10px;display:inline-block;vertical-align:top;}'
     html += '.iro-wrap table{margin-top:12px;}'
     html += '.iro-wrap .text-muted{color:#888;font-size:12px;}'
