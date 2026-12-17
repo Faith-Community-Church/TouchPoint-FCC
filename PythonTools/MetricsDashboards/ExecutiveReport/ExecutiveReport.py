@@ -1,4 +1,7 @@
-#Roles=Access,Admin,Staff,Elders
+#Roles=Access,Admin,Staff,Elders,Finance
+# Category: Metric Dashboard
+# Runtime: Standards/RUNTIME_STANDARD.md
+# Look: Standards/StyleGuides/METRICS_DASHBOARD_STANDARD.md
 # Script: ExecutiveReport.py
 # Purpose: Executive report with two tabs.
 #   Attendance — Average Week at a Glance monthly averages. Each number
@@ -6,9 +9,16 @@
 #   Finance — giving, giving units, and REACH from Contribution.
 #   Budget, expenses, and the building project are entered on Config
 #   because TouchPoint does not store the operating budget.
-#   Config is Admin only.
+#   Config is Admin only. Giving tiles also require the Finance role.
 # Author: Jake Pierson
 # Date: 2026-12-08
+# Updated: 2026-12-17
+#
+# Declares one look: Metrics Dashboard (Student Ministry Central shell).
+# Perf: not measured on fcchudson yet. GET paints the shell and does not
+#   query. Attendance, each finance block, drills, and the config lists
+#   each load on their own POST.
+# SEC-01 roles match the header: Access, Admin, Staff, Elders, Finance.
 #
 # Install: Special Content -> Python Scripts -> name ExecutiveReport
 # Run: /PyScriptForm/ExecutiveReport
@@ -47,6 +57,8 @@ except:
 APP_TITLE = 'Executive Report'
 CONFIG_CONTENT_NAME = 'ExecutiveReportConfig'
 SCRIPT_FALLBACK = 'ExecutiveReport'
+# Same any-of set as the #Roles= line (SEC-01).
+ROLES = ['Access', 'Admin', 'Staff', 'Elders', 'Finance']
 MAX_ROWS = 16
 MAX_IDS = 80
 
@@ -54,17 +66,16 @@ MAX_IDS = 80
 DEFAULT_IN_PERSON_ORG = 35
 DEFAULT_ONLINE_ORG = 466
 
-BRAND = {
-    'black-pearl': '#001429',
-    'downriver': '#012B58',
-    'azure': '#019CFF',
-    'hawkes': '#CCEBFF',
-    'linen': '#F5F4E8',
-    'forest': '#005C3B',
-    'deep-copper': '#801D13',
-    'vermillion': '#E52300',
-    'crusta': '#FF7941',
-}
+# Metrics Dashboard palette. Navy is this standard, not a second FCC navy.
+NAVY = '#14283C'
+WHITE = '#FFFFFF'
+GRAY = '#EEF0F2'
+DARK = '#565E66'
+ARTISAN = '#DD5B58'
+AZURE = '#019CFF'
+FOREST = '#005C3B'
+VERMILLION = '#E52300'
+LINE = '#E2E5E8'
 
 MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 MONTHS_FULL = [
@@ -644,19 +655,21 @@ def _parse_roles(raw):
     return out
 
 
-def _can_view(cfg):
-    if _is_admin():
-        return True
-    for role in _parse_roles((cfg or {}).get('view_roles')):
+def _allowed():
+    """SEC-01: any role on the header line. Checked before queries and writes."""
+    for role in ROLES:
         if _in_role(role):
             return True
     return False
 
 
-def _role_label(cfg):
-    if _is_admin():
-        return 'Admin'
-    for role in _parse_roles((cfg or {}).get('view_roles')):
+def _is_finance():
+    """SEC-04: giving tables require this role by name."""
+    return _in_role('Finance')
+
+
+def _role_label():
+    for role in ROLES:
         if _in_role(role):
             return role
     return 'No access'
@@ -851,7 +864,7 @@ def _content_body_as_text(val):
             return ''
 
 
-def _raw_content_text(name):
+def _raw_content_text(name, allow_sql=False):
     name = _s(name)
     if not name:
         return ''
@@ -861,6 +874,9 @@ def _raw_content_text(name):
             return body
     except:
         pass
+    # PAGE-02: GET does not query. The SQL fallback is for a POST tile only.
+    if not allow_sql:
+        return ''
     sql = """
 SELECT TOP 1 c.Body
 FROM dbo.Content c
@@ -880,9 +896,10 @@ ORDER BY CASE c.TypeID WHEN 1 THEN 0 WHEN 2 THEN 1 ELSE 2 END, c.Id DESC
     return ''
 
 
-def _load_config():
+def _load_config(allow_sql=False):
     cfg = _default_config()
-    raw = _raw_content_text(CONFIG_CONTENT_NAME)
+    raw = _raw_content_text(CONFIG_CONTENT_NAME, allow_sql)
+    cfg['_raw'] = raw
     if not raw:
         return cfg
     parsed = None
@@ -1018,7 +1035,7 @@ def _rows_from_form():
 def _cfg_from_form(cfg):
     rows, notes = _rows_from_form()
     cfg = cfg or _default_config()
-    cfg['view_roles'] = _s(_form_val('view_roles'))
+    # The header line is the gate. Saving the form does not change who can open it.
     cfg['skip_dates'] = _s(_form_val('skip_dates'))
     cfg['rows'] = rows
     cfg['finance'] = _finance_from_form()
@@ -1696,17 +1713,19 @@ def _signed(n, pct=False):
     if pct:
         text = _fmt_pct(n)
         raw = float(n)
+        up, down = 'census-pct-up', 'census-pct-down'
     else:
         num = int(n)
         text = _fmt_int(num)
         if num > 0:
             text = '+' + text
         raw = num
+        up, down = 'delta-up', 'delta-down'
     if raw > 0:
-        return '<span class="er-up">' + text + '</span>'
+        return '<span class="' + up + '">' + text + '</span>'
     if raw < 0:
-        return '<span class="er-down">' + text + '</span>'
-    return '<span class="er-flat">' + text + '</span>'
+        return '<span class="' + down + '">' + text + '</span>'
+    return '<span class="delta-flat">' + text + '</span>'
 
 
 def _href_report(year, month):
@@ -1719,6 +1738,7 @@ def _href_drill(row_key, year, month, which):
         + '?view=drill&amp;row=' + _url_enc(row_key)
         + '&amp;month=' + _month_key(year, month)
         + '&amp;which=' + which
+        + '#drill-list'
     )
 
 
@@ -1824,7 +1844,7 @@ def _toolbar(view, cfg, year, month, can_admin):
     html += _tab_link(_href_tab('finance', year, month), 'Finance', view in ('finance', 'fdrill'))
     html += '</div>'
     html += '<div class="er-tools-right">'
-    html += '<span class="er-pill">' + _html(_role_label(cfg)) + '</span>'
+    html += '<span class="role-pill">' + _html(_role_label()) + '</span>'
     if can_admin:
         html += _tab_link(_href_config(), 'Config', view == 'config')
     if view == 'config':
@@ -2205,7 +2225,6 @@ def _used_text(used, scope, item_id):
 
 
 def _view_config(cfg, qtext):
-    used = _used_by(cfg)
     html = '<header class="er-title"><h1>Config</h1>'
     html += '<p>Admin only. Saved as Special Content text <code>' + _html(CONFIG_CONTENT_NAME) + '</code>.</p></header>'
     html += '<div class="er-card"><h2>What to connect</h2>'
@@ -2230,8 +2249,8 @@ def _view_config(cfg, qtext):
     html += '<form method="post" action="' + _script_path() + '" class="er-form">'
     html += '<input type="hidden" name="view" value="config" />'
     html += '<div class="er-card"><h2>Who can open the report</h2>'
-    html += '<label>Roles besides Admin <input type="text" name="view_roles" value="' + _html(cfg.get('view_roles')) + '" /></label>'
-    html += '<p class="er-lead">Comma-separated. Admin always can. People still need Access, Admin, Staff, or Elders on the first line of the script, or the script will not open for them.</p>'
+    html += '<p class="er-lead">The first line of the script is the gate: Access, Admin, Staff, Elders, or Finance. '
+    html += 'Giving numbers also require Finance. Config is Admin only.</p>'
     html += '<label>Sundays to skip <input type="text" name="skip_dates" value="' + _html(cfg.get('skip_dates')) + '" placeholder="11/23/2026, 12/25/2026" /></label>'
     html += '<p class="er-lead">Any date snaps to that week&#8217;s Sunday and is left out of the average. Same idea as Skip Dates on Average Week at a Glance.</p></div>'
     html += '<div class="er-card"><h2>Rows</h2>'
@@ -2270,43 +2289,52 @@ def _view_config(cfg, qtext):
     html += '<form method="get" action="' + _script_path() + '" class="er-finder">'
     html += '<input type="hidden" name="view" value="config" />'
     html += '<input type="search" name="q" value="' + _html(qtext) + '" placeholder="Faith Kids, Awana, or 35" />'
-    html += '<button type="submit" class="er-btn">Find</button></form>'
+    html += '<button type="submit" class="btn-primary">Find</button></form>'
     if qtext:
-        found = _search(qtext)
-        if not found and not _WARNINGS:
-            html += '<p class="er-lead">Nothing matched.</p>'
-        elif found:
-            html += _result_table(found, used)
+        html += '<div id="er-config-search" class="er-tile" data-tile="config_search" data-q="' + _html(qtext) + '">'
+        html += '<p class="empty-state">Loading…</p></div>'
     html += '</div>'
 
-    html += '<div class="er-card"><h2>Already on Average Week at a Glance</h2>'
-    html += '<p class="er-lead">Program report group is set, and the division report line is 0 or higher. '
-    html += 'Meetings are a count of MaxCount &gt; 0 over the last 15 months. '
-    html += 'Hour window is the program start and end, measured from Sunday at midnight.</p>'
+    html += '<div id="er-config-catalog" class="er-tile" data-tile="config_catalog"><p class="empty-state">Loading the glance list…</p></div>'
+    html += _raw_config_block(CONFIG_CONTENT_NAME, (cfg or {}).get('_raw') or '')
+    return html
+
+
+def _config_search_html(cfg, qtext):
+    used = _used_by(cfg)
+    found = _search(qtext)
+    if not found:
+        return '<p class="empty-state">Nothing matched.</p>'
+    return _result_table(found, used)
+
+
+def _config_catalog_html(cfg):
+    used = _used_by(cfg)
+    html = '<div class="vbs-card"><h3>Already on Average Week at a Glance</h3>'
+    html += '<p class="meta-line">Program report group is set, and the division report line is 0 or higher. '
+    html += 'Meetings are a count of MaxCount &gt; 0 over the last 15 months.</p>'
     catalog = _catalog()
     if not catalog:
-        html += '<p class="er-lead">No divisions are on the glance report. Set a Report Group on the program and a Report Line on the division, or pin involvement ids on the rows above.</p>'
-    else:
-        since = _today() - datetime.timedelta(days=450)
-        org_counts, meet_counts = _div_stats(since)
-        html += '<div class="er-table-wrap"><table class="er-detail"><thead><tr>'
-        html += '<th>Program</th><th>Division</th><th>Report line</th><th>Report group</th>'
-        html += '<th>Hour window</th><th>Involvements</th><th>Meetings</th><th>Used by</th>'
-        html += '</tr></thead><tbody>'
-        for item in catalog:
-            html += '<tr>'
-            html += '<td>' + _html(item.get('prog_name')) + ' <span class="er-id">#' + str(item.get('prog_id')) + '</span></td>'
-            html += '<td>' + _html(item.get('div_name')) + ' <span class="er-id">#' + str(item.get('div_id')) + '</span></td>'
-            html += '<td class="er-num">' + str(item.get('report_line')) + '</td>'
-            html += '<td>' + _html(item.get('rpt_group')) + '</td>'
-            html += '<td>' + _html(_window_label(item.get('start_h'), item.get('end_h'))) + '</td>'
-            html += '<td class="er-num">' + str(org_counts.get(item.get('div_id'), 0)) + '</td>'
-            html += '<td class="er-num">' + str(meet_counts.get(item.get('div_id'), 0)) + '</td>'
-            html += '<td>' + _html(_used_text(used, 'divisions', item.get('div_id'))) + '</td>'
-            html += '</tr>'
-        html += '</tbody></table></div>'
-    html += '</div>'
-    html += _raw_config_block(CONFIG_CONTENT_NAME, _raw_content_text(CONFIG_CONTENT_NAME))
+        html += '<p class="empty-state">No divisions are on the glance report. Set a Report Group on the program and a Report Line on the division, or pin involvement ids on the rows above.</p></div>'
+        return html
+    since = _today() - datetime.timedelta(days=450)
+    org_counts, meet_counts = _div_stats(since)
+    html += '<div class="table-scroll"><table class="er-detail people-table"><thead><tr>'
+    html += '<th>Program</th><th>Division</th><th>Report line</th><th>Report group</th>'
+    html += '<th>Hour window</th><th>Involvements</th><th>Meetings</th><th>Used by</th>'
+    html += '</tr></thead><tbody>'
+    for item in catalog:
+        html += '<tr>'
+        html += '<td>' + _html(item.get('prog_name')) + ' <span class="er-id">#' + str(item.get('prog_id')) + '</span></td>'
+        html += '<td>' + _html(item.get('div_name')) + ' <span class="er-id">#' + str(item.get('div_id')) + '</span></td>'
+        html += '<td class="er-num">' + str(item.get('report_line')) + '</td>'
+        html += '<td>' + _html(item.get('rpt_group')) + '</td>'
+        html += '<td>' + _html(_window_label(item.get('start_h'), item.get('end_h'))) + '</td>'
+        html += '<td class="er-num">' + str(org_counts.get(item.get('div_id'), 0)) + '</td>'
+        html += '<td class="er-num">' + str(meet_counts.get(item.get('div_id'), 0)) + '</td>'
+        html += '<td>' + _html(_used_text(used, 'divisions', item.get('div_id'))) + '</td>'
+        html += '</tr>'
+    html += '</tbody></table></div></div>'
     return html
 
 
@@ -2872,23 +2900,45 @@ def _window_amount(monthly, start, end):
     return total
 
 
-def _finance_bundle(cfg, year, month):
+def _wants(parts, name):
+    text = _s(parts) or 'all'
+    if text == 'all':
+        return True
+    for bit in text.split(','):
+        if bit.strip() == name:
+            return True
+    return False
+
+
+def _finance_bundle(cfg, year, month, parts='all'):
+    """One tile asks for the statements that block needs. parts is a comma list."""
     fin = _normalize_finance((cfg or {}).get('finance'))
     general, operating, reach = _resolved_funds(cfg)
     start_month = fin.get('fy_start_month')
     span_start, span_end = _fy_window(year, month, start_month, 2)
     cur_start, cur_end = _fy_window(year, month, start_month, 0)
-    general_m = _monthly_totals(general, span_start, cur_end)
-    if _same_ids(operating, general):
-        operating_m = general_m
-    else:
-        operating_m = _monthly_totals(operating, span_start, cur_end)
-    reach_m = _monthly_totals(reach, span_start, cur_end)
-    new_map = _new_giver_map(general, span_start, cur_end) if general else None
-    cancel_map = _cancelled_map(general, span_start, cur_end) if general else None
+    same = _same_ids(operating, general)
+    general_m = None
+    operating_m = None
+    reach_m = None
+    if general and (_wants(parts, 'general') or (_wants(parts, 'ops') and same)):
+        general_m = _monthly_totals(general, span_start, cur_end)
+    if _wants(parts, 'ops'):
+        if same:
+            operating_m = general_m
+        elif operating:
+            operating_m = _monthly_totals(operating, span_start, cur_end)
+    if _wants(parts, 'reach_m') and reach:
+        reach_m = _monthly_totals(reach, span_start, cur_end)
+    new_map = _new_giver_map(general, span_start, cur_end) if general and _wants(parts, 'new') else None
+    cancel_map = _cancelled_map(general, span_start, cur_end) if general and _wants(parts, 'cancel') else None
     campaign_start = _parse_date_only(fin.get('campaign_start'))
-    campaign = _campaign_total(reach, cur_end, campaign_start) if reach else None
-    names = _fund_names(general + operating + reach)
+    campaign = None
+    if reach and _wants(parts, 'campaign'):
+        campaign = _campaign_total(reach, cur_end, campaign_start)
+    names = {}
+    if _wants(parts, 'names'):
+        names = _fund_names(general + operating + reach)
     expenses, bad_lines = _parse_expenses(fin.get('expense_lines'))
     for line in bad_lines:
         _note('Expense line not understood: ' + line)
@@ -2921,6 +2971,7 @@ def _fin_href(metric, year, month, which):
         + '?view=fdrill&amp;metric=' + metric
         + '&amp;month=' + _month_key(year, month)
         + '&amp;which=' + which
+        + '#drill-list'
     )
 
 
@@ -2970,7 +3021,7 @@ def _td_money(amount, href, known):
         return '<td class="er-num">' + _na() + '</td>'
     text = _fmt_money(amount)
     if amount < 0:
-        text = '<span class="er-down">' + text + '</span>'
+        text = '<span class="delta-down">' + text + '</span>'
     if href:
         text = '<a href="' + href + '">' + text + '</a>'
     return '<td class="er-num">' + text + '</td>'
@@ -2992,17 +3043,17 @@ def _td_plain_money(amount, known, tone='delta'):
     text = _fmt_money(amount)
     if tone == 'gap':
         if amount > 0:
-            text = '<span class="er-down">' + text + '</span>'
+            text = '<span class="delta-down">' + text + '</span>'
         elif amount < 0:
-            text = '<span class="er-up">' + text + '</span>'
+            text = '<span class="delta-up">' + text + '</span>'
     elif tone == 'deficit':
         if amount < 0:
-            text = '<span class="er-down">' + text + '</span>'
+            text = '<span class="delta-down">' + text + '</span>'
     else:
         if amount < 0:
-            text = '<span class="er-down">' + text + '</span>'
+            text = '<span class="delta-down">' + text + '</span>'
         elif amount > 0:
-            text = '<span class="er-up">' + text + '</span>'
+            text = '<span class="delta-up">' + text + '</span>'
     return '<td class="er-num">' + text + '</td>'
 
 
@@ -3011,9 +3062,9 @@ def _td_plain_count(n, known):
         return '<td class="er-num">' + _na() + '</td>'
     text = _fmt_int(int(n))
     if n < 0:
-        text = '<span class="er-down">' + text + '</span>'
+        text = '<span class="delta-down">' + text + '</span>'
     elif n > 0:
-        text = '<span class="er-up">' + text + '</span>'
+        text = '<span class="delta-up">' + text + '</span>'
     return '<td class="er-num">' + text + '</td>'
 
 
@@ -3044,9 +3095,9 @@ def _td_pct_change(cur, base):
     pct = 100.0 * (cur_f - base_f) / base_f
     text = _fmt_pct2(pct)
     if pct < 0:
-        text = '<span class="er-down">' + text + '</span>'
+        text = '<span class="census-pct-down">' + text + '</span>'
     elif pct > 0:
-        text = '<span class="er-up">' + text + '</span>'
+        text = '<span class="census-pct-up">' + text + '</span>'
     return '<td class="er-num">' + text + '</td>'
 
 
@@ -3086,8 +3137,6 @@ def _person_link(pid, name):
 
 def _finance_config_html(cfg):
     fin = _normalize_finance((cfg or {}).get('finance'))
-    general, operating, reach = _resolved_funds(cfg)
-    names = _fund_names(general + operating + reach)
     html = '<div class="er-card"><h2>Finance</h2>'
     html += '<p>General giving reads the fund set, plus any extra fund ids. '
     html += 'All operating income is those funds plus the extra operating ids. '
@@ -3112,9 +3161,7 @@ def _finance_config_html(cfg):
     html += '<label>Extra operating fund ids <input type="text" name="fin_operating_fund_ids" value="' + _html(fin.get('operating_fund_ids')) + '" placeholder="funds in operating income beyond general giving" /></label>'
     html += '<label>REACH fund ids <input type="text" name="fin_reach_fund_ids" value="' + _html(fin.get('reach_fund_ids')) + '" /></label>'
     html += '<label>Campaign start <input type="text" name="fin_campaign_start" value="' + _html(fin.get('campaign_start')) + '" placeholder="blank = all gifts to the REACH funds" /></label>'
-    html += '<p class="er-lead">Resolved now. General: ' + _html(_fund_phrase(general, names))
-    html += '. Operating: ' + _html(_fund_phrase(operating, names))
-    html += '. REACH: ' + _html(_fund_phrase(reach, names)) + '.</p>'
+    html += '<div id="er-resolved-funds" class="er-tile" data-tile="config_funds"><p class="empty-state">Loading funds…</p></div>'
     html += '<label>Monthly budgeted income <input type="text" name="fin_monthly_budget_income" value="' + _html(fin.get('monthly_budget_income')) + '" /></label>'
     html += '<label>Monthly budgeted expenses <input type="text" name="fin_monthly_budget_expense" value="' + _html(fin.get('monthly_budget_expense')) + '" /></label>'
     html += '<label>Actual operating expenses, one month per line'
@@ -3137,8 +3184,14 @@ def _finance_config_html(cfg):
     return html
 
 
-def _view_finance(cfg, year, month, can_admin):
-    bundle = _finance_bundle(cfg, year, month)
+def _view_finance(cfg, year, month, can_admin, section='all'):
+    part_map = {
+        'budget': 'ops,reach_m,names',
+        'reach': 'reach_m,campaign,names',
+        'units': 'general,new,cancel,names',
+        'trends': 'general,reach_m,names',
+    }
+    bundle = _finance_bundle(cfg, year, month, part_map.get(section, 'all'))
     fin = bundle['fin']
     start_month = fin.get('fy_start_month')
     elapsed = _months_elapsed(year, month, start_month)
@@ -3153,64 +3206,70 @@ def _view_finance(cfg, year, month, can_admin):
     exp_month, miss_month = _expense_window(bundle['expenses'], first, nxt)
     fy_first, fy_end = _fy_window(year, month, start_month, 0)
     exp_ytd, miss_ytd = _expense_window(bundle['expenses'], fy_first, fy_end)
-    if miss_ytd:
-        labels = []
-        for yy, mm in miss_ytd:
-            labels.append(_mon_yy(yy, mm))
-            if len(labels) >= 8:
-                break
-        _note(
-            'Fiscal year-to-date expenses stay blank until every month so far has a line on Config. Still needed: '
-            + ', '.join(labels) + '.'
-        )
     op = bundle['operating']
-    gen = bundle['general']
     reach = bundle['reach']
     op_now = _month_amount(op, year, month)
     prev_y, prev_m = _add_months(year, month, -1)
     ly_y, ly_m = _add_months(year, month, -12)
     lly_y, lly_m = _add_months(year, month, -24)
     reach_now = _month_amount(reach, year, month)
-    html = '<header class="er-title"><h1>EXECUTIVE REPORT</h1>'
-    html += '<p>Financial Report for ' + _html(_full_month(year, month)) + '</p></header>'
-    today = _today()
-    if (year, month) == (today.year, today.month):
-        html += '<p class="er-lead">' + _html(_full_month(year, month)) + ' is still in progress.</p>'
-    if not bundle['general_ids']:
-        html += '<p class="er-lead">General giving has no funds yet.'
-        if can_admin:
-            html += ' <a href="' + _href_config() + '">Set the fund set on Config</a>.'
+    show_all = section == 'all'
+    html = ''
+    if show_all or section == 'budget':
+        if miss_ytd:
+            labels = []
+            for yy, mm in miss_ytd:
+                labels.append(_mon_yy(yy, mm))
+                if len(labels) >= 8:
+                    break
+            _note(
+                'Fiscal year-to-date expenses stay blank until every month so far has a line on Config. Still needed: '
+                + ', '.join(labels) + '.'
+            )
+        html += '<div class="cover-head cover-head-center"><h2>Financial Report for '
+        html += _html(_full_month(year, month)) + '</h2>'
+        html += '<p class="meta-line">Recorded gifts. Budget and expenses come from Config.</p></div>'
+        today = _today()
+        if (year, month) == (today.year, today.month):
+            html += '<p class="meta-line">' + _html(_full_month(year, month)) + ' is still in progress.</p>'
+        if not bundle['general_ids']:
+            html += '<p class="meta-line">General giving has no funds yet.'
+            if can_admin:
+                html += ' <a href="' + _href_config() + '">Set the fund set on Config</a>.'
+            html += '</p>'
+        html += _budget_table(
+            'Budget and expenses — current month',
+            op_now, exp_month, month_budget_income, month_budget_expense, reach_now,
+            _fin_href('reach', year, month, 'current') if bundle['reach_ids'] else '',
+            _fin_href('operating', year, month, 'current') if bundle['operating_ids'] else '',
+        )
+        html += _budget_table(
+            'Fiscal YTD — ' + _fy_label(sy) + ' through ' + _full_month(year, month),
+            _window_amount(op, fy_first, fy_end),
+            exp_ytd, ytd_budget_income, ytd_budget_expense, None, '',
+            _fin_href('operating', year, month, 'fy') if bundle['operating_ids'] else '',
+        )
+    if show_all or section == 'reach':
+        html += _reach_summary_html(bundle, year, month, fy_first, fy_end, can_admin)
+    if show_all or section == 'units':
+        html += _giving_units_html(bundle, year, month, prev_y, prev_m, ly_y, ly_m, lly_y, lly_m)
+    if show_all or section == 'trends':
+        html += _giving_trends_html(
+            bundle, year, month, prev_y, prev_m, ly_y, ly_m, lly_y, lly_m, sy, start_month,
+        )
+        html += '<p class="er-foot">Income, giving units, and REACH gifts are recorded contributions '
+        html += '(status recorded, excluding returned, reversed, pledge, and non-contribution). '
+        html += 'A giving unit is a distinct person, using soft credit when it is set. '
+        html += 'A new giving unit is someone whose first gift to the general funds falls in that month. '
+        html += 'Cancelled recurring giving is a schedule whose end date falls in that month. '
+        html += 'The amount is the estimated monthly income (weekly times 52/12, and so on). '
+        html += 'General funds: ' + _html(_fund_phrase(bundle['general_ids'], bundle['names']))
+        html += '. Operating funds: ' + _html(_fund_phrase(bundle['operating_ids'], bundle['names']))
+        html += '. REACH funds: ' + _html(_fund_phrase(bundle['reach_ids'], bundle['names'])) + '.'
+        if _same_ids(bundle['general_ids'], bundle['operating_ids']):
+            html += ' Operating income and general giving match until extra operating fund ids are added on Config.'
+        html += ' Year-to-date budget is the monthly budget times the months elapsed in the fiscal year.'
         html += '</p>'
-    html += _budget_table(
-        'Budget and expenses — current month',
-        op_now, exp_month, month_budget_income, month_budget_expense, reach_now,
-        _fin_href('reach', year, month, 'current') if bundle['reach_ids'] else '',
-        _fin_href('operating', year, month, 'current') if bundle['operating_ids'] else '',
-    )
-    html += _budget_table(
-        'Fiscal YTD — ' + _fy_label(sy) + ' through ' + _full_month(year, month),
-        _window_amount(op, fy_first, fy_end),
-        exp_ytd, ytd_budget_income, ytd_budget_expense, None, '',
-        _fin_href('operating', year, month, 'fy') if bundle['operating_ids'] else '',
-    )
-    html += _reach_summary_html(bundle, year, month, fy_first, fy_end, can_admin)
-    html += _giving_units_html(bundle, year, month, prev_y, prev_m, ly_y, ly_m, lly_y, lly_m)
-    html += _giving_trends_html(
-        bundle, year, month, prev_y, prev_m, ly_y, ly_m, lly_y, lly_m, sy, start_month,
-    )
-    html += '<p class="er-foot">Income, giving units, and REACH gifts are recorded contributions '
-    html += '(status recorded, excluding returned, reversed, pledge, and non-contribution). '
-    html += 'A giving unit is a distinct person, using soft credit when it is set. '
-    html += 'A new giving unit is someone whose first gift to the general funds falls in that month. '
-    html += 'Cancelled recurring giving is a schedule whose end date falls in that month. '
-    html += 'The amount is the estimated monthly income (weekly times 52/12, and so on). '
-    html += 'General funds: ' + _html(_fund_phrase(bundle['general_ids'], bundle['names']))
-    html += '. Operating funds: ' + _html(_fund_phrase(bundle['operating_ids'], bundle['names']))
-    html += '. REACH funds: ' + _html(_fund_phrase(bundle['reach_ids'], bundle['names'])) + '.'
-    if _same_ids(bundle['general_ids'], bundle['operating_ids']):
-        html += ' Operating income and general giving match until extra operating fund ids are added on Config.'
-    html += ' Year-to-date budget is the monthly budget times the months elapsed in the fiscal year.'
-    html += '</p>'
     return html
 
 
@@ -3561,7 +3620,16 @@ def _view_fdrill(cfg, year, month, can_admin):
     if metric not in FIN_METRICS:
         metric = 'general'
     which = _s(_form_val('which')) or 'current'
-    bundle = _finance_bundle(cfg, year, month)
+    parts = 'names'
+    if metric == 'cancel':
+        parts = 'cancel,names'
+    elif metric == 'operating':
+        parts = 'ops,names'
+    elif metric == 'reach':
+        parts = 'reach_m,names'
+    elif metric == 'general':
+        parts = 'general,names'
+    bundle = _finance_bundle(cfg, year, month, parts)
     fin = bundle['fin']
     start, end, title = _which_window(fin, year, month, which)
     labels = {
@@ -3635,8 +3703,24 @@ def _view_fdrill(cfg, year, month, can_admin):
     return html
 
 
+def _list_actions(rows, id_key, label, suggest):
+    ids = []
+    for row in rows or []:
+        n = _i(row.get(id_key))
+        if n > 0:
+            ids.append(str(n))
+    html = '<div class="list-actions"><p><strong>' + str(len(rows or [])) + '</strong> '
+    html += _html(label) + ' — click a header to sort</p>'
+    if ids:
+        html += '<button type="button" class="btn-tag-add" data-people-ids="' + ','.join(ids) + '" '
+        html += 'data-tag-suggest="' + _html(suggest) + '">Add to Tag</button>'
+    html += '</div>'
+    return html
+
+
 def _people_table_units(people):
-    html = '<div class="er-table-wrap"><table class="er-detail"><thead><tr>'
+    html = _list_actions(people, 'people_id', 'people', 'Executive Report')
+    html += '<div class="table-scroll"><table class="er-detail people-table"><thead><tr>'
     html += '<th>Person</th><th>Gifts</th><th>Amount</th></tr></thead><tbody>'
     if not people:
         html += '<tr><td colspan="3">No people in this window.</td></tr>'
@@ -3649,8 +3733,9 @@ def _people_table_units(people):
 
 
 def _people_table_new(people):
-    html = '<p class="er-lead">First recorded gift to the general funds falls in this window.</p>'
-    html += '<div class="er-table-wrap"><table class="er-detail"><thead><tr>'
+    html = '<p class="meta-line">First recorded gift to the general funds falls in this window.</p>'
+    html += _list_actions(people, 'people_id', 'people', 'New giving units')
+    html += '<div class="table-scroll"><table class="er-detail people-table"><thead><tr>'
     html += '<th>Person</th><th>First gift</th><th>Amount in the window</th></tr></thead><tbody>'
     if not people:
         html += '<tr><td colspan="3">No new giving units in this window.</td></tr>'
@@ -3683,7 +3768,8 @@ def _cancel_drill(bundle, start, end):
         total += float(row.get('monthly') or 0)
     html += '<div class="er-stats"><div><span>Schedules</span><strong>' + str(len(rows)) + '</strong></div>'
     html += '<div><span>Estimated monthly</span><strong>' + _fmt_money(total) + '</strong></div></div>'
-    html += '<div class="er-table-wrap"><table class="er-detail"><thead><tr>'
+    html += _list_actions(rows, 'people_id', 'schedules', 'Cancelled recurring')
+    html += '<div class="table-scroll"><table class="er-detail people-table"><thead><tr>'
     html += '<th>Person</th><th>Funds</th><th>Frequency</th><th>End date</th><th>Est. monthly</th></tr></thead><tbody>'
     if not rows:
         html += '<tr><td colspan="5">No schedules end in this window.</td></tr>'
@@ -3698,16 +3784,76 @@ def _cancel_drill(bundle, start, end):
 
 
 def _css():
-    ink = BRAND['black-pearl']
-    navy = BRAND['downriver']
-    azure = BRAND['azure']
-    hawkes = BRAND['hawkes']
-    linen = BRAND['linen']
-    forest = BRAND['forest']
-    vermillion = BRAND['vermillion']
-    crusta = BRAND['crusta']
+    # Metrics Dashboard palette. Navy and Artisan are that standard.
+    ink = NAVY
+    navy = NAVY
+    azure = NAVY
+    hawkes = GRAY
+    linen = WHITE
+    forest = FOREST
+    vermillion = VERMILLION
+    crusta = ARTISAN
     return (
-        '.er{max-width:1200px;margin:0 auto;padding:20px 16px 40px;'
+        '.sm-root{display:block!important;max-width:1400px;margin:0 auto;padding:20px;'
+        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
+        'background:#FFFFFF!important;color:#14283C!important}'
+        '.sm-root .dashboard-header{background:#14283C;color:#FFFFFF!important;padding:18px 24px 16px;'
+        'border-radius:12px;margin:0 auto 12px;box-shadow:0 4px 15px rgba(20,40,60,.25);'
+        'text-align:center;max-width:960px}'
+        '.sm-root .dashboard-header h1{margin:0;font-size:18px;font-weight:600;color:#FFFFFF!important;'
+        'letter-spacing:0}'
+        '.hdr-actions{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap}'
+        '.role-pill{display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;'
+        'background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.35);color:#FFFFFF}'
+        '.btn-refresh{display:inline-block;padding:4px 12px;border-radius:12px;font-size:12px;font-weight:700;'
+        'background:#FFFFFF;color:#14283C!important;text-decoration:none!important}'
+        '.dash-nav{text-align:center;margin:0 0 14px;background:#FFFFFF;border:1px solid #EEF0F2;'
+        'border-radius:10px;padding:8px 10px;position:relative}'
+        '.dash-nav-caret{position:absolute;top:4px;right:6px;width:24px;height:24px;padding:0;'
+        'display:inline-flex;align-items:center;justify-content:center;border:1px solid #14283C;'
+        'background:#FFFFFF;border-radius:4px;color:#14283C;cursor:pointer}'
+        '.dash-nav.is-collapsed .dash-nav-body{display:none!important}'
+        '.dash-nav-segment{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 6px}'
+        '.sm-root .dash-tab{display:inline-block;border:1px solid #EEF0F2;background:#FFFFFF;'
+        'color:#14283C!important;padding:4px 10px;border-radius:6px;font-weight:600;font-size:12px;'
+        'text-decoration:none!important;margin:1px 2px}'
+        '.sm-root .dash-tab.active{border-color:#14283C;background:#14283C;color:#FFFFFF!important}'
+        '.cover-head-center,.cover-head-center h2,.cover-head-center .meta-line{text-align:center}'
+        '.sm-root .cover-head h2,.sm-root .er-title h1{margin:8px 0 4px;color:#14283C;font-weight:400;'
+        'font-size:28px;letter-spacing:0}'
+        '.meta-line,.sm-root .er-title p{color:#14283C;opacity:.7;font-size:13px;font-weight:400;margin:4px 0 10px}'
+        '.vbs-card,.er-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:12px;padding:16px;'
+        'margin:0 0 16px}'
+        '.vbs-card h3,.er-card h2,.sm-root h3{margin:0 0 8px;color:#14283C;font-size:18px;font-weight:600}'
+        '.info-banner,.er-banner{background:#EEF0F2;border:1px solid #E2E5E8;color:#14283C;padding:10px 12px;'
+        'border-radius:8px;margin:0 0 12px}'
+        '.info-banner.danger,.er-banner-bad{background:#FFFFFF;border:1px solid #DD5B58;color:#DD5B58}'
+        '.sm-root .btn-primary,.er-btn{border:none;border-radius:8px;padding:8px 14px;font-weight:700;'
+        'cursor:pointer;font-size:13px;background:#14283C;color:#FFFFFF!important}'
+        '.er-btn-quiet,.btn-secondary{background:#FFFFFF;color:#14283C!important;border:1px solid #E2E5E8}'
+        '.btn-tag-add{background:#EEF0F2;color:#14283C!important;border:none;border-radius:8px;'
+        'padding:8px 14px;font-weight:700;font-size:13px;cursor:pointer}'
+        '.list-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}'
+        '.list-actions p{margin:0}'
+        '.table-scroll,.er-table-wrap{overflow-x:auto}'
+        '.people-table th,.er-detail thead th{cursor:pointer}'
+        '.delta-up{color:#14283C}'
+        '.delta-down{color:#DD5B58}'
+        '.delta-flat{color:#14283C;opacity:.7}'
+        '.census-pct-up{color:#005C3B}'
+        '.census-pct-down{color:#E52300}'
+        '.empty-state{padding:16px;color:#14283C;opacity:.65;text-align:center}'
+        '.tag-modal-overlay{display:none;position:fixed;inset:0;background:rgba(20,40,60,.45);'
+        'align-items:center;justify-content:center;z-index:20}'
+        '.tag-modal-overlay.visible{display:flex}'
+        '.tag-modal{background:#FFFFFF;border-radius:12px;max-width:420px;width:calc(100% - 32px);'
+        'overflow:hidden}'
+        '.tag-modal h3{margin:0;padding:12px 14px;background:#14283C;color:#FFFFFF;font-size:16px}'
+        '.tag-modal .tag-body{padding:14px}'
+        '.tag-modal label{display:block;font-size:13px;font-weight:700;color:#14283C;margin:0 0 8px}'
+        '.tag-modal input[type=text]{display:block;width:100%;box-sizing:border-box;margin-top:4px;'
+        'padding:8px 10px;border:1px solid #E2E5E8;border-radius:8px;font:inherit}'
+        '.er{max-width:1400px;margin:0 auto;padding:0 0 40px;'
         'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
         'color:' + ink + ';background:#fff}'
         '.er-title{text-align:center;margin:0 0 12px}'
@@ -3743,7 +3889,7 @@ def _css():
         '.er-grid thead tr:nth-child(2) th,.er-grid thead tr:only-child th{background:' + hawkes + ';color:' + navy + ';font-size:13px}'
         '.er-corner{background:' + hawkes + '}'
         '.er-label{text-align:left;background:' + hawkes + ';color:' + navy + ';font-weight:700;white-space:nowrap}'
-        '.er-need{display:block;font-weight:600;font-size:11px;color:' + BRAND['deep-copper'] + '}'
+        '.er-need{display:block;font-weight:600;font-size:11px;color:' + ARTISAN + '}'
         '.er-num{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}'
         '.er-form textarea{display:block;width:100%;max-width:520px;min-height:88px;margin-top:4px;'
         'font:inherit;font-weight:400;padding:6px 8px;border:1px solid ' + navy + ';border-radius:6px;color:' + ink + '}'
@@ -3756,7 +3902,7 @@ def _css():
         '.er-num a:hover{text-decoration:underline}'
         '.er-empty{background:' + linen + '}'
         '.er-up{color:' + forest + '}'
-        '.er-down{color:' + vermillion + '}'
+        '.er-down{color:' + ARTISAN + '}'
         '.er-flat{color:' + ink + '}'
         '.er-na{color:' + navy + ';font-weight:600}'
         '.er-card{background:' + linen + ';border-radius:10px;padding:14px 16px;margin:0 0 14px}'
@@ -3786,39 +3932,409 @@ def _css():
         '.er-back{margin:0 0 8px}'
         '.er-back a{color:' + azure + ';font-weight:700;text-decoration:none}'
         '.er code{background:#fff;padding:1px 4px}'
-        '@media print{.er-tools,.er-btn,.er-back{display:none!important}.er{max-width:none}}'
+        '.er-grp-m{background:#EEF0F2;color:#14283C}'
+        '.er-num a,.er-foot a,.er-lead a,.er-back a{color:#14283C!important;font-weight:600}'
+        '@media (max-width:720px){'
+        '.sm-root{padding:10px}'
+        '.sm-root .dashboard-header{padding:14px 12px;max-width:100%}'
+        '.sm-root .dashboard-header h1{font-size:15px}'
+        '.sm-root .cover-head h2,.sm-root .er-title h1{font-size:22px}'
+        '.dash-nav{padding:36px 8px 10px}'
+        '.er-split,.er-stats{grid-template-columns:1fr}'
+        '.er-form input[type=text],.er-finder input,.sm-root .btn-primary{width:100%;max-width:none;box-sizing:border-box}'
+        '.list-actions,.er-tools{flex-direction:column;align-items:stretch}'
+        '.people-table,.er-detail{font-size:12px}'
+        '}'
+        '@media print{.dash-nav,.er-btn,.btn-refresh,.er-back{display:none!important}.sm-root{max-width:none}}'
     )
 
 
-def _page(view, cfg, msg, year, month, can_admin, can_view, qtext):
+def _tile_box(box_id, tile, year, month, extra=''):
+    return (
+        '<div id="' + box_id + '" class="er-tile" data-tile="' + tile + '" data-month="'
+        + _month_key(year, month) + '"' + extra + '><p class="empty-state">Loading…</p></div>'
+    )
+
+
+def _shell_body(view, cfg, year, month, qtext):
+    """GET body. Placeholders only. The script fills each box with its own POST."""
+    if view == 'config':
+        return _view_config(cfg, qtext)
+    if view == 'drill':
+        extra = ' data-row="' + _html(_form_val('row')) + '" data-which="' + _html(_form_val('which') or 'current') + '"'
+        return _tile_box('drill-list', 'adrill', year, month, extra)
+    if view == 'fdrill':
+        if not _is_finance():
+            return '<div class="info-banner danger">Giving is limited to the Finance role.</div>'
+        extra = ' data-metric="' + _html(_form_val('metric') or 'general') + '" data-which="' + _html(_form_val('which') or 'current') + '"'
+        return _tile_box('drill-list', 'fdrill', year, month, extra)
+    if view == 'finance':
+        if not _is_finance():
+            return '<div class="info-banner danger">Giving is limited to the Finance role.</div>'
+        return (
+            _tile_box('er-fin-budget', 'fin_budget', year, month)
+            + _tile_box('er-fin-reach', 'fin_reach', year, month)
+            + _tile_box('er-fin-units', 'fin_units', year, month)
+            + _tile_box('er-fin-trends', 'fin_trends', year, month)
+        )
+    return _tile_box('er-attendance', 'attendance', year, month)
+
+
+def _tag_modal():
+    return (
+        '<div class="tag-modal-overlay" id="tag-modal-overlay">'
+        '<div class="tag-modal" role="dialog" aria-labelledby="tag-modal-title">'
+        '<h3 id="tag-modal-title">Add to Tag</h3>'
+        '<div class="tag-body">'
+        '<p id="tag-modal-count" class="meta-line"></p>'
+        '<label>Tag name <input type="text" id="tag-name-input" /></label>'
+        '<label><input type="checkbox" id="tag-clear-first" /> Replace the people already on that tag</label>'
+        '<label><input type="checkbox" id="tag-open-after" /> Open the tag when finished</label>'
+        '<p><button type="button" class="btn-primary" id="tag-confirm">Add</button> '
+        '<button type="button" class="btn-secondary" id="tag-cancel">Cancel</button></p>'
+        '</div></div></div>'
+    )
+
+
+def _shell(view, body, msg, year, month):
+    path = _script_path()
+    picker = 'report'
+    if view in ('finance', 'fdrill'):
+        picker = 'finance'
+    refresh = path + '?view=' + ('report' if view in ('report', 'drill') else view)
+    if view != 'config':
+        refresh += '&amp;month=' + _month_key(year, month)
+    parts = [
+        '<style type="text/css">' + _css() + '</style>',
+        '<div class="sm-root">',
+        '<div class="dashboard-header"><h1>' + _html(APP_TITLE) + '</h1>',
+        '<div class="hdr-actions"><span class="role-pill">' + _html(_role_label()) + '</span>',
+        '<a class="btn-refresh" href="' + refresh + '"><i class="fa fa-refresh" aria-hidden="true"></i> Refresh</a>',
+        '</div></div>',
+        '<nav class="dash-nav" id="er-dash-nav" aria-label="' + _html(APP_TITLE) + '">',
+        '<button type="button" class="dash-nav-caret" id="er-nav-caret" aria-expanded="true" title="Collapse menu">',
+        '<i class="fa fa-caret-up" aria-hidden="true"></i></button>',
+        '<div class="dash-nav-body"><div class="dash-nav-segment">',
+    ]
+    tabs = (
+        ('report', 'Attendance', view in ('report', 'drill')),
+        ('finance', 'Finance', view in ('finance', 'fdrill')),
+    )
+    for key, label, on in tabs:
+        cls = 'dash-tab' + (' active' if on else '')
+        href = _href_report(year, month) if key == 'report' else _href_tab('finance', year, month)
+        parts.append('<a class="' + cls + '" href="' + href + '">' + label + '</a>')
+    if _is_admin():
+        cls = 'dash-tab' + (' active' if view == 'config' else '')
+        parts.append('<a class="' + cls + '" href="' + _href_config() + '">Config</a>')
+    parts.append('</div></div></nav>')
+    if view != 'config':
+        parts.append(_month_picker(year, month, picker))
+    if msg:
+        parts.append('<div class="info-banner">' + _html(msg) + '</div>')
+    parts.append(body or '')
+    parts.append(_tag_modal())
+    parts.append('</div>')
     try:
-        if not can_view:
-            body = _view_denied()
-        elif view == 'config':
-            body = _view_config(cfg, qtext)
-        elif view == 'drill':
-            body = _view_drill(cfg, year, month, can_admin)
-        elif view == 'finance':
-            body = _view_finance(cfg, year, month, can_admin)
-        elif view == 'fdrill':
-            body = _view_fdrill(cfg, year, month, can_admin)
-        else:
-            body = _view_report(cfg, year, month, can_admin)
+        model.Script = _page_script()
+    except:
+        pass
+    return ''.join(parts)
+
+
+def _page_script():
+    # Starts with <script> so PyScriptForm emits it as-is. jQuery is already loaded.
+    return (
+        '<script>'
+        '$(function(){'
+        'var caret=document.getElementById("er-nav-caret");'
+        'if(caret){caret.onclick=function(){'
+        'var nav=document.getElementById("er-dash-nav");if(!nav)return;'
+        'var collapsed=nav.className.indexOf("is-collapsed")>=0;'
+        'nav.className=collapsed?"dash-nav":"dash-nav is-collapsed";'
+        'caret.setAttribute("aria-expanded",collapsed?"true":"false");'
+        'var icon=caret.getElementsByTagName("i")[0];'
+        'if(icon){icon.className=collapsed?"fa fa-caret-up":"fa fa-caret-down";}'
+        '};}'
+        'function fail(box){box.innerHTML="";var d=document.createElement("div");'
+        'd.className="info-banner danger";d.textContent="Unavailable";box.appendChild(d);}'
+        'function bindSort(root){'
+        'var tables=root.querySelectorAll("table.people-table");var t,h,i;'
+        'for(t=0;t<tables.length;t++){'
+        'if(!tables[t].tHead)continue;'
+        'h=tables[t].tHead.rows[0].cells;'
+        'for(i=0;i<h.length;i++){h[i].onclick=function(){sortTable(this);};}'
+        '}}'
+        'function sortTable(th){var table=th;while(table&&table.tagName!=="TABLE")table=table.parentNode;'
+        'if(!table||!table.tBodies||!table.tBodies[0])return;'
+        'var idx=th.cellIndex;var dir=th.getAttribute("data-dir")==="asc"?"desc":"asc";'
+        'var heads=table.tHead.rows[0].cells;var i;'
+        'for(i=0;i<heads.length;i++)heads[i].removeAttribute("data-dir");'
+        'th.setAttribute("data-dir",dir);'
+        'var rows=Array.prototype.slice.call(table.tBodies[0].rows);'
+        'rows.sort(function(a,b){'
+        'var ta=(a.cells[idx]?a.cells[idx].textContent:"").replace(/[$,()]/g,"");'
+        'var tb=(b.cells[idx]?b.cells[idx].textContent:"").replace(/[$,()]/g,"");'
+        'var na=parseFloat(ta),nb=parseFloat(tb);'
+        'if(!isNaN(na)&&!isNaN(nb)&&ta.replace(/\\s/g,"")!=="")return dir==="asc"?na-nb:nb-na;'
+        'ta=ta.toLowerCase();tb=tb.toLowerCase();'
+        'if(ta<tb)return dir==="asc"?-1:1;if(ta>tb)return dir==="asc"?1:-1;return 0;});'
+        'var body=table.tBodies[0];for(i=0;i<rows.length;i++)body.appendChild(rows[i]);}'
+        'var boxes=document.querySelectorAll("[data-tile]");var b;'
+        'for(b=0;b<boxes.length;b++){(function(box){'
+        'var data={tile:box.getAttribute("data-tile")};'
+        'var keys=["month","row","which","metric","q"];var k,v;'
+        'for(k=0;k<keys.length;k++){v=box.getAttribute("data-"+keys[k]);if(v)data[keys[k]]=v;}'
+        '$.post(window.location.pathname,data).done(function(d){'
+        'var r;try{r=JSON.parse(d);}catch(e){return fail(box);}'
+        'if(!r||r.error){box.innerHTML="";var ban=document.createElement("div");'
+        'ban.className="info-banner danger";'
+        'ban.textContent=r&&r.error==="not authorized"?"Not authorized.":"Unavailable";'
+        'box.appendChild(ban);return;}'
+        'box.innerHTML=r.html||"";bindSort(box);'
+        '}).fail(function(){fail(box);});'
+        '})(boxes[b]);}'
+        'var tagBtn=null;'
+        'function openTag(btn){tagBtn=btn;'
+        'var ids=String(btn.getAttribute("data-people-ids")||"").split(",");'
+        'var n=0,i;for(i=0;i<ids.length;i++)if(parseInt(ids[i],10)>0)n++;'
+        'var c=document.getElementById("tag-modal-count");'
+        'if(c)c.textContent=n+" people will be added.";'
+        'var input=document.getElementById("tag-name-input");'
+        'if(input)input.value=btn.getAttribute("data-tag-suggest")||"";'
+        'var o=document.getElementById("tag-modal-overlay");'
+        'if(o&&(" "+o.className+" ").indexOf(" visible ")<0)o.className+=" visible";}'
+        'function closeTag(){var o=document.getElementById("tag-modal-overlay");if(!o)return;'
+        'o.className=(" "+o.className+" ").replace(" visible "," ").replace(/^\\s+|\\s+$/g,"");}'
+        '$(document).on("click",".btn-tag-add",function(){openTag(this);});'
+        '$("#tag-cancel").on("click",closeTag);'
+        '$("#tag-confirm").on("click",function(){'
+        'if(!tagBtn)return;'
+        'var input=document.getElementById("tag-name-input");'
+        'var clear=document.getElementById("tag-clear-first");'
+        'var open=document.getElementById("tag-open-after");'
+        '$.post(window.location.pathname,{action:"add_to_tag",'
+        'people_ids:tagBtn.getAttribute("data-people-ids")||"",'
+        'tag_name:input?input.value:"",'
+        'clear_first:clear&&clear.checked?"1":"0"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'closeTag();'
+        'if(!r||r.error){window.alert(r&&r.error?r.error:"Tag was not saved.");return;}'
+        'if(open&&open.checked&&r.tag_url)window.open(r.tag_url,"_blank");})'
+        '.fail(function(){window.alert("Tag was not saved.");});'
+        '});'
+        '});'
+        '</script>'
+    )
+
+
+def _print_tile(html):
+    try:
+        print json.dumps({'html': _banners('') + (html or '')})
+    except:
+        print '{"error": "tile failed"}'
+
+
+def _tile_fail(ex):
+    if _form_val('debug') == '1' and _is_admin():
+        try:
+            print json.dumps({'error': 'tile failed', 'detail': _s(_ex_msg(ex))[:300]})
+            return
+        except:
+            pass
+    print '{"error": "tile failed"}'
+
+
+def _begin_tile():
+    global _WARNINGS, _NOTES, _FUND_CACHE
+    _WARNINGS = []
+    _NOTES = []
+    _FUND_CACHE = {}
+
+
+def tile_attendance():
+    _begin_tile()
+    cfg = _load_config(True)
+    year, month = _selected_month()
+    try:
+        _print_tile(_view_report(cfg, year, month, _is_admin()))
     except Exception, ex:
-        body = '<div class="er-banner er-banner-bad"><strong>This view hit an error.</strong>'
-        if can_admin:
-            body += '<pre style="white-space:pre-wrap">' + _html(_ex_msg(ex)) + '\n' + _html(traceback.format_exc()) + '</pre>'
+        _tile_fail(ex)
+
+
+def tile_adrill():
+    _begin_tile()
+    cfg = _load_config(True)
+    year, month = _selected_month()
+    try:
+        _print_tile(_view_drill(cfg, year, month, _is_admin()))
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def _finance_tile(section):
+    if not _is_finance():
+        print '{"error": "not authorized"}'
+        return
+    _begin_tile()
+    cfg = _load_config(True)
+    year, month = _selected_month()
+    try:
+        _print_tile(_view_finance(cfg, year, month, _is_admin(), section))
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def tile_fin_budget():
+    _finance_tile('budget')
+
+
+def tile_fin_reach():
+    _finance_tile('reach')
+
+
+def tile_fin_units():
+    _finance_tile('units')
+
+
+def tile_fin_trends():
+    _finance_tile('trends')
+
+
+def tile_fdrill():
+    if not _is_finance():
+        print '{"error": "not authorized"}'
+        return
+    _begin_tile()
+    cfg = _load_config(True)
+    year, month = _selected_month()
+    try:
+        _print_tile(_view_fdrill(cfg, year, month, _is_admin()))
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def tile_config_funds():
+    if not _is_admin():
+        print '{"error": "not authorized"}'
+        return
+    _begin_tile()
+    cfg = _load_config(True)
+    try:
+        general, operating, reach = _resolved_funds(cfg)
+        names = _fund_names(general + operating + reach)
+        html = '<p class="meta-line">Resolved now. General: ' + _html(_fund_phrase(general, names))
+        html += '. Operating: ' + _html(_fund_phrase(operating, names))
+        html += '. REACH: ' + _html(_fund_phrase(reach, names)) + '.</p>'
+        _print_tile(html)
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def tile_config_search():
+    if not _is_admin():
+        print '{"error": "not authorized"}'
+        return
+    _begin_tile()
+    cfg = _load_config(True)
+    try:
+        _print_tile(_config_search_html(cfg, _form_val('q')))
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def tile_config_catalog():
+    if not _is_admin():
+        print '{"error": "not authorized"}'
+        return
+    _begin_tile()
+    cfg = _load_config(True)
+    try:
+        _print_tile(_config_catalog_html(cfg))
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+TILES = {
+    'attendance': tile_attendance,
+    'adrill': tile_adrill,
+    'fin_budget': tile_fin_budget,
+    'fin_reach': tile_fin_reach,
+    'fin_units': tile_fin_units,
+    'fin_trends': tile_fin_trends,
+    'fdrill': tile_fdrill,
+    'config_funds': tile_config_funds,
+    'config_search': tile_config_search,
+    'config_catalog': tile_config_catalog,
+}
+
+
+def _add_people_to_tag(people_ids_raw, tag_name, clear_first):
+    owner_id = 0
+    try:
+        owner_id = int(model.UserPeopleId)
+    except:
+        owner_id = 0
+    if not owner_id:
+        return {'error': 'You must be signed in to add people to a tag.'}
+    tag_name = _s(tag_name).replace('!', '_').strip()
+    if not tag_name:
+        return {'error': 'Tag name is required.'}
+    if len(tag_name) > 50:
+        return {'error': 'Tag name is too long (max 50 characters).'}
+    ids = []
+    seen = {}
+    for part in _s(people_ids_raw).replace(';', ',').split(','):
+        n = _i(part)
+        if n > 0 and n not in seen:
+            seen[n] = True
+            ids.append(n)
+    if not ids:
+        return {'error': 'No people to add to the tag.'}
+    clear = _s(clear_first).lower() in ('1', 'true', 'yes', 'clear')
+    query = "peopleids='" + ','.join([str(n) for n in ids]) + "'"
+    model.AddTag(query, tag_name, int(owner_id), clear)
+    try:
+        import urllib
+        tag_q = urllib.quote(tag_name.encode('utf-8'))
+    except:
+        tag_q = tag_name.replace(' ', '%20')
+    return {'ok': True, 'count': len(ids), 'tag_url': '/Tags?tag=' + tag_q}
+
+
+def _save_post(cfg, year, month):
+    action = _form_val('action')
+    if action == 'add_to_tag':
+        try:
+            print json.dumps(_add_people_to_tag(
+                _form_val('people_ids'), _form_val('tag_name'), _form_val('clear_first'),
+            ))
+        except Exception, ex:
+            _tile_fail(ex)
+        return
+    if not _is_admin():
+        print '{"error": "not authorized"}'
+        return
+    if action not in ('save_config', 'add_row'):
+        print '{"error": "unknown tile"}'
+        return
+    cfg, notes = _cfg_from_form(cfg)
+    message = 'Config saved.'
+    if action == 'add_row':
+        if len(cfg.get('rows') or []) >= MAX_ROWS:
+            message = 'The report already has ' + str(MAX_ROWS) + ' rows.'
         else:
-            body += '<p>An admin can open this page to see the detail.</p>'
-        body += '</div>'
-    html = '<style type="text/css">' + _css() + '</style>'
-    html += '<div class="er">'
-    if can_view:
-        html += _toolbar(view, cfg, year, month, can_admin)
-    html += _banners(msg)
-    html += body
-    html += '</div>'
-    return html
+            cfg['rows'].append(_blank_row(len(cfg['rows']) + 1))
+            _unique_keys(cfg['rows'])
+            message = 'Row added.'
+    if notes:
+        message = message + ' ' + ' '.join(notes)
+    try:
+        _save_config(cfg)
+    except Exception, ex:
+        _redirect('Config was not saved. ' + _ex_msg(ex)[:180], 'config', _month_key(year, month))
+        return
+    _redirect(message, 'config', _month_key(year, month))
 
 
 def main():
@@ -3832,56 +4348,46 @@ def main():
         model.Styles = ''
     except:
         pass
-    cfg = _load_config()
-    can_admin = _is_admin()
-    can_view = _can_view(cfg)
+    is_post = False
+    try:
+        is_post = _s(model.HttpMethod).lower() == 'post'
+    except:
+        is_post = False
+    # SEC-01 before any query or write, on GET and POST.
+    if not _allowed():
+        if is_post:
+            print '{"error": "not authorized"}'
+        else:
+            _show(_shell('report', '<div class="info-banner danger">Not authorized.</div>', '', _today().year, _today().month))
+        return
     year, month = _selected_month()
+    if is_post:
+        action = _form_val('action')
+        if action:
+            cfg = _load_config(True)
+            _save_post(cfg, year, month)
+            return
+        fn = TILES.get(_form_val('tile'))
+        if not fn:
+            print '{"error": "unknown tile"}'
+            return
+        fn()
+        return
+    cfg = _load_config(False)
+    can_admin = _is_admin()
     view = _s(_form_val('view')).lower()
     if view not in ('report', 'drill', 'finance', 'fdrill', 'config'):
         view = 'report'
     if view == 'config' and not can_admin:
         view = 'report'
-    method = ''
-    try:
-        method = _s(model.HttpMethod).lower()
-    except:
-        method = ''
-    if method == 'post':
-        if not can_admin:
-            _redirect('Config is limited to Admin.', 'report', _month_key(year, month))
-            return
-        action = _form_val('action')
-        cfg, notes = _cfg_from_form(cfg)
-        message = 'Config saved.'
-        if action == 'add_row':
-            if len(cfg.get('rows') or []) >= MAX_ROWS:
-                message = 'The report already has ' + str(MAX_ROWS) + ' rows.'
-            else:
-                cfg['rows'].append(_blank_row(len(cfg['rows']) + 1))
-                _unique_keys(cfg['rows'])
-                message = 'Row added.'
-        elif action != 'save_config':
-            _redirect('Unknown action.', 'config', _month_key(year, month))
-            return
-        if notes:
-            message = message + ' ' + ' '.join(notes)
-        try:
-            _save_config(cfg)
-        except Exception, ex:
-            _redirect('Config was not saved. ' + _ex_msg(ex)[:180], 'config', _month_key(year, month))
-            return
-        _redirect(message, 'config', _month_key(year, month))
-        return
-    _show(_page(
-        view, cfg, _form_val('msg'), year, month, can_admin, can_view, _form_val('q'),
-    ))
+    _show(_shell(view, _shell_body(view, cfg, year, month, _form_val('q')), _form_val('msg'), year, month))
 
 
 try:
     main()
 except Exception, ex:
     err = (
-        '<div style="background:#F5F4E8;border-left:4px solid #E52300;color:#001429;'
+        '<div style="background:#FFFFFF;border-left:4px solid #DD5B58;color:#14283C;'
         'padding:16px;margin:12px;font-family:sans-serif"><strong>Executive Report error</strong>'
         '<pre style="white-space:pre-wrap">' + _html(_ex_msg(ex)) + '\n' + _html(traceback.format_exc()) + '</pre></div>'
     )

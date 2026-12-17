@@ -1,5 +1,11 @@
-This is the TouchPoint-FCC repo — a script library for TouchPoint church 
-management software.
+---
+description: TouchPoint-FCC repo context and script conventions
+alwaysApply: true
+---
+
+# TouchPoint-FCC
+
+This is the TouchPoint-FCC repo — a script library for TouchPoint church management software.
 
 Context:
 - TouchPoint is a hosted SaaS platform with a built-in Python/SQL/HTML shell
@@ -10,19 +16,20 @@ Context:
 
 Structure:
 - PythonTools/MetricsDashboards/ — staff pages whose job is the numbers
-- PythonTools/UserTools/         — pages about the signed-in person
+- PythonTools/UserTools/         — pages a person uses for one subject
 - PythonTools/AdminTools/        — staff pages that find people and change those records
 - SQLqueries/       — Standalone SQL queries
 - Widgets/          — Embeddable HTML/CSS widgets
 - HTMLsnippets/     — Small HTML components for emails and registration forms
 - OnEnrollScripts/  — Actions triggered automatically during registration/enrollment
-- StyleGuide/       — Application guide plus Metrics, User Tool, and Admin Tool standards
+- Standards/        — Runtime standard and the three style guides
 - _templates/       — Always copy from here when starting something new
 - PyScriptForm pages live under PythonTools/ in one of the three category folders
 - Script folders: camelCase (monthlyGivingReport/)
 - Script files: camelCase matching folder name (monthlyGivingReport.py)
 
 Rules:
+- Every PyScriptForm tool follows Standards/RUNTIME_STANDARD.md and declares exactly one look. See the tool-look rule.
 - Every script folder must have a README.md
 - SQL scripts that write data must clearly mark write risk in README
 - Never hardcode names, IDs, or any real data in scripts

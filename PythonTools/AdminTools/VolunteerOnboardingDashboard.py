@@ -1,22 +1,27 @@
 #Roles=Admin,Staff,Elders
+# Category: Admin Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
+# Look: Standards/StyleGuides/ADMIN_TOOL_STANDARD.md
 # Script: VolunteerOnboardingDashboard.py
-# Purpose: Staff companion dashboard for volunteer onboarding (Kids + Student Ministry).
-#   Lists Prospects for configured Involvements, expandable step checklist,
-#   Extra Value / Note / BackgroundCheck writebacks, Admin config JSON.
+# Purpose: Admin Tool for volunteer onboarding. Lists Prospects for configured
+#   Involvements, expandable per-person step checklist, Extra Value / Note /
+#   BackgroundCheck writebacks, and Admin config JSON (Special Content).
 # Author: Jake Pierson
 # Date: 2026-08-18
-# Updated: 2026-12-17 — Volunteer #tab-volunteer; Faith Kids minor Safety Training EV;
-#   BC approval via writable CMSDataContext; surface note EV failures; batched step
-#   status + PAGE-02 shell GET / tile POST; Admin Tool skin (cards/steps kept).
+# Updated: 2026-12-17
 #
-# Roles: Admin + Staff/Elders (not Access-only). Area ACL still requires the
-#   ministry role from config (e.g. Next Gen for Faith Littles / Kids / Students).
-#   Admin Tool standard defaults to Admin-only; Staff/Elders are intentional here.
+# Declares one look: Admin Tool (Rejoin Past Members palette / shell patterns).
+# Interaction keeps expandable step cards (domain fit); not a User Tool layout.
+#
+# Roles: #Roles= and in-code SEC-01 match (Admin, Staff, Elders — any-of).
+#   Admin Tool standard defaults to Admin-only; Staff/Elders are intentional so
+#   ministry staff can run the tool. Area/list ACL still requires the ministry
+#   role from config (e.g. Next Gen, Safety Team). Config tab is Admin-only.
 #
 # Install: Special Content -> Python Scripts -> name VolunteerOnboardingDashboard
 # Run: /PyScriptForm/VolunteerOnboardingDashboard
-# Config (ONLY file needed): Special Content → Text → VolunteerOnboardingDashboardConfig
-#   Edit that JSON manually (or seed defaults from the Config tab).
+# Config: Special Content → Text → VolunteerOnboardingDashboardConfig
+#   Edit from the Config tab (forms) or the raw JSON view.
 # Homepage widget: Scripts/WidgetVolunteerOnboardingCSP.py + .html (CallScripts this file).
 #   Lists with "csp": true roll into the widget (defaults: littles, kids, students, safety).
 #
@@ -4118,7 +4123,7 @@ def _styles():
     cr = BRAND['crusta']
     css = '''
 <style>
-/* Admin Tool skin (Rejoin Past Members palette) — keep vod-* structure / step cards */
+/* Look: Admin Tool (ADMIN_TOOL_STANDARD) — Rejoin palette; vod-* step cards kept */
 .vod-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: ''' + bp + '''; background: #f5f5f5; box-sizing: border-box; }
 .vod-root * { box-sizing: border-box; }
 .vod-header { background: ''' + dr + '''; color: #fff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; text-align: center; }

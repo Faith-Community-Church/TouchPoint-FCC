@@ -1,5 +1,6 @@
 #Roles=Admin
 # Category: User Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: PrayerFeedManager.py
 # Purpose: User tool for one person to write a prayer note and to approve
 #   prayer requests that arrive from the mobile app.

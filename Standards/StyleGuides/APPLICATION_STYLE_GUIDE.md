@@ -1,26 +1,26 @@
 # TouchPoint Application Style Guide
 
-Every PyScriptForm page is one of three kinds. Pick the kind before writing layout, and put the script in that category's folder under `PythonTools/`.
+A PyScriptForm tool follows [RUNTIME_STANDARD](../RUNTIME_STANDARD.md). It declares exactly one look. This guide assumes that line is already on the script. The line chooses the layout. This file does not.
 
-| Category | Folder | Look |
+| Declaration | Folder | Look |
 |---|---|---|
-| Metric Dashboard | `PythonTools/MetricsDashboards/` | [Metrics Dashboard Standard](METRICS_DASHBOARD_STANDARD.md) |
+| Metrics Dashboard | `PythonTools/MetricsDashboards/` | [Metrics Dashboard Standard](METRICS_DASHBOARD_STANDARD.md) |
 | User Tool | `PythonTools/UserTools/` | [User Tool Standard](USER_TOOL_STANDARD.md) |
 | Admin Tool | `PythonTools/AdminTools/` | [Admin Tool Standard](ADMIN_TOOL_STANDARD.md) |
 
 `SQLqueries/`, `Widgets/`, `HTMLsnippets/`, and `OnEnrollScripts/` stay at the repo root. They are not these three page kinds.
 
-The look of the page is the standard for its folder. Build a metrics dashboard like Student Ministry Central, a user tool like the Involvement Dashboard, and an admin tool like Rejoin Past Members.
+The declared look is the only layout. A Metrics Dashboard follows Student Ministry Central. A User Tool follows the Involvement Dashboard. An Admin Tool follows Rejoin Past Members.
 
 Paste each file in `Standards/StyleGuides/previews/` into Special Content → Python Scripts, using the script name in the file. Open it with `/PyScriptForm/` plus that name. The page renders in TouchPoint’s own layout. A new page copies that layout into its own script when you build it. There is no separate template shell.
 
-Header on every page script:
+The declaration sits on the line after `#Roles=`. A User Tool that omits `#Roles=` under SEC-01a starts with the category line. The value is `Metrics Dashboard`, `User Tool`, or `Admin Tool`.
 
 ```python
-# Category: Metric Dashboard
+#Roles=Admin
+# Category: Metrics Dashboard
+# Runtime: Standards/RUNTIME_STANDARD.md
 ```
-
-Use `User Tool` or `Admin Tool` on that line.
 
 ## Desktop and phone
 

@@ -1,0 +1,20 @@
+---
+description: Every tool follows RUNTIME_STANDARD and declares exactly one look
+alwaysApply: true
+---
+
+# One look per tool
+
+Every PyScriptForm tool follows `Standards/RUNTIME_STANDARD.md` and declares exactly one look. The declaration is one comment:
+
+```python
+#Roles=Admin
+# Category: Metrics Dashboard
+# Runtime: Standards/RUNTIME_STANDARD.md
+```
+
+The category value is exactly one of `Admin Tool`, `User Tool`, or `Metrics Dashboard`. One script, one value. Do not combine looks, and do not invent a fourth name.
+
+The style guide for that name is the only layout. Style guides assume the declaration is already on the script. They describe that look. They do not choose a look, and they do not restate how the page runs. Roles, the GET shell, and writes live in `RUNTIME_STANDARD`.
+
+Put `# Category:` on the line after `#Roles=` when that header exists. A User Tool that omits `#Roles=` under SEC-01a still starts with `# Category: User Tool`.

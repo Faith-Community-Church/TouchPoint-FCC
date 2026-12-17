@@ -1,4 +1,6 @@
 #Roles=Admin
+# Category: Metrics Dashboard
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: MetricsDashboardPreview.py
 # Purpose: Show the Metrics Dashboard Standard inside TouchPoint's page,
 #   using the same PyScriptForm chrome as Student Ministry Central.

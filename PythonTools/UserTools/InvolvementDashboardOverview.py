@@ -1,4 +1,5 @@
 #Roles=Access
+# Category: User Tool
 # Script: InvolvementDashboard.py
 # Purpose: Involvement demographics/finance dashboard with Roster, Registration,
 #   Allergies, and Next Gen Contacts tabs. Roster lists all members with join
@@ -15,6 +16,11 @@
 #
 # Install: Special Content -> Python Scripts -> name InvolvementDashboard
 # Run: /PyScriptForm/InvolvementDashboard
+#
+# Look: User Tool (Standards/StyleGuides/USER_TOOL_STANDARD.md). This script is
+#   the reference layout for that look. Runtime: Standards/RUNTIME_STANDARD.md.
+# The first line and ROLES are the same set. /PyScriptForm ignores the header,
+#   so the script also calls model.UserIsInRole before any query (SEC-01).
 #
 # IronPython notes (TouchPoint embeds IronPython 2.7):
 #   - Use print without parentheses; except Exception, ex
@@ -34,6 +40,9 @@ try:
     sys.setdefaultencoding('latin-1')
 except:
     pass
+
+# Same names as the #Roles= line. Any one of them may open the page (SEC-01).
+ROLES = ('Access',)
 
 REGISTRATION_FORM_TYPE = 26
 STATUS_COMPLETED = 2
@@ -279,6 +288,28 @@ def _data(name, default=None):
     if hasattr(model.Data, name):
         return getattr(model.Data, name)
     return default
+
+
+def _role_ok():
+    # SEC-01: /PyScriptForm does not read #Roles=. Check the same names.
+    for name in ROLES:
+        try:
+            if model.UserIsInRole(name):
+                return True
+        except:
+            return False
+    return False
+
+
+def _denied_html():
+    return (
+        '<div class="dashboard-container">'
+        '<div class="dashboard-header" style="display:block;">'
+        '<div class="dashboard-header-body"><div>'
+        '<h1>Involvement Dashboard</h1>'
+        '<p>You do not have access to this page.</p>'
+        '</div></div></div></div>'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1738,7 +1769,14 @@ model.Header = 'Involvement Dashboard'
 
 is_ajax = hasattr(model.Data, 'ajax') and model.Data.ajax == 'true'
 
-if is_ajax:
+# SEC-01: gate both GET and POST before any query or write.
+if not _role_ok():
+    if is_ajax:
+        _json_out({'error': 'Not authorized'})
+    else:
+        model.Form = _denied_html()
+
+elif is_ajax:
     action = _s(_data('action'))
 
     if action == 'search_involvements':
@@ -2191,7 +2229,9 @@ ORDER BY
         _json_out({'error': 'Unknown action'})
 
 else:
-    # Main page — optional deep link: /PyScriptForm/InvolvementDashboard?org_id=123
+    # PAGE-02: GET paints the shell only. Optional deep link org_id is passed to
+    # the client; name and data load on POST (get_dashboard).
+    # /PyScriptForm/InvolvementDashboard?org_id=123
     _initial_org_id = 0
     _initial_org_name = ''
     try:
@@ -2200,17 +2240,6 @@ else:
             _initial_org_id = _i(Data.GetValue('org_id'), 0)
     except:
         _initial_org_id = 0
-    if _initial_org_id > 0:
-        try:
-            _op = _dd()
-            _op.AddValue('orgId', str(_initial_org_id))
-            _orows = list(q.QuerySql(
-                'SELECT TOP 1 OrganizationName FROM dbo.Organizations WHERE OrganizationId = @orgId',
-                _op))
-            if _orows:
-                _initial_org_name = _s(_orows[0].OrganizationName)
-        except:
-            pass
 
     model.Form = r'''
 <style>

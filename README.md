@@ -65,7 +65,7 @@ TouchPoint has a built-in shell that allows authorized administrators to run Pyt
 
 ### Adding a new script
 
-PyScriptForm pages follow [Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md](Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md). The look is [Metrics Dashboard Standard](Standards/StyleGuides/METRICS_DASHBOARD_STANDARD.md), [User Tool Standard](Standards/StyleGuides/USER_TOOL_STANDARD.md), or [Admin Tool Standard](Standards/StyleGuides/ADMIN_TOOL_STANDARD.md). How the page runs, and who it is safe for, is [Standards/RUNTIME_STANDARD.md](Standards/RUNTIME_STANDARD.md). That file covers Metric Dashboards, User Tools, Admin Tools, SQL reports, and homepage widgets. Brand color loads from Special Content text `FccBrandStyle` (`Standards/StyleGuides/FccBrandStyle.txt`). Do not copy the palette into the script.
+Every tool follows [Standards/RUNTIME_STANDARD.md](Standards/RUNTIME_STANDARD.md) and declares exactly one look: [Admin Tool](Standards/StyleGuides/ADMIN_TOOL_STANDARD.md), [User Tool](Standards/StyleGuides/USER_TOOL_STANDARD.md), or [Metrics Dashboard](Standards/StyleGuides/METRICS_DASHBOARD_STANDARD.md). The `# Category:` line and the folder both name that look. See [Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md](Standards/StyleGuides/APPLICATION_STYLE_GUIDE.md). SQL reports and homepage widgets follow the runtime standard and do not pick a look. Brand color loads from Special Content text `FccBrandStyle` (`Standards/StyleGuides/FccBrandStyle.txt`). Do not copy the palette into the script.
 
 1. Copy the appropriate template from `_templates/`
 2. Rename the folder using `camelCase` (e.g. `monthlyGivingReport/`)

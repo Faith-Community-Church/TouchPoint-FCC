@@ -4,25 +4,41 @@
 |---|---|
 | **Owner** | IT – Faith Community Church of Hudson |
 | **Applies to** | Every Metric Dashboard, User Tool, and Admin Tool, plus SQL reports and homepage widgets, in the `fcchudson` instance |
-| **Look** | [Metrics Dashboard](StyleGuides/METRICS_DASHBOARD_STANDARD.md), [User Tool](StyleGuides/USER_TOOL_STANDARD.md), or [Admin Tool](StyleGuides/ADMIN_TOOL_STANDARD.md). This file is how the page runs and who it is safe for. |
+| **Look** | Exactly one declaration: `# Category: Admin Tool`, `# Category: User Tool`, or `# Category: Metrics Dashboard`. The matching guide is the only layout: [Admin Tool](StyleGuides/ADMIN_TOOL_STANDARD.md), [User Tool](StyleGuides/USER_TOOL_STANDARD.md), or [Metrics Dashboard](StyleGuides/METRICS_DASHBOARD_STANDARD.md). Those guides assume the line is already on the script. This file is how the page runs and who it is safe for. |
 | **Status** | Draft – verified against the bvcms codebase |
-| **Last reviewed** | 2026-12-16 |
+| **Last reviewed** | 2026-12-17 |
 | **Verified against bvcms codebase** | Sections 0–6 and Appendices A–B: 2026-12-16. SEC-01a and SEC-09 added the same day from the User Tool and Admin Tool standards. |
 
 ---
 
-## 0. Purpose and budgets
+## 0. Opening requirement
 
-### Why this exists
+Every tool follows this standard and declares **exactly one** look: Admin Tool, User Tool, or Metrics Dashboard.
+
+| Look | Folder | Category line |
+|---|---|---|
+| Admin Tool | `PythonTools/AdminTools/` | `# Category: Admin Tool` |
+| User Tool | `PythonTools/UserTools/` | `# Category: User Tool` |
+| Metrics Dashboard | `PythonTools/MetricsDashboards/` | `# Category: Metric Dashboard` |
+
+The folder and the category line name the same look. Layout, color, and shell come from that look's style guide. This file does not change with the look.
+
+`#Roles=` stays the first line of the script (SEC-02). The category line is the next header line. A category line above `#Roles=` turns the role check off.
+
+SQL reports and homepage widgets follow this standard. They are not one of the three looks, and they do not get a category line.
+
+### Purpose and budgets
+
+#### Why this exists
 TouchPoint pages don't run as a separate app. A Metric Dashboard, a User Tool, and an Admin Tool all run *inside* the staff website's own web request. A slow page ties up a server thread, a SQL connection, and the person waiting on it. The same request is how a page leaks data. This standard keeps every screen fast and safe, and makes it easy to hand off.
 
 One standard covers all three page kinds. The runtime does not change because the header is Navy or Downriver. Do not write a second performance file per folder.
 
-### Who this is for
+#### Who this is for
 - Anyone writing or changing a Metric Dashboard, User Tool, Admin Tool, SQL report, or homepage widget
 - Anyone reviewing one before it goes live (see the checklist in Section 6)
 
-### What "fast" means here
+#### What "fast" means here
 
 Budgets are **FCC targets**. Ceilings are **product limits**. A ceiling is the point where the screen fails, not a goal.
 
@@ -37,7 +53,7 @@ Budgets are **FCC targets**. Ceilings are **product limits**. A ceiling is the p
 
 **Rule of thumb:** If a query gets anywhere near a ceiling, redesign the query.
 
-### Out of scope
+#### Out of scope
 - Bulk exports and "download all." These go on their own action and are not held to screen budgets.
 - Print reports that use the `pagebreak` pattern (see Appendix A).
 
@@ -211,6 +227,7 @@ A slow widget delays **its own box** and holds a **server thread**. It does not 
 | ID | Rule | Why | Level |
 |---|---|---|---|
 | PAGE-01 | Metric Dashboards, User Tools, and Admin Tools use `/PyScriptForm/{name}`. **Publish that URL**, never `/PyScript/{name}`. | `/PyScript` redirects and drops the query string. | ADVISE |
+| PAGE-09 | The script declares **exactly one** look, on the line after `#Roles=` (or as the first line when SEC-01a omits the header): `# Category: Admin Tool`, `# Category: User Tool`, or `# Category: Metrics Dashboard`. One of those three strings. The style guide for that name is the only layout. | A second look, or a missing line, means the page is not one of the three tools. | BLOCK |
 | PAGE-02 | **GET renders a shell only:** `model.Form` with placeholders, plus `model.Script`. No `q.QuerySql`, `q.QueryCount`, table scans, or writes on GET (SEC-09). | First paint under 1 s, no matter how slow the data is. A search, a preview, and a tile all wait for their own POST. | BLOCK |
 | PAGE-03 | **Each expensive number is its own POST.** Do not load all tiles in one request. | One slow saved search can't blank the whole page. | BLOCK |
 | PAGE-04 | POST picks its tile from an **allow-list** (`TILES = {'attendance': fn, …}`). Unknown names return an error. | Stops callers from running arbitrary branches. Keeps dispatch readable. | ADVISE |
@@ -479,6 +496,9 @@ Commit it with the script to `TouchPoint-FCC` so the next person has a baseline.
 
 Copy this into the PR description or commit notes. Every **BLOCK** item must be checked. **ADVISE** items need a check or a one-line reason.
 
+### Look (BLOCK)
+- [ ] **LOOK-01** One look only. The folder and `# Category:` name that look. `#Roles=` is still line 1. SQL reports and widgets have no category line.
+
 ### Access and safety (all BLOCK)
 - [ ] **SEC-01** `/PyScriptForm`: role checked in code on GET **and** POST, same set as the header. Skip only for SEC-01a.
 - [ ] **SEC-01a** Own-record User Tool: no `#Roles=`, `model.UserPeopleId` only, no people id from the request
@@ -493,6 +513,7 @@ Copy this into the PR description or commit notes. Every **BLOCK** item must be 
 
 ### Page structure
 - [ ] **PAGE-01** (ADVISE) Published URL is `/PyScriptForm/{name}`
+- [ ] **PAGE-09** (BLOCK) Exactly one `# Category:` value: `Admin Tool`, `User Tool`, or `Metrics Dashboard`
 - [ ] **PAGE-02** (BLOCK) GET renders the shell only. No queries and no writes.
 - [ ] **PAGE-03** (BLOCK) Each expensive tile is its own POST
 - [ ] **PAGE-04** (ADVISE) Tile dispatch uses an allow-list
@@ -610,7 +631,7 @@ Each one is added **only if its name appears in the SQL text**.
 |---|---|
 | 2026-12-15 | Sections 0–2 drafted |
 | 2026-12-16 | Sections 0–3 corrected and verified against the bvcms codebase. Sections 4–6 and Appendices A–B drafted, then verified the same day. Renamed to the runtime standard. Scope widened to User Tools and Admin Tools. SEC-01a and SEC-09 added. |
-| 2026-12-17 | CFG-03: a Config tab shows the saved Special Content file exactly as stored. |
+| 2026-12-17 | CFG-03: a Config tab shows the saved Special Content file exactly as stored. PAGE-09: every tool follows this standard and declares exactly one look. Style guides assume that line. |
 
 ### Sources
 - TouchPoint Docs – Python Forms (`model.Form`, `model.Script`, `model.HttpMethod`): https://docs.touchpointsoftware.com/CustomProgramming/Python/Model/Forms.html

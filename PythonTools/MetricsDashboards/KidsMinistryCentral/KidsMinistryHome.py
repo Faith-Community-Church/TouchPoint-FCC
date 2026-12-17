@@ -1,13 +1,15 @@
 #Roles=Access
-# Category: Metric Dashboard
+# Category: Metrics Dashboard
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: KidsMinistryHome.py
-# Purpose: Faith Kids home page. Attendance for Faith Littles and Faith
-#   Kids from Meetings: recorded attends, or head count when that number
-#   is entered. This week, this month, and last month, at 9:00 AM and
-#   11:00 AM. Each number opens the meetings behind it. Config edits the
-#   class Org#s and the header logo.
+# Purpose: Faith Kids home page and Volunteers tab. Attendance for Faith
+#   Littles and Faith Kids from Meetings: recorded attends, or head count
+#   when that number is entered. This week, this month, last month, and
+#   ministry-year unique attends, at 9:00 AM and 11:00 AM. Each number
+#   opens the rows behind it. Volunteers lists the four leader subgroups.
+#   Config edits the class Org#s, leader Org#s, and the header logo.
 # Author: Jake Pierson
-# Date: 2026-12-16
+# Date: 2026-12-17
 #
 # Perf: not measured on fcchudson yet. GET runs no SQL. The attendance
 #   tile is one Meetings read from the start of last month through tomorrow.
@@ -16,12 +18,15 @@
 #   Paste over KidsMinistryCentral so /PyScriptForm/KidsMinistryCentral
 #   runs this file.
 # Config: Special Content -> Text -> KidsMinistryCentralConfig
-#   Saving updates class Org#s, week start, and the header logo URL.
-#   Other saved settings stay.
+#   Saving updates class Org#s, leader Org#s, subgroup names, the prospect
+#   list, the volunteer program, the onboarding link, week start, and the
+#   header logo URL. Other saved settings stay.
 # Brand: Special Content -> Text -> FccBrandStyle
 #
 # IronPython 2.7: print without parentheses; except Exception, ex
-#   model.Form on GET. No f-strings. No Attend reads.
+#   model.Form on GET. No f-strings. Attendance is a Meetings read.
+#   Ministry-year unique is its own Attend count. The people list is a
+#   separate request, and only after a number is opened.
 
 import datetime
 import json
@@ -40,6 +45,16 @@ HEADER_LOGO_URL = (
     'https://irp.cdn-website.com/395ab2a8/dms3rep/multi/White+Kids+Ministries+Logo.png'
 )
 ROLES = ['Access']
+VOLUNTEER_PROGRAM_ID = 1120
+VOLUNTEER_LIST_ORGID = 85
+ONBOARDING_URL = '/PyScriptForm/VolunteerOnboardingDashboard'
+# key, config field, default SubGroup name, card id
+ROLE_SPECS = (
+    ('greeters', 'greeters_group_name', 'Greeters', 'km-vol-greeters'),
+    ('supervisors', 'supervisors_group_name', 'Supervisors', 'km-vol-supervisors'),
+    ('teachers', 'teachers_group_name', 'Teachers', 'km-vol-teachers'),
+    ('shepherds', 'shepherds_group_name', 'Shepherds', 'km-vol-shepherds'),
+)
 
 # Used only when Special Content text FccBrandStyle cannot be read.
 _BRAND_FALLBACK = (
@@ -345,8 +360,38 @@ def _logo_url(cfg):
     return ''
 
 
+def _safe_href(url):
+    """http(s) address or a site path. Anything else is dropped."""
+    url = _s(url)
+    low = url.lower()
+    if low.startswith('https://') or low.startswith('http://') or url.startswith('/'):
+        return url
+    return ''
+
+
+def _onboarding_url(cfg):
+    url = _safe_href((cfg or {}).get('onboarding_url'))
+    if url:
+        return url
+    return ONBOARDING_URL
+
+
+def _group_name(cfg, key, fallback):
+    name = _s((cfg or {}).get(key))
+    return name or fallback
+
+
+def _id_list(raw):
+    out = []
+    for part in _s(raw).replace(';', ',').split(','):
+        n = _i(part)
+        if n > 0 and n not in out:
+            out.append(n)
+    return out
+
+
 def _save_owned(existing):
-    """Update class Org#s, week start, and logo URL. Leave every other saved key in place."""
+    """Update the fields this form owns. Leave every other saved key in place."""
     cfg = {}
     if existing:
         for k in existing:
@@ -358,6 +403,15 @@ def _save_owned(existing):
     for _key, org_key, prior_key, _label in GRADE_SPECS:
         cfg[org_key] = _i(_form_val(org_key, '0'), 0)
         cfg[prior_key] = _i(_form_val(prior_key, '0'), 0)
+    cfg['littles_leaders_orgid'] = _i(_form_val('littles_leaders_orgid', '0'), 0)
+    cfg['leaders_orgid'] = _i(_form_val('leaders_orgid', '0'), 0)
+    for _key, cfg_key, fallback, _cid in ROLE_SPECS:
+        cfg[cfg_key] = _s(_form_val(cfg_key)) or fallback
+    listed = _i(_form_val('volunteer_list_orgid', '0'), 0)
+    cfg['volunteer_list_orgid'] = listed if listed > 0 else VOLUNTEER_LIST_ORGID
+    prog = _i(_form_val('volunteer_program_id', '0'), 0)
+    cfg['volunteer_program_id'] = prog if prog > 0 else VOLUNTEER_PROGRAM_ID
+    cfg['onboarding_url'] = _safe_href(_form_val('onboarding_url')) or ONBOARDING_URL
     model.WriteContentText(CONFIG_NAME, json.dumps(cfg, indent=2))
 
 
@@ -548,37 +602,64 @@ def _service_metrics(slots, windows, dow, hour):
 
 
 def _stat(el_id, label, note):
-    """A count or average is a link to the meetings that make that number."""
+    """A count or average is a link to the rows that make that number."""
     drill = el_id[3:] if el_id.startswith('km-') else el_id
     href = _script_path() + '?view=home&drill=' + drill + '#drill-list'
+    note_html = ''
+    if note:
+        note_html = '<div class="stat-label km-note">' + _html(note) + '</div>'
     return (
         '<a class="stat-card" id="' + el_id + '" href="' + href + '">'
         '<div class="stat-value">...</div>'
         '<div class="stat-label">' + _html(label) + '</div>'
-        '<div class="stat-label km-note">' + _html(note) + '</div></a>'
+        + note_html + '</a>'
+    )
+
+
+def _month_col(el_id, head, note, label, card_note, head_id=''):
+    title = '<h4 class="home-month-title"'
+    if head_id:
+        title += ' id="' + head_id + '"'
+    title += '>' + _html(head) + '</h4>'
+    note_html = ''
+    if note:
+        note_html = '<div class="home-month-note">' + _html(note) + '</div>'
+    return (
+        '<div class="home-month-col"><div class="home-month-head">'
+        + title + note_html + '</div>'
+        + _stat(el_id, label, card_note) + '</div>'
     )
 
 
 def _pool_shell(pool_key, on):
     prefix = 'km-' + pool_key
+    who = 'Faith Littles' if pool_key == 'littles' else 'Faith Kids'
     parts = []
     cls = 'km-pool'
     if on:
         cls += ' is-on'
     parts.append('<div class="' + cls + '" data-pool="' + pool_key + '">')
-    parts.append('<div class="stats-grid km-att-row">')
-    parts.append(_stat(prefix + '-week', 'This week', 'Both services'))
-    parts.append(_stat(prefix + '-month', 'This month', 'Weekly avg'))
-    parts.append(_stat(prefix + '-last', 'Last month', 'Weekly avg'))
+    parts.append('<div class="stats-grid home-row-att">')
+    parts.append(_month_col(prefix + '-week', 'Present Week', '', 'Both services', ''))
+    parts.append(_month_col(
+        prefix + '-month', 'This month', 'This Month', 'Weekly avg', '',
+        prefix + '-month-head',
+    ))
+    parts.append(_month_col(
+        prefix + '-last', 'Last month', 'Last Month', 'Weekly avg', '',
+        prefix + '-last-head',
+    ))
+    parts.append(_month_col(prefix + '-year', 'Ministry year', '', 'Unique attends', ''))
     parts.append('</div>')
     for hour, label in ((9, '9:00 AM'), (11, '11:00 AM')):
         hp = prefix + '-' + str(hour)
         parts.append('<h3 class="home-row-title">' + label + '</h3>')
-        parts.append('<div class="stats-grid km-att-row">')
+        parts.append('<div class="stats-grid km-service-row">')
         parts.append(_stat(hp + '-week', 'This week', 'Attendance'))
         parts.append(_stat(hp + '-month', 'This month', 'Weekly avg'))
         parts.append(_stat(hp + '-last', 'Last month', 'Weekly avg'))
         parts.append('</div>')
+    parts.append('<p class="meta-line">' + who + ' classes. Head count when it is entered, otherwise recorded attendance.</p>')
     parts.append('</div>')
     return ''.join(parts)
 
@@ -603,7 +684,7 @@ def _parse_drill(key):
     elif rest.startswith('11-'):
         hour = 11
         rest = rest[3:]
-    if rest not in ('week', 'month', 'last'):
+    if rest not in ('week', 'month', 'last', 'year'):
         return None
     return pool, hour, rest
 
@@ -614,16 +695,21 @@ def _home_shell(drill_key=''):
     parts = [
         '<div class="cover-head cover-head-center"><h2>Metrics &amp; Performance</h2>',
         '<p class="meta-line">Ministry year ' + _html(_fy_range_label()) + '</p></div>',
-        _dead_nav(
-            (('Attendance', True), ('Milestones', False), ('Leadership', False), ('Events', False)),
-            'Home sections',
-            True,
-        ),
-        '<div class="home-band home-band-b">',
-        '<div class="km-pool-tabs">',
+        '<nav class="demo-subnav" aria-label="Home sections">',
+        '<a class="dash-tab" href="#km-home-attendance">Attendance</a>',
+        _dead_tab('Milestones', False),
+        _dead_tab('Leadership', False),
+        _dead_tab('Events', False),
+        '</nav>',
+        '<div class="home-band home-band-b" id="km-home-attendance">',
+        '<div class="home-att-head">',
+        '<h3 class="home-row-title home-row-title-artisan" id="km-wayfinder">',
+        'Total Faith Littles Attendance' if littles_on else 'Total Faith Kids Attendance',
+        '</h3>',
+        '<div class="home-att-toggles">',
         '<button type="button" class="btn-col-toggle' + (' is-on' if littles_on else '') + '" data-pool="littles">Faith Littles</button>',
         '<button type="button" class="btn-col-toggle' + ('' if littles_on else ' is-on') + '" data-pool="kids">Faith Kids</button>',
-        '</div>',
+        '</div></div>',
         '<div class="info-banner" id="km-att-note" style="display:none"></div>',
         _pool_shell('littles', littles_on),
         _pool_shell('kids', not littles_on),
@@ -965,6 +1051,45 @@ def _config_form(cfg, raw):
         cfg, 'week_start_dow', 'Week starts on',
         '0 = Monday through 6 = Sunday. FCC default is 6.',
     ))
+    show = {}
+    for k in cfg or {}:
+        show[k] = cfg[k]
+    if not _s(show.get('onboarding_url')):
+        show['onboarding_url'] = ONBOARDING_URL
+    if _cfg_i(show, 'volunteer_list_orgid') <= 0:
+        show['volunteer_list_orgid'] = str(VOLUNTEER_LIST_ORGID)
+    if _cfg_i(show, 'volunteer_program_id') <= 0:
+        show['volunteer_program_id'] = str(VOLUNTEER_PROGRAM_ID)
+    parts.append('<h3>Volunteers</h3>')
+    parts.append(
+        '<p class="meta-line">Faith Littles volunteers go on their own leaders involvement. '
+        'Everyone else goes on the Faith Kids leaders involvement. Create the four subgroups on each.</p>'
+    )
+    parts.append(_cfg_field(
+        show, 'littles_leaders_orgid', 'Faith Littles leaders Org#',
+        'Greeters, Supervisors, Teachers, and Shepherds for Faith Littles.',
+    ))
+    parts.append(_cfg_field(
+        show, 'leaders_orgid', 'Faith Kids leaders Org#',
+        'The same four subgroups for Kindergarten through Refuge 6.',
+    ))
+    for _key, cfg_key, fallback, _cid in ROLE_SPECS:
+        if not _s(show.get(cfg_key)):
+            show[cfg_key] = fallback
+        parts.append(_cfg_field(show, cfg_key, fallback + ' subgroup', 'Default: ' + fallback))
+    parts.append(_cfg_field(
+        show, 'volunteer_list_orgid', 'Prospect list Org#',
+        'Living people whose member type is Prospect. Default 85.',
+    ))
+    parts.append(_cfg_field(
+        show, 'volunteer_program_id', 'Volunteer program id',
+        'Kids enrolled in a class who also serve in this program. Default 1120.',
+    ))
+    parts.append(_cfg_field(
+        show, 'onboarding_url', 'Onboarding page',
+        'A path that starts with / or an http(s) address.',
+        True,
+    ))
     parts.append('<button type="submit" class="btn-primary">Save config</button>')
     parts.append('</div></form>')
     parts.append(_raw_config_block(CONFIG_NAME, raw))
@@ -976,7 +1101,7 @@ def _raw_config_block(name, raw):
     html = '<div class="vbs-card"><h3>Raw file contents</h3>'
     html += '<p class="meta-line">Readonly view of Special Content Text <code>' + _html(name) + '</code>'
     if raw:
-        html += ' · ' + str(len(raw)) + ' characters. The file as stored. Edit with the form above.</p>'
+        html += ' - ' + str(len(raw)) + ' characters. The file as stored. Edit with the form above.</p>'
         shown = raw.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
         html += '<textarea readonly rows="18" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:10px;border:1px solid #e4e2d6;border-radius:8px;background:#0f172a;color:#e2e8f0">' + shown + '</textarea>'
     else:
@@ -1058,22 +1183,34 @@ def _css():
         '.sm-root a.dash-tab{cursor:pointer}'
         '.sm-root .dash-tab.active{border-color:#14283C;background:#14283C;color:#FFFFFF!important}'
         '.cover-head-center,.cover-head-center h2,.cover-head-center .meta-line{text-align:center}'
-        '.cover-head h2{margin:8px 0 4px;color:#14283C;font-weight:500;font-size:28px}'
+        '.cover-head h2{margin:0 0 4px;color:#14283C;font-weight:400;font-size:1.5em}'
         '.meta-line{color:#14283C;opacity:.7;font-size:13px;margin:4px 0 10px}'
-        '.demo-subnav{text-align:center;padding:8px 10px 10px;margin:0 0 14px;'
-        'border:1px solid #DD5B58;border-radius:10px}'
-        '.demo-subnav .dash-tab{margin:3px;border-color:#DD5B58}'
+        '.demo-subnav{text-align:center;position:sticky;top:0;z-index:6;background:#FFFFFF;'
+        'padding:8px 10px 10px;margin:0 0 14px;border:1px solid #DD5B58;border-radius:10px}'
+        '.sm-root .demo-subnav .dash-tab,.sm-root .demo-subnav .dash-tab.active{'
+        'margin:3px;border-color:#DD5B58;background:#FFFFFF;color:#14283C!important}'
         '.home-band{padding:16px 16px 10px;border-radius:12px;margin:0 0 14px}'
         '.home-band-b{background:#EEF0F2}'
-        '.home-row-title{margin:8px 0;color:#14283C;font-size:16px}'
+        '.home-row-title{margin:0 0 8px;color:#14283C;font-size:16px}'
+        '.home-row-title-artisan{color:#DD5B58;font-weight:700}'
+        '.home-att-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px}'
+        '.home-att-head .home-row-title{margin:0}'
+        '.home-att-toggles{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
+        '.home-att-toggles .btn-col-toggle{border-color:#DD5B58;border-radius:6px;font-weight:600}'
         '.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0 0 16px}'
         '.stats-grid>:only-child{max-width:50%}'
-        '.km-att-row{grid-template-columns:1fr 1fr 1fr}'
-        '.km-att-row>:only-child{max-width:none}'
-        '.km-att-row .stat-card{min-width:0;box-sizing:border-box}'
+        '.home-row-att{grid-template-columns:1fr 1fr 1fr 1fr;align-items:stretch}'
+        '.home-row-att>:only-child,.km-service-row>:only-child{max-width:none}'
+        '.km-service-row{grid-template-columns:1fr 1fr 1fr;align-items:stretch}'
+        '.home-month-col{display:flex;flex-direction:column;min-width:0;height:100%}'
+        '.home-month-head{margin:0 0 6px;min-height:3.4em}'
+        '.home-month-title{margin:0;color:#565E66;font-size:18px;font-weight:700}'
+        '.home-month-note{display:block;margin-top:2px;font-size:11px;font-weight:400;font-style:italic;color:#565E66;opacity:.65}'
         '.sm-root .stat-card,.sm-root a.stat-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:10px;'
-        'padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);display:block;'
+        'padding:12px 14px;box-shadow:0 1px 4px rgba(20,40,60,.04);display:flex;flex-direction:column;'
+        'justify-content:center;box-sizing:border-box;height:100%;min-width:0;'
         'color:inherit!important;text-decoration:none!important}'
+        '.sm-root .home-row-att .stat-card{flex:1 1 auto;height:auto;min-height:144px}'
         '.sm-root .stat-card:hover,.sm-root a.stat-card.is-on{border-color:#DD5B58;box-shadow:0 0 0 3px #DD5B58}'
         '.stat-value{font-size:28px;font-weight:700;color:#14283C;line-height:1.1}'
         '.stat-label{font-size:12px;font-weight:600;color:#14283C;margin-top:4px}'
@@ -1090,8 +1227,9 @@ def _css():
         '.vbs-card{background:#FFFFFF;border:1px solid #E2E5E8;border-radius:12px;padding:16px;margin:0 0 16px;'
         'box-shadow:0 1px 4px rgba(20,40,60,.04)}'
         '.vbs-card h3{margin:0 0 8px;color:#14283C;font-size:18px}'
-        '.sm-root .btn-primary{border:none;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;'
-        'font-size:13px;background:#14283C;color:#FFFFFF!important}'
+        '.sm-root .btn-primary,.sm-root a.btn-primary{border:none;border-radius:8px;padding:8px 14px;font-weight:700;'
+        'cursor:pointer;font-size:13px;background:#14283C;color:#FFFFFF!important;text-decoration:none!important;'
+        'display:inline-block}'
         '.km-field{display:block;margin:0 0 12px;min-width:0;font-size:13px;font-weight:700;color:#14283C}'
         '.km-field input{display:block;width:100%;max-width:220px;margin-top:4px;padding:8px 10px;'
         'font:inherit;font-weight:400;font-size:13px;color:#14283C;background:#FFFFFF;'
@@ -1117,6 +1255,26 @@ def _css():
         '.col-sort[data-dir="asc"]::after{content:" \\2191"}'
         '.col-sort[data-dir="desc"]::after{content:" \\2193"}'
         '.empty-state{padding:16px;color:#14283C;opacity:.65;text-align:center}'
+        '.cover-cta{margin:0 0 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}'
+        '.vol-prospect-tile{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;'
+        'min-width:72px;padding:6px 12px;background:#FFFFFF;color:#14283C!important;'
+        'border:2px solid #019CFF;border-radius:8px;text-decoration:none!important;line-height:1.1}'
+        '.vol-prospect-n{font-size:22px;font-weight:700;color:#14283C}'
+        '.vol-prospect-l{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;'
+        'color:#14283C;margin-top:2px}'
+        '.vol-prospect-tile:hover{background:#EEF0F2}'
+        '.sm-root .btn-tag-add{border:none;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;'
+        'font-size:13px;background:#EEF0F2;color:#14283C}'
+        '.tag-modal-overlay{display:none;position:fixed;left:0;top:0;right:0;bottom:0;'
+        'background:rgba(20,40,60,.45);z-index:50;align-items:center;justify-content:center}'
+        '.tag-modal-overlay.visible{display:flex}'
+        '.tag-modal{background:#FFFFFF;border-radius:12px;max-width:420px;width:calc(100% - 32px);overflow:hidden}'
+        '.tag-modal-header{background:#14283C;color:#FFFFFF;padding:14px 16px;font-weight:700}'
+        '.tag-modal-body{padding:16px;color:#14283C}'
+        '.tag-modal-body input[type=text]{width:100%;box-sizing:border-box;margin-top:8px;padding:8px;'
+        'border:1px solid #E2E5E8;border-radius:8px}'
+        '.tag-modal-footer{display:flex;justify-content:flex-end;gap:8px;padding:0 16px 16px}'
+        '.option-row{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0}'
         '@media (max-width:720px){'
         '.sm-root{padding:10px;padding-left:max(10px, env(safe-area-inset-left));'
         'padding-right:max(10px, env(safe-area-inset-right))}'
@@ -1129,8 +1287,10 @@ def _css():
         '.dash-nav-segment,.demo-subnav{width:100%;text-align:center}'
         '.sm-root .dash-tab{margin:3px}'
         '.cover-head h2{font-size:22px}'
-        '.stats-grid,.km-att-row{grid-template-columns:1fr}'
-        '.stats-grid>:only-child,.km-att-row>:only-child{max-width:none}'
+        '.stats-grid,.home-row-att,.km-service-row{grid-template-columns:1fr}'
+        '.stats-grid>:only-child,.home-row-att>:only-child,.km-service-row>:only-child{max-width:none}'
+        '.sm-root .home-row-att .stat-card{min-height:128px}'
+        '.home-att-head,.cover-cta,.home-att-toggles{flex-direction:column;align-items:stretch}'
         '.stat-card.stat-hero{padding:20px 12px}'
         '.stat-card.stat-hero .stat-value{font-size:40px}'
         '.km-pool-tabs{flex-direction:column}'
@@ -1163,27 +1323,31 @@ def _page_script():
         'var root=document.querySelector(".sm-root");'
         'var tabs=root?root.querySelectorAll(".btn-col-toggle"):[];'
         'function show(pool){'
-        'var i,p,panels,on;'
+        'var i,p,panels,on,title;'
         'for(i=0;i<tabs.length;i++){'
         'on=tabs[i].getAttribute("data-pool")===pool;'
         'tabs[i].className=on?"btn-col-toggle is-on":"btn-col-toggle";}'
         'panels=root?root.querySelectorAll(".km-pool"):[];'
         'for(p=0;p<panels.length;p++){'
-        'panels[p].className=panels[p].getAttribute("data-pool")===pool?"km-pool is-on":"km-pool";}}'
+        'panels[p].className=panels[p].getAttribute("data-pool")===pool?"km-pool is-on":"km-pool";}'
+        'title=document.getElementById("km-wayfinder");'
+        'if(title)title.textContent=pool==="littles"?"Total Faith Littles Attendance":"Total Faith Kids Attendance";}'
         'for(i=0;i<tabs.length;i++){tabs[i].onclick=function(){show(this.getAttribute("data-pool"));};}'
         'var note=document.getElementById("km-att-note");'
-        'if(!note)return;'
         'function setText(el, sel, text){var n=el?el.querySelector(sel):null;if(n)n.textContent=text;}'
         'function setCard(id, value, label, sub){'
         'var el=document.getElementById(id);if(!el)return;'
         'setText(el,".stat-value",value);'
         'if(label)setText(el,".stat-label",label);'
         'if(sub)setText(el,".km-note",sub);}'
+        'function setHead(id, text){var el=document.getElementById(id);if(el&&text)el.textContent=text;}'
         'function fill(prefix, block){'
         'if(!block)return;'
-        'setCard(prefix+"-week",block.week,"This week","Both services");'
-        'setCard(prefix+"-month",block.month,block.month_name,block.month_sub);'
-        'setCard(prefix+"-last",block.last,block.last_name,block.last_sub);'
+        'setCard(prefix+"-week",block.week,"Both services","");'
+        'setHead(prefix+"-month-head",block.month_name);'
+        'setCard(prefix+"-month",block.month,"Weekly avg",block.month_sub);'
+        'setHead(prefix+"-last-head",block.last_name);'
+        'setCard(prefix+"-last",block.last,"Weekly avg",block.last_sub);'
         'var hours=block.services||{};'
         'var list=["9","11"];'
         'for(var h=0;h<list.length;h++){'
@@ -1193,23 +1357,32 @@ def _page_script():
         'setCard(hp+"-month",row.month,block.month_name,row.month_sub);'
         'setCard(hp+"-last",row.last,block.last_name,row.last_sub);}}'
         'function unavailable(){'
-        'var vals=root?root.querySelectorAll(".km-pool .stat-value"):[];'
-        'for(var i=0;i<vals.length;i++)vals[i].textContent="Unavailable";}'
+        'var vals=root?root.querySelectorAll(".km-pool .home-row-att .stat-value, .km-pool .km-service-row .stat-value"):[];'
+        'if(!vals.length)vals=root?root.querySelectorAll(".km-pool .stat-value"):[];'
+        'for(var i=0;i<vals.length;i++){if(vals[i].parentNode&&vals[i].parentNode.id&&vals[i].parentNode.id.indexOf("-year")>0)continue;vals[i].textContent="Unavailable";}}'
+        'function yearFail(){setCard("km-littles-year","Unavailable","Unique attends","Ministry year");'
+        'setCard("km-kids-year","Unavailable","Unique attends","Ministry year");}'
         'function attendanceFailed(){unavailable();'
         'cache={titles:{},meetings:[],warn:"Unavailable"};'
-        'if(pending)openDrill(pending);}'
+        'if(pending&&pending.indexOf("-year")<0)openDrill(pending);}'
         'var cache=null;var pending="";'
-        '$.post(window.location.pathname,{tile:"attendance"})'
+        'if(note){$.post(window.location.pathname,{tile:"attendance"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return attendanceFailed();}'
         'if(!r||r.error)return attendanceFailed();'
         'cache=r;'
         'if(r.warn){note.style.display="block";note.textContent=r.warn;}'
         'if(!r.littles&&!r.kids){'
         'var blanks=root?root.querySelectorAll(".km-pool .stat-value"):[];'
-        'for(var b=0;b<blanks.length;b++)blanks[b].textContent="-";}'
+        'for(var b=0;b<blanks.length;b++){if(blanks[b].parentNode&&blanks[b].parentNode.id&&blanks[b].parentNode.id.indexOf("-year")>0)continue;blanks[b].textContent="-";}}'
         'else{fill("km-littles",r.littles);fill("km-kids",r.kids);}'
-        'if(pending)openDrill(pending);})'
+        'if(pending&&pending.indexOf("-year")<0)openDrill(pending);})'
         '.fail(function(){attendanceFailed();});'
+        '$.post(window.location.pathname,{tile:"year"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return yearFail();}'
+        'if(!r||r.error)return yearFail();'
+        'setCard("km-littles-year",String(r.littles),"Unique attends","Ministry year");'
+        'setCard("km-kids-year",String(r.kids),"Unique attends","Ministry year");})'
+        '.fail(function(){yearFail();});}'
         'function closest(el, cls){while(el&&el!==document){'
         'if(el.className&&(" "+el.className+" ").indexOf(" "+cls+" ")>=0)return el;el=el.parentNode;}return null;}'
         'function sortTable(th){var table=th;while(table&&table.tagName!=="TABLE")table=table.parentNode;'
@@ -1233,7 +1406,7 @@ def _page_script():
         'else return null;var hour=0;'
         'if(rest.indexOf("9-")===0){hour=9;rest=rest.substring(2);}'
         'else if(rest.indexOf("11-")===0){hour=11;rest=rest.substring(3);}'
-        'if(rest!=="week"&&rest!=="month"&&rest!=="last")return null;'
+        'if(rest!=="week"&&rest!=="month"&&rest!=="last"&&rest!=="year")return null;'
         'return {pool:pool,hour:hour,window:rest};}'
         'function markCard(key){if(!root)return;'
         'var cards=root.querySelectorAll("a.stat-card");var i;'
@@ -1247,6 +1420,16 @@ def _page_script():
         'if(spec&&spec.pool==="kids")show("kids");'
         'var box=document.getElementById("drill-list");if(!box)return;'
         'box.style.display="block";'
+        'if(spec&&spec.window==="year"){markCard(pending);'
+        'while(box.firstChild)box.removeChild(box.firstChild);'
+        'var waitY=document.createElement("h3");waitY.textContent="Loading...";box.appendChild(waitY);'
+        'box.scrollIntoView(true);'
+        '$.post(window.location.pathname,{tile:"fy-people",drill:pending})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'if(!r||r.error)r={title:"Unique attends",people:[],warn:"Unavailable"};'
+        'renderPeople(box,r.title||"Unique attends",r.people||[],"Kids ministry year",r.warn||"");})'
+        '.fail(function(){renderPeople(box,"Unique attends",[],"Kids ministry year","Unavailable");});'
+        'return;}'
         'if(!cache){while(box.firstChild)box.removeChild(box.firstChild);'
         'var wait=document.createElement("h3");wait.textContent="Loading...";box.appendChild(wait);'
         'box.scrollIntoView(true);return;}'
@@ -1259,9 +1442,105 @@ def _page_script():
         'for(w=0;w<wins.length;w++)if(wins[w]===spec.window)hit=true;'
         'if(hit)rows.push(row);}}'
         'renderDrill({title:title,rows:rows,warn:cache.warn||""});markCard(pending);}'
+        'var tagBtn=null;'
+        'function openTag(btn){tagBtn=btn;'
+        'var ids=String(btn.getAttribute("data-people-ids")||"").split(",");'
+        'var n=0,i;for(i=0;i<ids.length;i++)if(parseInt(ids[i],10)>0)n++;'
+        'var c=document.getElementById("tag-modal-count");'
+        'if(c)c.textContent=n+" people will be added.";'
+        'var input=document.getElementById("tag-name-input");'
+        'if(input)input.value=btn.getAttribute("data-tag-suggest")||"";'
+        'var o=document.getElementById("tag-modal-overlay");'
+        'if(o&&(" "+o.className+" ").indexOf(" visible ")<0)o.className+=" visible";}'
+        'function closeTag(){var o=document.getElementById("tag-modal-overlay");if(!o)return;'
+        'o.className=(" "+o.className+" ").replace(" visible "," ").replace(/^\\s+|\\s+$/g,"");}'
+        'function confirmTag(){if(!tagBtn)return;'
+        'var input=document.getElementById("tag-name-input");'
+        'var clear=document.getElementById("tag-clear-first");'
+        'var open=document.getElementById("tag-open-after");'
+        '$.post(window.location.pathname,{action:"add_to_tag",'
+        'people_ids:tagBtn.getAttribute("data-people-ids")||"",'
+        'tag_name:input?input.value:"",'
+        'clear_first:clear&&clear.checked?"1":"0"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'closeTag();'
+        'if(!r||r.error){window.alert(r&&r.error?r.error:"Tag was not saved.");return;}'
+        'if(open&&open.checked&&r.tag_url)window.open(r.tag_url,"_blank");})'
+        '.fail(function(){window.alert("Tag was not saved.");});}'
+        'function renderPeople(box, title, people, tagSuggest, warn){if(!box)return;'
+        'box.style.display="block";while(box.firstChild)box.removeChild(box.firstChild);'
+        'var h=document.createElement("h3");h.textContent=title||"People";box.appendChild(h);'
+        'if(warn){var ban=document.createElement("div");ban.className="info-banner";ban.textContent=warn;box.appendChild(ban);}'
+        'var actions=document.createElement("div");actions.className="list-actions";'
+        'var count=document.createElement("p");'
+        'count.appendChild(document.createElement("strong")).textContent=String(people.length);'
+        'count.appendChild(document.createTextNode(" people - click a header to sort"));'
+        'actions.appendChild(count);'
+        'if(people.length){var btn=document.createElement("button");btn.type="button";btn.className="btn-tag-add";'
+        'var ids=[],i;for(i=0;i<people.length;i++)if(people[i].id>0)ids.push(people[i].id);'
+        'btn.setAttribute("data-people-ids",ids.join(","));'
+        'btn.setAttribute("data-tag-suggest",tagSuggest||"Kids");'
+        'btn.textContent="Add to Tag";actions.appendChild(btn);}'
+        'box.appendChild(actions);'
+        'if(!people.length){var empty=document.createElement("p");empty.className="empty-state";'
+        'empty.textContent="No people in this list.";box.appendChild(empty);return;}'
+        'var wrap=document.createElement("div");wrap.className="table-scroll";'
+        'var table=document.createElement("table");table.className="people-table";'
+        'var thead=document.createElement("thead");var hr=document.createElement("tr");'
+        'var headers=[["Name","text",0],["Serves","text",0],["Groups","text",0]];'
+        'var mode="roles";'
+        'if(people[0]&&people[0].extra!==undefined){mode="extra";'
+        'headers=[["Name","text",0],["Grade","text",0],["Involvements","text",0]];}'
+        'else if(people[0]&&people[0].grade!==undefined){mode="grade";headers=[["Name","text",0],["Grade","text",0]];}'
+        'for(var c=0;c<headers.length;c++){var th=document.createElement("th");'
+        'th.className="col-sort";th.setAttribute("data-sort",headers[c][1]);'
+        'th.textContent=headers[c][0];hr.appendChild(th);}'
+        'thead.appendChild(hr);table.appendChild(thead);'
+        'var tb=document.createElement("tbody");'
+        'for(var n=0;n<people.length;n++){var row=people[n];var tr=document.createElement("tr");'
+        'if(row.id>0)linkCell(tr,"/Person2/"+row.id,row.name||"");else cell(tr,row.name||"",0);'
+        'if(mode==="grade")cell(tr,row.grade||"",0);'
+        'else if(mode==="extra"){cell(tr,row.grade||"",0);cell(tr,row.extra||"",0);}'
+        'else{cell(tr,row.serves||"",0);cell(tr,row.groups||"",0);}'
+        'tb.appendChild(tr);}'
+        'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);}'
+        'function volCard(id, title, people, tagSuggest, note){'
+        'var card=document.createElement("div");card.className="vbs-card";card.id=id;'
+        'renderPeople(card, title, people, tagSuggest, note||"");return card;}'
+        'function loadVolunteers(){'
+        'var box=document.getElementById("km-vol-lists");if(!box)return;'
+        '$.post(window.location.pathname,{tile:"volunteers"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'while(box.firstChild)box.removeChild(box.firstChild);'
+        'if(!r||r.error){renderPeople(box,"Volunteers",[],"Kids", "Unavailable");return;}'
+        'if(r.warn){var ban=document.createElement("div");ban.className="info-banner";ban.textContent=r.warn;box.appendChild(ban);}'
+        'var roles=r.roles||[];var i;'
+        'for(i=0;i<roles.length;i++){box.appendChild(volCard(roles[i].id,roles[i].label,roles[i].people||[],"Kids "+roles[i].label,roles[i].note||""));}'
+        'box.appendChild(volCard("km-vol-untagged","No role yet",r.untagged||[],"Kids volunteers",r.untagged_note||""));})'
+        '.fail(function(){renderPeople(box,"Volunteers",[],"Kids","Unavailable");});'
+        '$.post(window.location.pathname,{tile:"prospects"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){return;}'
+        'if(!r||r.error)return;'
+        'var n=document.querySelector("#km-prospect .vol-prospect-n");'
+        'if(n)n.textContent=String(r.count);'
+        'var a=document.getElementById("km-prospect");'
+        'if(a&&r.org_id)a.href="/Org/"+r.org_id;})'
+        '.fail(function(){var n=document.querySelector("#km-prospect .vol-prospect-n");if(n)n.textContent="Unavailable";});'
+        '$.post(window.location.pathname,{tile:"serving"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'var host=document.getElementById("km-vol-serving");'
+        'if(!r||r.error)r={title:"Kids serving beyond Kids Ministry",people:[],warn:"Unavailable"};'
+        'renderPeople(host,r.title||"Kids serving beyond Kids Ministry",r.people||[],"Kids serving",r.warn||"");})'
+        '.fail(function(){renderPeople(document.getElementById("km-vol-serving"),"Kids serving beyond Kids Ministry",[],"Kids serving","Unavailable");});}'
         'document.addEventListener("click",function(e){'
-        'var th=closest(e.target,"col-sort");'
+        'var t=e.target;'
+        'var th=closest(t,"col-sort");'
         'if(th){e.preventDefault();sortTable(th);return;}'
+        'if(t&&t.id==="btn-tag-cancel"){e.preventDefault();closeTag();return;}'
+        'if(t&&t.id==="btn-tag-confirm"){e.preventDefault();confirmTag();return;}'
+        'if(t&&t.id==="tag-modal-overlay"){closeTag();return;}'
+        'var tag=closest(e.target,"btn-tag-add");'
+        'if(tag){e.preventDefault();openTag(tag);return;}'
         'var card=closest(e.target,"stat-card");'
         'if(!card||!card.getAttribute("href"))return;'
         'if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.which===2)return;'
@@ -1308,7 +1587,8 @@ def _page_script():
         'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);box.scrollIntoView(true);}'
         'function drillKey(){var m=(window.location.search||"").match(/[?&]drill=([^&#]+)/);'
         'if(!m)return "";try{return decodeURIComponent(m[1]);}catch(e){return m[1];}}'
-        'var drill=drillKey();if(drill)openDrill(drill);'
+        'if(note){var drill=drillKey();if(drill)openDrill(drill);}'
+        'if(document.getElementById("km-vol-lists"))loadVolunteers();'
         '});'
         '</script>'
     )
@@ -1359,10 +1639,15 @@ def _shell(view, body, msg, is_admin, cfg):
     path = _script_path()
     logo = _logo_url(cfg)
     role = 'Admin' if is_admin else 'Access'
-    refresh = path if view != 'config' else path + '?view=config'
-    drill_key = _posted('drill')
-    if view != 'config' and _parse_drill(drill_key):
-        refresh = path + '?view=home&drill=' + _html(drill_key)
+    if view == 'config':
+        refresh = path + '?view=config'
+    elif view == 'volunteers':
+        refresh = path + '?view=volunteers'
+    else:
+        refresh = path
+        drill_key = _posted('drill')
+        if _parse_drill(drill_key):
+            refresh = path + '?view=home&drill=' + _html(drill_key)
     parts = [
         _brand_css(),
         '<style type="text/css">' + _css() + '</style>',
@@ -1389,15 +1674,18 @@ def _shell(view, body, msg, is_admin, cfg):
         cfg_cls = 'dash-tab' + (' active' if view == 'config' else '')
         parts.append('<a class="' + cfg_cls + '" href="' + path + '?view=config">Config</a>')
     parts.append('</div>')
-    parts.append(_dead_nav(
-        (('Volunteers', False), ('Demographics', False), ('Ministry', False), ('Small Groups', False)),
-        'More sections',
-        False,
-    ))
+    parts.append('<div class="dash-nav-segment">')
+    vol_cls = 'dash-tab' + (' active' if view == 'volunteers' else '')
+    parts.append('<a class="' + vol_cls + '" href="' + path + '?view=volunteers">Volunteers</a>')
+    parts.append(_dead_tab('Demographics', False))
+    parts.append(_dead_tab('Ministry', False))
+    parts.append(_dead_tab('Small Groups', False))
+    parts.append('</div>')
     parts.append('</div></nav>')
     if msg:
         parts.append('<div class="info-banner">' + _html(msg) + '</div>')
     parts.append(body)
+    parts.append(_tag_modal())
     parts.append('</div>')
     try:
         model.Script = _page_script()
@@ -1406,8 +1694,489 @@ def _shell(view, body, msg, is_admin, cfg):
     return ''.join(parts)
 
 
+def _tag_modal():
+    return (
+        '<div class="tag-modal-overlay" id="tag-modal-overlay">'
+        '<div class="tag-modal" role="dialog" aria-labelledby="tag-modal-title">'
+        '<div class="tag-modal-header" id="tag-modal-title">Add to Tag</div>'
+        '<div class="tag-modal-body">'
+        '<p id="tag-modal-count"></p>'
+        '<label>Tag name<input type="text" id="tag-name-input" maxlength="50" /></label>'
+        '<label class="option-row"><input type="checkbox" id="tag-clear-first" /> '
+        'Clear the tag first, then add these people</label>'
+        '<label class="option-row"><input type="checkbox" id="tag-open-after" /> '
+        'Open the tag when finished</label>'
+        '</div>'
+        '<div class="tag-modal-footer">'
+        '<button type="button" class="btn-tag-add" id="btn-tag-cancel">Cancel</button>'
+        '<button type="button" class="btn-primary" id="btn-tag-confirm">Add</button>'
+        '</div></div></div>'
+    )
+
+
+def _volunteers_shell(cfg):
+    """Volunteers page. Numbers and lists load after the shell, each on its own request."""
+    oid = _cfg_i(cfg, 'volunteer_list_orgid') or VOLUNTEER_LIST_ORGID
+    return ''.join([
+        '<div class="cover-head cover-head-center"><h2>Volunteers</h2>',
+        '<p class="meta-line">Greeters, Supervisors, Teachers, and Shepherds. '
+        'A person can be in more than one. Faith Littles uses its own leaders involvement.</p></div>',
+        '<div class="cover-cta">',
+        '<a class="vol-prospect-tile" id="km-prospect" href="/Org/' + str(oid) + '" target="_blank" rel="noopener">',
+        '<span class="vol-prospect-n">...</span>',
+        '<span class="vol-prospect-l">Prospects</span></a>',
+        '<a class="btn-primary" href="' + _html(_onboarding_url(cfg)) + '" target="_blank" rel="noopener">'
+        'Open Volunteer Onboarding</a>',
+        '</div>',
+        '<div id="km-vol-lists"><div class="vbs-card"><h3>Loading...</h3></div></div>',
+        '<div class="vbs-card" id="km-vol-serving"><h3>Kids serving beyond Kids Ministry</h3>'
+        '<p class="meta-line">Loading...</p></div>',
+    ])
+
+
+def _cfg_now():
+    cfg = _parse_config(_content_text(CONFIG_NAME))
+    if cfg is None:
+        return {}
+    return cfg
+
+
 def _json_error(msg):
     print json.dumps({'error': msg})
+
+
+def _tile_fail(ex):
+    if _posted('debug') == '1' and _is_admin():
+        print json.dumps({'error': 'tile failed', 'detail': _s(_ex_msg(ex))})
+    else:
+        print '{"error": "tile failed"}'
+
+
+def _run(fn):
+    try:
+        print json.dumps(fn())
+    except Exception, ex:
+        _tile_fail(ex)
+
+
+def _bind_ids(p, names):
+    for nm, val in names:
+        p.AddValue(nm, val)
+
+
+def _in_clause(ids, prefix):
+    parts = []
+    names = []
+    seen = {}
+    i = 0
+    for n in ids or []:
+        n = _i(n)
+        if n <= 0 or n in seen:
+            continue
+        seen[n] = True
+        nm = prefix + str(i)
+        parts.append('@' + nm)
+        names.append((nm, n))
+        i += 1
+    return parts, names
+
+
+def _pool_orgs(cfg, include_prior=True):
+    """Faith Littles is the fl roster. Every other grade is Faith Kids."""
+    littles = []
+    kids = []
+    for key, org_key, prior_key, _label in GRADE_SPECS:
+        bucket = littles if key == 'fl' else kids
+        fields = (org_key, prior_key) if include_prior else (org_key,)
+        for field in fields:
+            n = _cfg_i(cfg, field)
+            if n > 0 and n not in bucket:
+                bucket.append(n)
+    return littles, kids
+
+
+def _class_orgs(cfg):
+    littles, kids = _pool_orgs(cfg, False)
+    out = []
+    for n in littles + kids:
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def _fy_bounds():
+    today = _today()
+    year = today.year if today.month >= 7 else today.year - 1
+    return datetime.date(year, 7, 1), _add_days(today, 1)
+
+
+def _year_payload(cfg):
+    """One Attend count for both pools. 9:00 and 11:00 only, ministry year through tomorrow."""
+    littles, kids = _pool_orgs(cfg, True)
+    all_ids = []
+    for n in littles + kids:
+        if n not in all_ids:
+            all_ids.append(n)
+    if not all_ids:
+        return {'littles': 0, 'kids': 0, 'warn': 'Set class Org#s on the Config tab.'}
+    start, end = _fy_bounds()
+    all_parts, all_names = _in_clause(all_ids, 'oid')
+    lit_parts, lit_names = _in_clause(littles, 'lid')
+    kid_parts, kid_names = _in_clause(kids, 'kid')
+    lit_expr = 'NULL'
+    kid_expr = 'NULL'
+    if lit_parts:
+        lit_expr = 'CASE WHEN a.OrganizationId IN (' + ','.join(lit_parts) + ') THEN a.PeopleId END'
+    if kid_parts:
+        kid_expr = 'CASE WHEN a.OrganizationId IN (' + ','.join(kid_parts) + ') THEN a.PeopleId END'
+    sql = (
+        'SELECT COUNT(DISTINCT ' + lit_expr + ') AS Littles, '
+        'COUNT(DISTINCT ' + kid_expr + ') AS Kids '
+        'FROM dbo.Attend a '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId '
+        'WHERE a.OrganizationId IN (' + ','.join(all_parts) + ') '
+        'AND a.AttendanceFlag = 1 '
+        'AND a.MeetingDate >= @d1 AND a.MeetingDate < @d2 '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND DATEPART(hour, a.MeetingDate) IN (9, 11)'
+    )
+    p = _dd()
+    _bind_ids(p, all_names + lit_names + kid_names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    rows = list(q.QuerySql(sql, p))
+    littles_n = 0
+    kids_n = 0
+    if rows:
+        littles_n = _i(rows[0].Littles)
+        kids_n = _i(rows[0].Kids)
+    return {'littles': littles_n, 'kids': kids_n, 'warn': ''}
+
+
+def _fy_people_payload(cfg, pool):
+    littles, kids = _pool_orgs(cfg, True)
+    ids = littles if pool == 'littles' else kids
+    title = 'Faith Littles unique attends' if pool == 'littles' else 'Faith Kids unique attends'
+    if not ids:
+        return {'title': title, 'people': [], 'warn': 'Set class Org#s on the Config tab.'}
+    start, end = _fy_bounds()
+    parts, names = _in_clause(ids, 'oid')
+    sql = (
+        'SELECT DISTINCT pe.PeopleId, '
+        "ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName, '') + ' ' + ISNULL(pe.LastName, '')))) AS PersonName, "
+        "ISNULL(gl.Description, '') AS GradeLabel "
+        'FROM dbo.Attend a '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = a.PeopleId '
+        'LEFT JOIN lookup.GradeLevel gl ON pe.GradeLevelId = gl.Id '
+        'WHERE a.OrganizationId IN (' + ','.join(parts) + ') '
+        'AND a.AttendanceFlag = 1 '
+        'AND a.MeetingDate >= @d1 AND a.MeetingDate < @d2 '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND DATEPART(hour, a.MeetingDate) IN (9, 11) '
+        'ORDER BY PersonName'
+    )
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('d1', _ymd(start))
+    p.AddValue('d2', _ymd(end))
+    rows = list(q.QuerySql(sql, p))
+    people = []
+    for r in rows:
+        people.append({
+            'id': _i(r.PeopleId),
+            'name': _s(r.PersonName),
+            'grade': _s(r.GradeLabel),
+        })
+    return {'title': title, 'people': people, 'warn': ''}
+
+
+def _merge_groups(left, right):
+    seen = {}
+    out = []
+    for src in (_s(left), _s(right)):
+        for part in src.split(','):
+            name = part.strip()
+            key = name.lower()
+            if name and key not in seen:
+                seen[key] = True
+                out.append(name)
+    return ', '.join(out)
+
+
+def _person_in_group(groups, name):
+    blob = ',' + _s(groups).replace(', ', ',').lower() + ','
+    return (',' + _s(name).lower() + ',') in blob
+
+
+def _leader_rows(org_ids):
+    parts, names = _in_clause(org_ids, 'oid')
+    if not parts:
+        return []
+    sql = (
+        'SELECT pe.PeopleId, '
+        "ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName, '') + ' ' + ISNULL(pe.LastName, '')))) AS PersonName, "
+        "ISNULL(pe.LastName, '') AS LastName, ISNULL(pe.FirstName, '') AS FirstName, "
+        'om.OrganizationId, '
+        "ISNULL(STUFF(("
+        "SELECT ', ' + mt.Name FROM dbo.OrgMemMemTags omt "
+        'INNER JOIN dbo.MemberTags mt ON mt.Id = omt.MemberTagId AND mt.OrgId = omt.OrgId '
+        'WHERE omt.OrgId = om.OrganizationId AND omt.PeopleId = om.PeopleId '
+        "FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS GroupNames "
+        'FROM dbo.OrganizationMembers om '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'WHERE om.OrganizationId IN (' + ','.join(parts) + ') '
+        'AND ISNULL(pe.IsDeceased, 0) = 0'
+    )
+    p = _dd()
+    _bind_ids(p, names)
+    return list(q.QuerySql(sql, p))
+
+
+def _volunteers_payload(cfg):
+    littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
+    kids_oid = _cfg_i(cfg, 'leaders_orgid')
+    roles_meta = []
+    role_names = []
+    for _key, cfg_key, fallback, cid in ROLE_SPECS:
+        gname = _group_name(cfg, cfg_key, fallback)
+        roles_meta.append((gname, fallback, cid))
+        role_names.append(gname)
+    if len(role_names) > 1:
+        listed = ', '.join(role_names[:-1]) + ', or ' + role_names[-1]
+    else:
+        listed = ', '.join(role_names)
+    untagged_note = 'On a leaders involvement, and not in ' + listed + '.'
+    org_ids = []
+    if littles_oid > 0:
+        org_ids.append(littles_oid)
+    if kids_oid > 0 and kids_oid not in org_ids:
+        org_ids.append(kids_oid)
+    if not org_ids:
+        roles = []
+        for gname, fallback, cid in roles_meta:
+            roles.append({
+                'id': cid,
+                'label': fallback,
+                'note': 'Subgroup ' + gname + '. People in more than one role appear in each list.',
+                'people': [],
+            })
+        return {
+            'roles': roles,
+            'untagged': [],
+            'untagged_note': untagged_note,
+            'warn': 'Set the Faith Littles and Faith Kids leaders Org#s on the Config tab.',
+        }
+    by_pid = {}
+    order = []
+    for r in _leader_rows(org_ids):
+        pid = _i(r.PeopleId)
+        if pid <= 0:
+            continue
+        if pid not in by_pid:
+            by_pid[pid] = {
+                'id': pid,
+                'name': _s(r.PersonName),
+                'last': _s(r.LastName),
+                'first': _s(r.FirstName),
+                'groups': '',
+                'orgs': [],
+            }
+            order.append(pid)
+        rec = by_pid[pid]
+        oid = _i(r.OrganizationId)
+        if oid > 0 and oid not in rec['orgs']:
+            rec['orgs'].append(oid)
+        rec['groups'] = _merge_groups(rec['groups'], _s(r.GroupNames))
+    order.sort(key=lambda pid: (
+        _s(by_pid[pid].get('last')).lower(),
+        _s(by_pid[pid].get('first')).lower(),
+        _s(by_pid[pid].get('name')).lower(),
+    ))
+    buckets = {}
+    for gname, fallback, cid in roles_meta:
+        buckets[cid] = []
+    untagged = []
+    for pid in order:
+        rec = by_pid[pid]
+        serves = []
+        if littles_oid > 0 and littles_oid in rec['orgs']:
+            serves.append('Faith Littles')
+        if kids_oid > 0 and kids_oid in rec['orgs']:
+            serves.append('Faith Kids')
+        person = {
+            'id': pid,
+            'name': rec['name'],
+            'serves': ', '.join(serves),
+            'groups': rec['groups'],
+        }
+        matched = False
+        for gname, _fallback, cid in roles_meta:
+            if _person_in_group(rec['groups'], gname):
+                buckets[cid].append(person)
+                matched = True
+        if not matched:
+            untagged.append(person)
+    roles = []
+    for gname, fallback, cid in roles_meta:
+        roles.append({
+            'id': cid,
+            'label': fallback,
+            'note': 'Subgroup ' + gname + '. People in more than one role appear in each list.',
+            'people': buckets[cid],
+        })
+    return {
+        'roles': roles,
+        'untagged': untagged,
+        'untagged_note': untagged_note,
+        'warn': '',
+    }
+
+
+def _prospects_payload(cfg):
+    oid = _cfg_i(cfg, 'volunteer_list_orgid') or VOLUNTEER_LIST_ORGID
+    sql = (
+        'SELECT COUNT(*) AS Cnt '
+        'FROM dbo.OrganizationMembers om '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'INNER JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId '
+        'WHERE om.OrganizationId = @oid '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) = 'PROSPECT'"
+    )
+    p = _dd()
+    p.AddValue('oid', oid)
+    rows = list(q.QuerySql(sql, p))
+    count = _i(rows[0].Cnt) if rows else 0
+    return {'count': count, 'org_id': oid}
+
+
+def _sql_org_in_program(org_alias, div_alias, prog_param):
+    """Org is under a program through DivOrg, ProgDiv, or Division.ProgId."""
+    return (
+        '(EXISTS (SELECT 1 FROM dbo.DivOrg do_vp '
+        'INNER JOIN dbo.ProgDiv pd_vp ON pd_vp.DivId = do_vp.DivId '
+        'WHERE do_vp.OrgId = ' + org_alias + '.OrganizationId '
+        'AND pd_vp.ProgId = ' + prog_param + ') '
+        'OR EXISTS (SELECT 1 FROM dbo.ProgDiv pd_vp2 '
+        'WHERE pd_vp2.DivId = ' + org_alias + '.DivisionId '
+        'AND pd_vp2.ProgId = ' + prog_param + ') '
+        'OR ISNULL(' + div_alias + '.ProgId, 0) = ' + prog_param + ')'
+    )
+
+
+def _serving_payload(cfg):
+    title = 'Kids serving beyond Kids Ministry'
+    standing = _class_orgs(cfg)
+    if not standing:
+        return {'title': title, 'people': [], 'warn': 'Set class Org#s on the Config tab.'}
+    vol_prog = _cfg_i(cfg, 'volunteer_program_id') or VOLUNTEER_PROGRAM_ID
+    extra = _id_list((cfg or {}).get('volunteer_extra_orgids'))
+    st_parts, st_names = _in_clause(standing, 'st')
+    extra_sql = ''
+    ex_names = []
+    if extra:
+        ex_parts, ex_names = _in_clause(extra, 'ex')
+        if ex_parts:
+            extra_sql = ' OR o2.OrganizationId IN (' + ','.join(ex_parts) + ') '
+    prog_sql = '1=0'
+    if vol_prog > 0:
+        prog_sql = _sql_org_in_program('o2', 'd2', '@vprog')
+    match_sql = '(' + prog_sql + extra_sql + ')'
+    st_frag = ','.join(st_parts)
+    sql = (
+        'SELECT DISTINCT pe.PeopleId, '
+        "ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName, '') + ' ' + ISNULL(pe.LastName, '')))) AS PersonName, "
+        "ISNULL(gl.Description, '') AS GradeLabel, "
+        "ISNULL(STUFF((SELECT ', ' + o2.OrganizationName "
+        'FROM dbo.OrganizationMembers om2 '
+        'INNER JOIN dbo.Organizations o2 ON o2.OrganizationId = om2.OrganizationId '
+        'LEFT JOIN dbo.Division d2 ON o2.DivisionId = d2.Id '
+        'WHERE om2.PeopleId = pe.PeopleId '
+        'AND om2.OrganizationId NOT IN (' + st_frag + ') '
+        'AND ' + match_sql + ' '
+        'ORDER BY o2.OrganizationName '
+        "FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS Extra "
+        'FROM dbo.OrganizationMembers om '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'LEFT JOIN lookup.GradeLevel gl ON pe.GradeLevelId = gl.Id '
+        'WHERE om.OrganizationId IN (' + st_frag + ') '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND EXISTS (SELECT 1 FROM dbo.OrganizationMembers omx '
+        'INNER JOIN dbo.Organizations o2 ON o2.OrganizationId = omx.OrganizationId '
+        'LEFT JOIN dbo.Division d2 ON o2.DivisionId = d2.Id '
+        'WHERE omx.PeopleId = om.PeopleId '
+        'AND omx.OrganizationId NOT IN (' + st_frag + ') '
+        'AND ' + match_sql + ') '
+        'ORDER BY PersonName'
+    )
+    p = _dd()
+    _bind_ids(p, st_names + ex_names)
+    if vol_prog > 0:
+        p.AddValue('vprog', vol_prog)
+    rows = list(q.QuerySql(sql, p))
+    people = []
+    for r in rows:
+        people.append({
+            'id': _i(r.PeopleId),
+            'name': _s(r.PersonName),
+            'grade': _s(r.GradeLabel),
+            'extra': _s(r.Extra),
+        })
+    return {'title': title, 'people': people, 'warn': ''}
+
+
+def _parse_people_ids(raw):
+    ids = []
+    seen = {}
+    for part in _s(raw).replace(';', ',').split(','):
+        n = _i(part)
+        if n > 0 and n not in seen:
+            seen[n] = True
+            ids.append(n)
+            if len(ids) > 2000:
+                return None
+    return ids
+
+
+def _add_people_to_tag(people_ids_raw, tag_name, clear_first):
+    owner_id = 0
+    try:
+        owner_id = int(model.UserPeopleId)
+    except:
+        owner_id = 0
+    if not owner_id:
+        return {'error': 'You must be signed in to add people to a tag.'}
+    tag_name = _s(tag_name).replace('!', '_').strip()
+    if not tag_name:
+        return {'error': 'Tag name is required.'}
+    if len(tag_name) > 50:
+        return {'error': 'Tag name is too long (max 50 characters).'}
+    people_ids = _parse_people_ids(people_ids_raw)
+    if people_ids is None:
+        return {'error': 'Too many people for one tag.'}
+    if not people_ids:
+        return {'error': 'No people to add to the tag.'}
+    clear = _s(clear_first).lower() in ('1', 'true', 'yes', 'clear')
+    query = "peopleids='" + ','.join([str(pid) for pid in people_ids]) + "'"
+    model.AddTag(query, tag_name, int(owner_id), clear)
+    try:
+        import urllib
+        raw_name = tag_name
+        try:
+            if isinstance(raw_name, unicode):
+                raw_name = raw_name.encode('utf-8')
+        except:
+            pass
+        tag_q = urllib.quote(raw_name)
+    except:
+        tag_q = _s(tag_name).replace(' ', '%20')
+    return {
+        'ok': True,
+        'tag_name': tag_name,
+        'count': len(people_ids),
+        'cleared': clear,
+        'tag_url': '/Tags?tag=' + tag_q,
+    }
 
 
 def tile_attendance():
@@ -1443,7 +2212,40 @@ def tile_drill():
             print '{"error": "tile failed"}'
 
 
-TILES = {'attendance': tile_attendance, 'drill': tile_drill}
+def tile_year():
+    _run(lambda: _year_payload(_cfg_now()))
+
+
+def tile_fy_people():
+    spec = _parse_drill(_posted('drill'))
+    if not spec or spec[1] is not None or spec[2] != 'year':
+        _json_error('unknown drill')
+        return
+    pool = spec[0]
+    _run(lambda: _fy_people_payload(_cfg_now(), pool))
+
+
+def tile_volunteers():
+    _run(lambda: _volunteers_payload(_cfg_now()))
+
+
+def tile_prospects():
+    _run(lambda: _prospects_payload(_cfg_now()))
+
+
+def tile_serving():
+    _run(lambda: _serving_payload(_cfg_now()))
+
+
+TILES = {
+    'attendance': tile_attendance,
+    'drill': tile_drill,
+    'year': tile_year,
+    'fy-people': tile_fy_people,
+    'volunteers': tile_volunteers,
+    'prospects': tile_prospects,
+    'serving': tile_serving,
+}
 
 
 def main():
@@ -1479,6 +2281,14 @@ def main():
             return
         _redirect('Config saved.', 'config')
         return
+    if is_post and _posted('action') == 'add_to_tag':
+        try:
+            print json.dumps(_add_people_to_tag(
+                _posted('people_ids'), _posted('tag_name'), _posted('clear_first'),
+            ))
+        except Exception, ex:
+            _tile_fail(ex)
+        return
     if is_post:
         fn = TILES.get(_posted('tile'))
         if not fn:
@@ -1492,11 +2302,16 @@ def main():
         cfg = {}
     is_admin = _is_admin()
     view = _posted('view').lower()
-    if view != 'config' or not is_admin:
+    if view == 'config':
+        if not is_admin:
+            view = 'home'
+    elif view != 'volunteers':
         view = 'home'
     msg = _posted('msg')
     if view == 'config':
         body = _config_form(cfg, raw)
+    elif view == 'volunteers':
+        body = _volunteers_shell(cfg)
     else:
         body = _home_shell(_posted('drill'))
     _show(_shell(view, body, msg, is_admin, cfg))

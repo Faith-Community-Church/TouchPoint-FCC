@@ -1,6 +1,8 @@
 # Metrics Dashboard Standard
 
-Every page in `PythonTools/MetricsDashboards/` uses the Student Ministry Central layout. The reference is `PythonTools/MetricsDashboards/StudentMinistryCentral/StudentMinistryCentral.py`. Paste `Standards/StyleGuides/previews/MetricsDashboardPreview.py` into Special Content → Python Scripts as `MetricsDashboardPreview`, then open `/PyScriptForm/MetricsDashboardPreview`.
+This is the look for a script that declares `# Category: Metrics Dashboard`. How the page runs is [RUNTIME_STANDARD](../RUNTIME_STANDARD.md). This file assumes that declaration and does not choose another look.
+
+The reference is `PythonTools/MetricsDashboards/StudentMinistryCentral/StudentMinistryCentral.py`. Paste `Standards/StyleGuides/previews/MetricsDashboardPreview.py` into Special Content → Python Scripts as `MetricsDashboardPreview`, then open `/PyScriptForm/MetricsDashboardPreview`.
 
 The page is a staff view of the numbers. It reads. The Config view is the write, and it writes that script's Special Content text record.
 

@@ -1,6 +1,8 @@
 # User Tool Standard
 
-Every page in `PythonTools/UserTools/` uses the Involvement Dashboard layout. The reference is `PythonTools/UserTools/InvolvementDashboardOverview.py` (the Involvement Dashboard). Paste `Standards/StyleGuides/previews/UserToolPreview.py` into Special Content → Python Scripts as `UserToolPreview`, then open `/PyScriptForm/UserToolPreview`.
+This is the look for a script that declares `# Category: User Tool`. How the page runs is [RUNTIME_STANDARD](../RUNTIME_STANDARD.md), including SEC-01a when the subject is the signed-in person. This file assumes that declaration and does not choose another look.
+
+The reference is `PythonTools/UserTools/InvolvementDashboardOverview.py` (the Involvement Dashboard). Paste `Standards/StyleGuides/previews/UserToolPreview.py` into Special Content → Python Scripts as `UserToolPreview`, then open `/PyScriptForm/UserToolPreview`.
 
 The page opens on a search, then shows one subject: an involvement, a person, or the signed-in person's own record. It is wide, card-based, and uses Downriver and Azure.
 

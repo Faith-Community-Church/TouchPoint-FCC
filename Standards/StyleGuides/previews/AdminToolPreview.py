@@ -1,4 +1,6 @@
 #Roles=Admin
+# Category: Admin Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: AdminToolPreview.py
 # Purpose: Show the Admin Tool Standard inside TouchPoint's page,
 #   using the Rejoin Past Members shell.

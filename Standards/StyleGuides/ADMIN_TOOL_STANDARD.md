@@ -1,6 +1,8 @@
 # Admin Tool Standard
 
-Every page in `PythonTools/AdminTools/` uses the Rejoin Past Members layout. The reference is `PythonTools/AdminTools/RejoinPastMembers.py`. Paste `Standards/StyleGuides/previews/AdminToolPreview.py` into Special Content → Python Scripts as `AdminToolPreview`, then open `/PyScriptForm/AdminToolPreview`.
+This is the look for a script that declares `# Category: Admin Tool`. How the page runs, including the confirm-before-write rule, is [RUNTIME_STANDARD](../RUNTIME_STANDARD.md). This file assumes that declaration and does not choose another look.
+
+The reference is `PythonTools/AdminTools/RejoinPastMembers.py`. Paste `Standards/StyleGuides/previews/AdminToolPreview.py` into Special Content → Python Scripts as `AdminToolPreview`, then open `/PyScriptForm/AdminToolPreview`.
 
 The page finds people or involvements and can change those records. Copy the stylesheet below and replace the `rj-` prefix with a short name for that page (`ra-`, `iro-`).
 

@@ -1,4 +1,6 @@
 #Roles=Admin
+# Category: User Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: UserToolPreview.py
 # Purpose: Show the User Tool Standard inside TouchPoint's page,
 #   using the same PyScriptForm chrome as the Involvement Dashboard.

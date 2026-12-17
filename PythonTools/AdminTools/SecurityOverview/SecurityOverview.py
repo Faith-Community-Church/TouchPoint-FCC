@@ -1,4 +1,7 @@
 #Roles=Admin
+# Category: Admin Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
+# Look: Standards/StyleGuides/ADMIN_TOOL_STANDARD.md
 # Script: SecurityOverview.py
 # Purpose: Checklist of church-controlled TouchPoint security, plus the cleanup
 #   steps an administrator can take from the results.
@@ -20,7 +23,8 @@
 #
 # IronPython notes (TouchPoint embeds IronPython 2.7):
 #   - Use print without parentheses; except Exception, ex
-#   - Put the UI in model.Form on GET. Print the HTML on POST.
+#   - GET paints the shell only (PAGE-02). Each section is its own POST tile.
+#   - A write is its own POST and asks before it runs (SEC-09).
 #   - SQL parameters go through model.DynamicData(). Never concatenate
 #     user input into SQL.
 #   - Do not assign to q. q is TouchPoint's query object. A search string
@@ -352,10 +356,10 @@ def _styles():
     css = """
 <style>
 .page-header { display: none !important; }
-.so-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 48px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: {{linen}}; box-sizing: border-box; }
+.so-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: #F5F5F5; box-sizing: border-box; }
 .so-root * { box-sizing: border-box; }
-.so-head { background: {{downriver}}; color: #ffffff; border-radius: 12px; padding: 22px 28px; margin-bottom: 16px; }
-.so-head h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; }
+.so-head { background: {{downriver}}; color: #ffffff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+.so-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
 .so-head p { margin: 0; font-size: 14px; line-height: 1.5; color: {{hawkes}}; }
 .so-nav { margin-top: 12px !important; }
 .so-nav a { color: #ffffff; margin-right: 16px; font-weight: 600; }
@@ -375,21 +379,21 @@ button.so-kpi:hover { background: {{linen}}; }
 .so-kpi-label { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: {{downriver}}; }
 .so-kpi-value { font-size: 28px; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; }
 .so-kpi-sub { font-size: 13px; line-height: 1.35; color: {{downriver}}; }
-.so-card { background: #ffffff; border: 1px solid {{hawkes}}; border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }
+.so-card { background: #ffffff; border: 1px solid #E4E2D6; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
 .so-card h2 { margin: 0 0 8px; font-size: 18px; color: {{downriver}}; }
 .so-card h3 { margin: 16px 0 8px; font-size: 15px; color: {{downriver}}; }
 .so-meta { font-size: 14px; margin: 0 0 10px; line-height: 1.45; }
 .so-meta a, .so-card a, table.so a { color: {{azure}}; text-decoration: none; }
 .so-note { border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; line-height: 1.45; }
-.so-note.ok { background: {{hawkes}}; color: {{forest}}; }
-.so-note.bad { background: {{linen}}; color: {{deep-copper}}; border-left: 4px solid {{vermillion}}; }
+.so-note.ok { background: #E7F5EE; color: {{forest}}; }
+.so-note.bad { background: #FDECEA; color: {{deep-copper}}; border-left: 4px solid {{vermillion}}; }
 .so-note.info { background: {{linen}}; color: {{downriver}}; }
 .so-findings { margin: 0; padding-left: 18px; }
 .so-findings li { margin: 4px 0; }
-.so-table-wrap { overflow: auto; max-height: 520px; border: 1px solid {{hawkes}}; border-radius: 8px; }
+.so-table-wrap { overflow: auto; max-height: 520px; border: 1px solid #E4E2D6; border-radius: 8px; -webkit-overflow-scrolling: touch; }
 table.so { width: 100%; border-collapse: collapse; font-size: 13px; background: #ffffff; }
 table.so-wide { min-width: 960px; }
-table.so th, table.so td { text-align: left; padding: 10px 12px; border-bottom: 1px solid {{hawkes}}; vertical-align: top; }
+table.so th, table.so td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #EEEEEE; vertical-align: top; }
 table.so th { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: {{downriver}}; background: {{linen}}; position: sticky; top: 0; z-index: 1; }
 table.so tbody tr:hover td { background: {{hawkes}}; }
 table.so tr.so-flag td { background: {{linen}}; }
@@ -400,7 +404,7 @@ table.so tr.so-flag td { background: {{linen}}; }
 .so-pill.warn { background: {{crusta}}; color: {{black-pearl}}; }
 .so-pill.ok { background: {{forest}}; color: #ffffff; }
 .so-pill.call { background: {{deep-copper}}; color: #ffffff; }
-.so-muted { color: {{downriver}}; opacity: 0.7; }
+.so-muted { color: #666677; }
 .so-actions form { display: inline; margin: 0 6px 6px 0; }
 .so-btn { font: inherit; border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; background: {{downriver}}; color: #ffffff; }
 .so-btn.warn { background: {{deep-copper}}; color: #ffffff; }
@@ -408,7 +412,7 @@ table.so tr.so-flag td { background: {{linen}}; }
 .so-ok { color: {{forest}}; }
 .so-value { max-width: 320px; word-break: break-word; white-space: pre-wrap; }
 .so-filter { margin: 0 0 8px; font-size: 13px; }
-.so-filter input, .so-search input { font: inherit; color: {{black-pearl}}; border: 1px solid {{hawkes}}; border-radius: 6px; padding: 7px 9px; min-width: 16em; background: #ffffff; }
+.so-filter input, .so-search input { font: inherit; color: {{black-pearl}}; border: 1px solid #CFCABB; border-radius: 6px; padding: 7px 9px; min-width: 16em; background: #ffffff; }
 .so-search { position: relative; max-width: 36em; margin: 0 0 12px; }
 .so-search input { width: 100%; box-sizing: border-box; }
 .so-results { display: none; position: absolute; z-index: 5; left: 0; right: 0; max-height: 280px; overflow: auto; background: #ffffff; border: 1px solid {{hawkes}}; border-radius: 8px; margin-top: 4px; }
@@ -418,6 +422,14 @@ table.so tr.so-flag td { background: {{linen}}; }
 .so-result small { display: block; color: {{downriver}}; margin-top: 2px; }
 .so-empty { padding: 8px 10px; color: {{downriver}}; font-size: 13px; }
 code.so { font-size: 12px; color: {{downriver}}; }
+@media (max-width: 720px) {
+  .so-root { padding: 10px 10px 32px; }
+  .so-kpis { grid-template-columns: 1fr; }
+  .so-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .so-tab { white-space: nowrap; }
+  .so-search, .so-filter input, .so-search input, .so-btn { width: 100%; max-width: none; }
+  table.so { font-size: 12px; }
+}
 </style>
 """
     for key in BRAND.keys():
@@ -425,7 +437,7 @@ code.so { font-size: 12px; color: {{downriver}}; }
     return css
 
 
-def _script():
+def _script(boot, role_id, user_id, org_id):
     js = """
 <script>
 function soFilter(input, tableId) {
@@ -445,8 +457,33 @@ function soFilter(input, tableId) {
 }
 function soPost(form) {
   var msg = form.getAttribute('data-confirm') || '';
-  if (!msg) return true;
-  return confirm(msg);
+  if (msg && !confirm(msg)) return false;
+  var data = [];
+  var fields = form.getElementsByTagName('input');
+  var i;
+  for (i = 0; i < fields.length; i++) {
+    if (!fields[i].name) continue;
+    data.push(encodeURIComponent(fields[i].name) + '=' + encodeURIComponent(fields[i].value || ''));
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', soScriptUrl, true);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+  xhr.onload = function() {
+    var r = null;
+    try { r = JSON.parse(xhr.responseText || ''); } catch (err) { r = null; }
+    var box = document.getElementById('so-notices');
+    if (!r) {
+      if (box) box.innerHTML = '<div class="so-note bad">The action did not return a readable result.</div>';
+      return;
+    }
+    var html = '';
+    if (r.error) html += '<div class="so-note bad">' + soEsc(r.error) + '</div>';
+    if (r.notice) html += '<div class="so-note ok">' + soEsc(r.notice) + '</div>';
+    if (box) box.innerHTML = html;
+    if (r.tile) soLoadTile(r.tile, true);
+  };
+  xhr.send(data.join('&'));
+  return false;
 }
 function soKnownTab(id) {
   return !!document.getElementById('so-tab-' + id);
@@ -503,11 +540,21 @@ function soHideOrgResults() {
   box.innerHTML = '';
 }
 function soChooseOrg(id) {
+  if (!id) return;
+  soOrgId = String(id);
   var hidden = document.getElementById('so-org-id');
-  var form = document.getElementById('so-org-form');
-  if (!hidden || !form || !id) return;
-  hidden.value = String(id);
-  form.submit();
+  if (hidden) hidden.value = soOrgId;
+  soHideOrgResults();
+  try {
+    var search = window.location.search || '';
+    if (search.indexOf('orgid=') >= 0) search = search.replace(/orgid=[^&]*/, 'orgid=' + encodeURIComponent(soOrgId));
+    else if (search.length) search += '&orgid=' + encodeURIComponent(soOrgId);
+    else search = '?orgid=' + encodeURIComponent(soOrgId);
+    if (search.indexOf('tab=') < 0) search += '&tab=involvement';
+    if (window.history && window.history.replaceState) window.history.replaceState(null, '', window.location.pathname + search);
+  } catch (err) {}
+  soTab('involvement');
+  soLoadTile('involvement', true);
 }
 function soOrgClick(e) {
   e = e || window.event;
@@ -594,9 +641,10 @@ function soSearchOrgs(immediate) {
   if (immediate) run();
   else soOrgTimer = setTimeout(run, 250);
 }
-(function() {
+function soBindOrg() {
   var input = document.getElementById('so-org-search');
-  if (!input) return;
+  if (!input || input.getAttribute('data-bound') === '1') return;
+  input.setAttribute('data-bound', '1');
   input.oninput = function() { soSearchOrgs(false); };
   input.onkeydown = function(e) {
     e = e || window.event;
@@ -608,17 +656,119 @@ function soSearchOrgs(immediate) {
       return false;
     }
   };
-  if (document.addEventListener) {
+  if (document.addEventListener && !window.soOrgDoc) {
+    window.soOrgDoc = true;
     document.addEventListener('click', function(e) {
       var target = e.target || e.srcElement;
       var wrap = document.getElementById('so-org-wrap');
       if (wrap && target && wrap.contains && !wrap.contains(target)) soHideOrgResults();
     });
   }
-})();
+}
+var soBoot = '{{BOOT}}';
+var soRoleId = '{{ROLEID}}';
+var soUserId = '{{USERID}}';
+var soOrgId = '{{ORGID}}';
+var soTiles = ['privileged', 'signin', 'stale', 'twofactor', 'policy', 'hygiene', 'content', 'tokens', 'batch'];
+var soFindingMap = {};
+var soPending = 0;
+function soFill(id, html) {
+  var el = document.getElementById(id);
+  if (el) el.innerHTML = html;
+}
+function soKpi(id, value, sub, tone) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.className = 'so-kpi ' + tone;
+  var label = el.getAttribute('data-label') || '';
+  el.innerHTML = '<div class="so-kpi-label">' + soEsc(label) + '</div><div class="so-kpi-value">' + soEsc(String(value)) + '</div><div class="so-kpi-sub">' + soEsc(sub) + '</div>';
+}
+function soRenderFindings() {
+  var box = document.getElementById('so-findings');
+  var items = [];
+  var name, list, i;
+  for (name in soFindingMap) {
+    if (!soFindingMap.hasOwnProperty(name)) continue;
+    list = soFindingMap[name] || [];
+    for (i = 0; i < list.length; i++) items.push(list[i]);
+  }
+  soKpi('so-kpi-review', items.length, items.length ? 'Items below need a look' : 'Nothing is flagged', items.length ? 'bad' : 'ok');
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = '<div class="so-note ok">These checks did not find a problem. Open a tab to see the evidence.</div>';
+    return;
+  }
+  var html = '<div class="so-note bad"><p class="so-meta">Needs review</p><ul class="so-findings">';
+  for (i = 0; i < items.length; i++) {
+    html += '<li><a href="#" onclick="soTab(\\'' + items[i].tab + '\\'); return false;">' + soEsc(items[i].text) + '</a></li>';
+  }
+  html += '</ul></div>';
+  box.innerHTML = html;
+}
+function soApplyKpi(name, kpi) {
+  if (!kpi) return;
+  if (name === 'privileged') {
+    var flagged = kpi.flagged || 0;
+    soKpi('so-kpi-priv', kpi.logins || 0, flagged ? (flagged + ' flagged') : 'None flagged', flagged ? 'warn' : 'ok');
+  }
+  if (name === 'signin') {
+    var failed = kpi.failed || 0;
+    var multi = kpi.multi || 0;
+    var tone = kpi.privFail ? 'bad' : (failed ? 'warn' : 'ok');
+    soKpi('so-kpi-fail', failed, 'Invalid and mobile, 72 hours', tone);
+    soKpi('so-kpi-ip', multi, 'Privileged logins, 72 hours', multi ? 'bad' : 'ok');
+  }
+}
+function soLoadTile(name, quiet) {
+  var xhr = new XMLHttpRequest();
+  var body = 'tile=' + encodeURIComponent(name);
+  if (name === 'role') body += '&roleid=' + encodeURIComponent(soRoleId);
+  if (name === 'person') body += '&userid=' + encodeURIComponent(soUserId);
+  if (name === 'involvement') body += '&orgid=' + encodeURIComponent(soOrgId);
+  xhr.open('POST', soScriptUrl, true);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+  xhr.onload = function() {
+    var r = null;
+    try { r = JSON.parse(xhr.responseText || ''); } catch (err) { r = null; }
+    var target = 'so-panel-' + name;
+    if (name === 'role' || name === 'person') target = 'so-drill';
+    if (name === 'involvement') target = 'so-panel-involvement';
+    if (!r || r.error && !r.html) {
+      soFill(target, '<p class="so-meta">This section did not load.</p>');
+    } else {
+      soFill(target, r.html || '');
+      if (name === 'involvement') soBindOrg();
+    }
+    if (r && r.findings) soFindingMap[name] = r.findings;
+    soApplyKpi(name, r && r.kpi);
+    if (!quiet) soPending -= 1;
+    if (soPending <= 0) soRenderFindings();
+  };
+  xhr.onerror = function() {
+    soFill('so-panel-' + name, '<p class="so-meta">This section did not load.</p>');
+    if (!quiet) {
+      soPending -= 1;
+      if (soPending <= 0) soRenderFindings();
+    }
+  };
+  xhr.send(body);
+}
+soBindOrg();
+if (soBoot === 'role') soLoadTile('role', true);
+else if (soBoot === 'person') soLoadTile('person', true);
+else {
+  soPending = soTiles.length;
+  for (var soI = 0; soI < soTiles.length; soI++) soLoadTile(soTiles[soI], false);
+  if (soOrgId && soOrgId !== '0') soLoadTile('involvement', true);
+}
 </script>
 """
-    return js.replace('{{SCRIPT}}', SCRIPT_PATH)
+    js = js.replace('{{SCRIPT}}', SCRIPT_PATH)
+    js = js.replace('{{BOOT}}', boot)
+    js = js.replace('{{ROLEID}}', str(int(role_id)))
+    js = js.replace('{{USERID}}', str(int(user_id)))
+    js = js.replace('{{ORGID}}', str(int(org_id)))
+    return js
 
 
 def _ext(href, label):
@@ -2485,8 +2635,8 @@ WHERE om.OrganizationId = CAST(@OrgId AS int)
     return _i(_row(rows[0], 'MemberCount'), 0)
 
 
-def _involvement_section():
-    org_id = _i(_form_val('orgid'), 0)
+def _involvement_section(shell_only=False):
+    org_id = 0 if shell_only else _i(_form_val('orgid'), 0)
     chosen = ''
     html = '<div class="so-card" id="involvement"><h2>Lookup by involvement</h2>'
     html += '<p class="so-meta">Type at least 2 characters. Matches appear as you type. '
@@ -2608,7 +2758,7 @@ def _ajax():
     try:
         _json_out(_search_involvements(_form_val('term')))
     except Exception, ex:
-        _json_out({'error': _ex_msg(ex)})
+        _json_out({'error': 'Search failed.'})
 
 
 def _home_page():
@@ -2744,7 +2894,7 @@ def _page(notice, error, body):
     if notice:
         html += '<div class="so-note ok">' + _html(notice) + '</div>'
     html += body
-    html += _script()
+    html += _script('home', 0, 0, 0)
     html += '</div>'
     return html
 
@@ -2769,38 +2919,265 @@ def _error_page(ex):
     return html
 
 
+def _as_findings(pairs):
+    found = []
+    for tab, text in pairs:
+        found.append({'tab': tab, 'text': text})
+    return found
+
+
+def _emit(html, findings=None, kpi=None):
+    payload = {'html': html or '', 'findings': findings or []}
+    if kpi:
+        payload['kpi'] = kpi
+    _json_out(payload)
+
+
+def _placeholder(label):
+    return '<p class="so-meta">Loading ' + _html(label) + '...</p>'
+
+
+def _home_shell():
+    html = '<div class="so-kpis">'
+    html += '<button type="button" class="so-kpi" id="so-kpi-review" data-label="Needs review" onclick="soTab(\'home\')">'
+    html += '<div class="so-kpi-label">Needs review</div><div class="so-kpi-value">...</div><div class="so-kpi-sub">Checking</div></button>'
+    html += '<button type="button" class="so-kpi" id="so-kpi-priv" data-label="Privileged logins" onclick="soTab(\'privileged\')">'
+    html += '<div class="so-kpi-label">Privileged logins</div><div class="so-kpi-value">...</div><div class="so-kpi-sub">Checking</div></button>'
+    html += '<button type="button" class="so-kpi" id="so-kpi-fail" data-label="Failed sign-ins" onclick="soTab(\'signin\')">'
+    html += '<div class="so-kpi-label">Failed sign-ins</div><div class="so-kpi-value">...</div><div class="so-kpi-sub">Checking</div></button>'
+    html += '<button type="button" class="so-kpi" id="so-kpi-ip" data-label="More than one address" onclick="soTab(\'signin\')">'
+    html += '<div class="so-kpi-label">More than one address</div><div class="so-kpi-value">...</div><div class="so-kpi-sub">Checking</div></button>'
+    html += '</div><div id="so-findings"><p class="so-meta">Loading the checklist...</p></div>'
+    return html
+
+
+def _shell(boot):
+    # PAGE-02: no query runs while this HTML is built.
+    html = _styles()
+    html += '<div class="so-root">'
+    html += _head()
+    html += '<div id="so-notices"></div>'
+    if boot == 'role' or boot == 'person':
+        html += '<div id="so-drill"><p class="so-meta">Loading...</p></div>'
+    else:
+        html += _tab_bar()
+        html += _panel('home', _home_shell())
+        html += _panel('involvement', _involvement_section(True))
+        for key, label in TABS:
+            if key == 'home' or key == 'involvement':
+                continue
+            html += _panel(key, _placeholder(label))
+    html += '</div>'
+    script = _script(boot, _requested_role_id(), _requested_user_id(), _i(_form_val('orgid'), 0))
+    return html, script
+
+
+def _batch_pack():
+    settings = _settings()
+    present, batch_value = _setting_get(settings, 'MorningBatchUsername')
+    batch_users = []
+    if present and _raw(batch_value).strip():
+        batch_users = _group_batch(_batch_rows(batch_value))
+    return {
+        'settings': settings,
+        'batch_present': present,
+        'batch_value': batch_value,
+        'batch_users': batch_users,
+    }
+
+
+def tile_privileged():
+    rows = _privileged_logins()
+    counts = _flag_counts(rows)
+    pairs = []
+    if counts['locked']:
+        pairs.append(('privileged', _n(counts['locked'], 'privileged login is locked.', 'privileged logins are locked.')))
+    if counts['unapproved']:
+        pairs.append(('privileged', _n(counts['unapproved'], 'privileged login is not approved.', 'privileged logins are not approved.')))
+    if counts['must']:
+        pairs.append(('privileged', _n(counts['must'], 'privileged login must change its password.', 'privileged logins must change their password.')))
+    if counts['mfa']:
+        pairs.append(('twofactor', _n(counts['mfa'], 'privileged login has two-factor off.', 'privileged logins have two-factor off.')))
+    if counts['stale']:
+        pairs.append(('stale', _n(counts['stale'], 'privileged login has no login in 90 days.', 'privileged logins have no login in 90 days.')))
+    flagged = 0
+    for row in rows:
+        if _login_flags(row):
+            flagged += 1
+    _emit(_privileged_section(rows), _as_findings(pairs), {'logins': len(rows), 'flagged': flagged})
+
+
+def tile_signin():
+    sign = _signin_bundle()
+    pairs = []
+    if sign['priv_fail']:
+        pairs.append(('signin', _n(len(sign['priv_fail']), 'privileged login had a failed sign-in in 72 hours.', 'privileged logins had a failed sign-in in 72 hours.')))
+    if sign['multi_ip']:
+        pairs.append(('signin', _n(len(sign['multi_ip']), 'privileged login signed in from more than one address in 72 hours.', 'privileged logins signed in from more than one address in 72 hours.')))
+    _emit(_signin_section(sign), _as_findings(pairs), {
+        'failed': sign['invalid'] + sign['mobile'],
+        'multi': len(sign['multi_ip']),
+        'privFail': 1 if sign['priv_fail'] else 0,
+    })
+
+
+def tile_stale():
+    pack = _batch_pack()
+    name = pack['batch_value'] if pack['batch_present'] else ''
+    _emit(_stale_section(_privileged_logins(), name))
+
+
+def tile_twofactor():
+    _emit(_twofactor_section(_privileged_logins(), _settings()))
+
+
+def tile_policy():
+    policy = _policy_rows(_settings())
+    pairs = []
+    for row in policy:
+        if not row['ok']:
+            pairs.append(('policy', row['detail']))
+    _emit(_policy_section(policy), _as_findings(pairs))
+
+
+def tile_hygiene():
+    dupes = _duplicate_logins()
+    orphans = _orphan_logins()
+    pack = _batch_pack()
+    name = pack['batch_value'] if pack['batch_present'] else ''
+    pairs = []
+    people_n = _people_id_count(dupes)
+    if people_n == 1:
+        pairs.append(('hygiene', '1 person has more than one login.'))
+    elif people_n:
+        pairs.append(('hygiene', str(people_n) + ' people have more than one login.'))
+    if orphans:
+        pairs.append(('hygiene', _n(len(orphans), 'login has no people record.', 'logins have no people record.')))
+    _emit(_hygiene_section(dupes, orphans, _privileged_logins(), name), _as_findings(pairs))
+
+
+def tile_content():
+    rows = _special_content()
+    editors = _holders('SpecialContentFull')
+    sql_n, python_n, ungated = _content_counts(rows)
+    pairs = []
+    if ungated:
+        pairs.append(('content', _n(ungated, 'SQL or Python script is not limited by a roles line.', 'SQL or Python scripts are not limited by a roles line.')))
+    _emit(_content_section(rows, editors), _as_findings(pairs))
+
+
+def tile_tokens():
+    rows = _open_tokens()
+    open_ended = _token_open_ended(rows)
+    pairs = []
+    if open_ended:
+        pairs.append(('tokens', _n(open_ended, 'access token has no expiration.', 'access tokens have no expiration.')))
+    _emit(_token_section(rows), _as_findings(pairs))
+
+
+def tile_batch():
+    pack = _batch_pack()
+    pairs = []
+    if not pack['batch_present']:
+        pairs.append(('batch', 'MorningBatchUsername is missing.'))
+    elif _raw(pack['batch_value']).strip() == '':
+        pairs.append(('batch', 'MorningBatchUsername is blank.'))
+    elif not pack['batch_users']:
+        pairs.append(('batch', 'MorningBatchUsername is set, and no login has that username.'))
+    else:
+        called = []
+        for user in pack['batch_users']:
+            for name in _callout_names(user['roles']):
+                if name not in called:
+                    called.append(name)
+            if not _bit(user['row'], 'IsApproved'):
+                pairs.append(('batch', 'The morning batch login ' + _s(_row(user['row'], 'Username')) + ' is not approved.'))
+            if _bit(user['row'], 'IsLockedOut'):
+                pairs.append(('batch', 'The morning batch login ' + _s(_row(user['row'], 'Username')) + ' is locked.'))
+        if called:
+            pairs.append(('batch', 'The morning batch login has ' + _join_and(called) + '.'))
+    _emit(_batch_section(pack), _as_findings(pairs))
+
+
+def tile_involvement():
+    _emit(_involvement_section())
+
+
+def tile_role():
+    _emit(_role_page(_requested_role_id()))
+
+
+def tile_person():
+    _emit(_person_page(_requested_user_id()))
+
+
+TILES = {
+    'privileged': tile_privileged,
+    'signin': tile_signin,
+    'stale': tile_stale,
+    'twofactor': tile_twofactor,
+    'policy': tile_policy,
+    'hygiene': tile_hygiene,
+    'content': tile_content,
+    'tokens': tile_tokens,
+    'batch': tile_batch,
+    'involvement': tile_involvement,
+    'role': tile_role,
+    'person': tile_person,
+}
+
+
+def _run_tile(name):
+    fn = TILES.get(name)
+    if not fn:
+        _json_out({'error': 'unknown tile', 'html': '<p class="so-meta">Unknown section.</p>', 'findings': []})
+        return
+    try:
+        fn()
+    except Exception, ex:
+        _json_out({'error': 'tile failed', 'html': '<p class="so-meta">This section did not load.</p>', 'findings': []})
+
+
 model.Header = 'Security overview'
 model.Title = 'Security overview'
 
-if _form_val('ajax').lower() == 'true':
-    _ajax()
-else:
-    try:
-        _bind_script_path()
-        if not _is_admin():
-            _show(_styles() + '<div class="so-root"><div class="so-note bad">Admin role is required.</div></div>')
+try:
+    _bind_script_path()
+    if not _is_admin():
+        # SEC-01: before any query, on GET and POST.
+        if _is_post():
+            print '{"error": "not authorized"}'
         else:
-            notice = ''
-            error = ''
-            action = ''
-            if _is_post():
-                action = _form_val('action')
-            if action == 'notify2fa':
-                notice, error = _notify_mfa(_requested_user_id())
-            elif action == 'notify2faall':
-                notice, error = _notify_mfa_all()
-            elif action == 'clear2faoptout':
-                notice, error = _clear_mfa_optout(_requested_user_id())
-            elif action:
-                error = 'This page does not change roles or passwords, and it does not turn two-factor on for someone.'
-            _bind_tab()
-            view = _view()
-            if view == 'role':
-                body = _role_page(_requested_role_id())
-            elif view == 'person':
-                body = _person_page(_requested_user_id())
-            else:
-                body = _home_page()
-            _show(_page(notice, error, body))
-    except Exception, ex:
+            model.Form = _styles() + '<div class="so-root"><div class="so-note bad">Admin role is required.</div></div>'
+    elif _form_val('ajax').lower() == 'true':
+        _ajax()
+    elif not _is_post():
+        _bind_tab()
+        view = _view()
+        if view == 'role':
+            boot = 'role'
+        elif view == 'person':
+            boot = 'person'
+        else:
+            boot = 'home'
+        model.Form, model.Script = _shell(boot)
+    else:
+        action = _form_val('action')
+        if action == 'notify2fa':
+            notice, error = _notify_mfa(_requested_user_id())
+            _json_out({'notice': notice, 'error': error, 'tile': 'twofactor'})
+        elif action == 'notify2faall':
+            notice, error = _notify_mfa_all()
+            _json_out({'notice': notice, 'error': error, 'tile': 'twofactor'})
+        elif action == 'clear2faoptout':
+            notice, error = _clear_mfa_optout(_requested_user_id())
+            _json_out({'notice': notice, 'error': error, 'tile': 'twofactor'})
+        elif action:
+            _json_out({'error': 'This page does not change roles or passwords, and it does not turn two-factor on for someone.'})
+        else:
+            _run_tile(_form_val('tile'))
+except Exception, ex:
+    if _is_post():
+        print '{"error": "tile failed"}'
+    else:
         _show(_error_page(ex))
