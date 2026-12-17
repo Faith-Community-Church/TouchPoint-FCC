@@ -18,10 +18,10 @@
 #   Paste over KidsMinistryCentral so /PyScriptForm/KidsMinistryCentral
 #   runs this file.
 # Config: Special Content -> Text -> KidsMinistryCentralConfig
-#   Saving updates class Org#s, leader Org#s, subgroup names, the Faith
-#   Littles and Faith Kids prospect lists, the volunteer program, the
-#   onboarding link, week start, and the header logo URL. Other saved
-#   settings stay.
+#   Saving updates class Org#s, leader Org#s, subgroup names, the
+#   volunteer program, the onboarding link, week start, and the header
+#   logo URL. Prospect counts use the leader Org#s. Other saved settings
+#   stay.
 # Brand: Special Content -> Text -> FccBrandStyle
 #
 # IronPython 2.7: print without parentheses; except Exception, ex
@@ -407,8 +407,6 @@ def _save_owned(existing):
     cfg['leaders_orgid'] = _i(_form_val('leaders_orgid', '0'), 0)
     for _key, cfg_key, fallback, _cid in ROLE_SPECS:
         cfg[cfg_key] = _s(_form_val(cfg_key)) or fallback
-    cfg['littles_prospect_orgid'] = _i(_form_val('littles_prospect_orgid', '0'), 0)
-    cfg['kids_prospect_orgid'] = _i(_form_val('kids_prospect_orgid', '0'), 0)
     prog = _i(_form_val('volunteer_program_id', '0'), 0)
     cfg['volunteer_program_id'] = prog if prog > 0 else VOLUNTEER_PROGRAM_ID
     cfg['onboarding_url'] = _safe_href(_form_val('onboarding_url')) or ONBOARDING_URL
@@ -1065,30 +1063,16 @@ def _config_form(cfg, raw):
     )
     parts.append(_cfg_field(
         show, 'littles_leaders_orgid', 'Faith Littles leaders Org#',
-        'Greeters, Supervisors, Teachers, and Shepherds for Faith Littles.',
+        'Greeters, Supervisors, Teachers, and Shepherds for Faith Littles. Prospects are counted on this involvement.',
     ))
     parts.append(_cfg_field(
         show, 'leaders_orgid', 'Faith Kids leaders Org#',
-        'The same four subgroups for Kindergarten through Refuge 6.',
+        'The same four subgroups for Kindergarten through Refuge 6. Prospects are counted on this involvement.',
     ))
     for _key, cfg_key, fallback, _cid in ROLE_SPECS:
         if not _s(show.get(cfg_key)):
             show[cfg_key] = fallback
         parts.append(_cfg_field(show, cfg_key, fallback + ' subgroup', 'Default: ' + fallback))
-    parts.append(_cfg_field(
-        show, 'littles_prospect_orgid', 'Faith Littles prospect list Org#',
-        'Living people whose member type is Prospect on the Faith Littles list.',
-    ))
-    parts.append(_cfg_field(
-        show, 'kids_prospect_orgid', 'Faith Kids prospect list Org#',
-        'Living people whose member type is Prospect on the Faith Kids list.',
-    ))
-    old_list = _cfg_i(cfg, 'volunteer_list_orgid')
-    if old_list > 0 and _cfg_i(show, 'littles_prospect_orgid') <= 0 and _cfg_i(show, 'kids_prospect_orgid') <= 0:
-        parts.append(
-            '<p class="meta-line">The earlier single prospect list was Org# '
-            + str(old_list) + '. Enter each list above.</p>'
-        )
     parts.append(_cfg_field(
         show, 'volunteer_program_id', 'Volunteer program id',
         'Kids enrolled in a class who also serve in this program. Default 1120.',
@@ -1742,8 +1726,8 @@ def _prospect_tile(el_id, oid, label):
 
 def _volunteers_shell(cfg):
     """Volunteers page. Numbers and lists load after the shell, each on its own request."""
-    littles_oid = _cfg_i(cfg, 'littles_prospect_orgid')
-    kids_oid = _cfg_i(cfg, 'kids_prospect_orgid')
+    littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
+    kids_oid = _cfg_i(cfg, 'leaders_orgid')
     return ''.join([
         '<div class="cover-head cover-head-center"><h2>Volunteers</h2>',
         '<p class="meta-line">Greeters, Supervisors, Teachers, and Shepherds. '
@@ -2059,15 +2043,15 @@ def _volunteers_payload(cfg):
 
 
 def _prospects_payload(cfg):
-    """One count for both prospect lists. Each number is living Prospects on that Org#."""
-    littles = _cfg_i(cfg, 'littles_prospect_orgid')
-    kids = _cfg_i(cfg, 'kids_prospect_orgid')
+    """One count for both leader involvements. Each number is living Prospects on that Org#."""
+    littles = _cfg_i(cfg, 'littles_leaders_orgid')
+    kids = _cfg_i(cfg, 'leaders_orgid')
     empty = {
         'littles': 0, 'kids': 0,
         'littles_org_id': littles, 'kids_org_id': kids, 'warn': '',
     }
     if littles <= 0 and kids <= 0:
-        empty['warn'] = 'Set the Faith Littles and Faith Kids prospect list Org#s on the Config tab.'
+        empty['warn'] = 'Set the Faith Littles and Faith Kids leaders Org#s on the Config tab.'
         return empty
     lit_sql = '0'
     kid_sql = '0'
