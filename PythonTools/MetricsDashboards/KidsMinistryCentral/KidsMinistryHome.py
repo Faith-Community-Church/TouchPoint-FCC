@@ -8,6 +8,8 @@
 #   ministry-year unique attends, at 9:00 AM and 11:00 AM. Each number
 #   opens the rows behind it. Volunteers lists the four leader subgroups.
 #   Config edits the class Org#s, leader Org#s, and the header logo.
+#   Volunteer Management lists current Members on each leaders involvement.
+#   Staff with Next Gen, and Admin, can set Extra Value dates there.
 # Author: Jake Pierson
 # Date: 2026-12-17
 #
@@ -48,6 +50,17 @@ HEADER_LOGO_URL = (
 ROLES = ['Access']
 VOLUNTEER_PROGRAM_ID = 1120
 ONBOARDING_URL = '/PyScriptForm/VolunteerOnboardingDashboard'
+# lookup.AttendType: Member=30. Members tab, not Prospect and not Leader.
+ATTEND_TYPE_MEMBER = 30
+MINOR_MAX_AGE = 17
+BG_REPORT_PMM = 1
+BG_REPORT_MS_TRAINING = 3
+BG_STATUS_COMPLETE = 3
+EV_APP_REVIEWED = 'KIDS MIN Volunteer Application Reviewed'
+EV_HANDBOOK_LITTLES = 'Littles Handbook Signed'
+EV_HANDBOOK_KIDS = 'Kids Handbook Signed'
+EV_INPERSON_KIDS = 'Kids In Person Training'
+EV_MINOR_SAFETY = 'Minor_Child_Protection_Training_Date'
 # key, config field, default SubGroup name, card id
 ROLE_SPECS = (
     ('greeters', 'greeters_group_name', 'Greeters', 'km-vol-greeters'),
@@ -272,6 +285,13 @@ def _can_access():
         if _in_role(name):
             return True
     return False
+
+
+def _can_manage_volunteers():
+    """Admin, or both Staff and Next Gen. Same gate as the Awana staff list."""
+    if _is_admin():
+        return True
+    return _in_role('Staff') and _in_role('Next Gen')
 
 
 def _content_text(name):
@@ -1274,6 +1294,17 @@ def _css():
         'border:1px solid #E2E5E8;border-radius:8px}'
         '.tag-modal-footer{display:flex;justify-content:flex-end;gap:8px;padding:0 16px 16px}'
         '.option-row{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0}'
+        '.km-manage-filter{display:block;margin:0 0 12px;font-size:13px;font-weight:700;color:#14283C}'
+        '.km-manage-filter select{display:block;margin-top:4px;padding:8px 10px;font:inherit;font-weight:400;'
+        'font-size:13px;color:#14283C;background:#FFFFFF;border:1px solid #E2E5E8;border-radius:8px}'
+        '.km-date-input{padding:4px 6px;font:inherit;font-size:12px;color:#14283C;border:1px solid #E2E5E8;'
+        'border-radius:6px;background:#FFFFFF}'
+        '.km-date-done{font-weight:600}'
+        '.km-date-update{margin-left:6px;border:1px solid #E2E5E8;border-radius:6px;padding:2px 8px;'
+        'background:#EEF0F2;color:#14283C;font:inherit;font-size:12px;font-weight:600;cursor:pointer}'
+        '.km-na{color:#565E66;font-style:italic}'
+        '.km-minor{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:8px;font-size:11px;'
+        'font-weight:700;background:#EEF0F2;color:#14283C}'
         '@media (max-width:720px){'
         '.sm-root{padding:10px;padding-left:max(10px, env(safe-area-inset-left));'
         'padding-right:max(10px, env(safe-area-inset-right))}'
@@ -1512,16 +1543,80 @@ def _page_script():
         'else{cell(tr,row.serves||"",0);cell(tr,row.groups||"",0);}'
         'tb.appendChild(tr);}'
         'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);}'
-        'var volCache=null;'
-        'function volCount(block, key){'
+        'var volCache=null;var manageCache=null;var manageFilter={littles:"all",kids:"all"};'
+        'function volCount(block, key, pool){'
+        'if(key==="manage"){var mb=manageCache&&manageCache[pool]?manageCache[pool]:null;return mb?(mb.people||[]).length:0;}'
         'if(key==="roster")return (block.roster||[]).length;'
         'if(key==="untagged")return (block.untagged||[]).length;'
         'var roles=block.roles||[],i;'
         'for(i=0;i<roles.length;i++)if(roles[i].key===key)return (roles[i].people||[]).length;'
         'return 0;}'
+        'function manageMissing(p, filter){'
+        'if(filter==="app")return !p.app_date;'
+        'if(filter==="bg")return !p.is_minor&&!p.bg_date;'
+        'if(filter==="video")return !p.video_date;'
+        'if(filter==="inperson")return !!p.inperson_edit&&!p.inperson_date;'
+        'if(filter==="handbook")return !p.is_minor&&!p.handbook_date;'
+        'return true;}'
+        'function escHtml(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+        'function manageDateCell(p, field, iso, shown, editable){'
+        'if(!editable)return escHtml(shown||"");'
+        'var input="<input type=\\"date\\" class=\\"km-date-input\\" data-pid=\\""+String(p.id)+"\\" data-field=\\""+escHtml(field)+"\\" data-pool=\\""+escHtml(p.pool||"")+"\\" value=\\""+escHtml(iso||"")+"\\">";'
+        'if(!shown)return input;'
+        'return "<span class=\\"km-date-done\\">"+escHtml(shown)+"</span> <button type=\\"button\\" class=\\"km-date-update\\">Update date</button> <span class=\\"km-date-panel\\" style=\\"display:none\\">"+input+"</span>";}'
+        'function renderManage(pool){'
+        'var box=document.getElementById("km-vol-list-"+pool);if(!box)return;'
+        'var who=pool==="littles"?"Faith Littles":"Faith Kids";'
+        'var block=(manageCache&&manageCache[pool])||{people:[],warn:""};'
+        'var people=block.people||[];var filter=manageFilter[pool]||"all";'
+        'var shown=[],i;for(i=0;i<people.length;i++)if(manageMissing(people[i],filter))shown.push(people[i]);'
+        'while(box.firstChild)box.removeChild(box.firstChild);'
+        'var h=document.createElement("h3");h.textContent=who+" volunteer management";box.appendChild(h);'
+        'if(block.warn){var ban=document.createElement("div");ban.className="info-banner";ban.textContent=block.warn;box.appendChild(ban);}'
+        'var note=document.createElement("p");note.className="meta-line";'
+        'note.textContent="Current Members on this leaders involvement. Background Check and adult Video Training come from the background-check record and stay read-only. Faith Littles In-Person Training has no Extra Value yet.";'
+        'box.appendChild(note);'
+        'var lab=document.createElement("label");lab.className="km-manage-filter";lab.appendChild(document.createTextNode("Show"));'
+        'var sel=document.createElement("select");sel.setAttribute("data-pool",pool);'
+        'var opts=[["all","Everyone"],["app","Missing Application Reviewed"],["bg","Missing Background Check"],["video","Missing Video / Safety Training"],["inperson","Missing In-Person Training"],["handbook","Missing Handbook"]];'
+        'for(i=0;i<opts.length;i++){var op=document.createElement("option");op.value=opts[i][0];op.textContent=opts[i][1];if(opts[i][0]===filter)op.selected=true;sel.appendChild(op);}'
+        'sel.onchange=function(){manageFilter[this.getAttribute("data-pool")] = this.value;renderManage(this.getAttribute("data-pool"));};'
+        'lab.appendChild(sel);box.appendChild(lab);'
+        'var count=document.createElement("p");count.appendChild(document.createElement("strong")).textContent=String(shown.length);'
+        'count.appendChild(document.createTextNode(" people"));box.appendChild(count);'
+        'if(!shown.length){var empty=document.createElement("p");empty.className="empty-state";empty.textContent="No people in this list.";box.appendChild(empty);return;}'
+        'var wrap=document.createElement("div");wrap.className="table-scroll";'
+        'var table=document.createElement("table");table.className="people-table";'
+        'var thead=document.createElement("thead");var hr=document.createElement("tr");'
+        'var headers=["Name","Age","Application Reviewed","Background Check Approved","Video / Safety Training","In-Person Training","Handbook Signed"];'
+        'for(i=0;i<headers.length;i++){var th=document.createElement("th");th.textContent=headers[i];hr.appendChild(th);} '
+        'thead.appendChild(hr);table.appendChild(thead);'
+        'var tb=document.createElement("tbody");'
+        'for(i=0;i<shown.length;i++){var p=shown[i];p.pool=pool;var tr=document.createElement("tr");'
+        'var td=document.createElement("td");'
+        'if(p.id>0){var a=document.createElement("a");a.href="/Person2/"+p.id;a.target="_blank";a.rel="noopener";a.textContent=p.name||"";td.appendChild(a);}'
+        'else td.textContent=p.name||"";'
+        'if(p.is_minor){var pill=document.createElement("span");pill.className="km-minor";pill.textContent="Minor";td.appendChild(pill);}'
+        'tr.appendChild(td);'
+        'cell(tr,p.age===""||p.age===null||p.age===undefined?"":String(p.age),0);'
+        'var appTd=document.createElement("td");appTd.innerHTML=manageDateCell(p,"app",p.app_iso,p.app_date,true);tr.appendChild(appTd);'
+        'var bgTd=document.createElement("td");'
+        'if(p.is_minor){bgTd.className="km-na";bgTd.textContent="not applicable";}else bgTd.textContent=p.bg_date||"";'
+        'tr.appendChild(bgTd);'
+        'var vidTd=document.createElement("td");'
+        'if(p.is_minor)vidTd.innerHTML=manageDateCell(p,"video",p.video_iso,p.video_date,true);else vidTd.textContent=p.video_date||"";'
+        'tr.appendChild(vidTd);'
+        'var ipTd=document.createElement("td");'
+        'if(p.inperson_edit)ipTd.innerHTML=manageDateCell(p,"inperson",p.inperson_iso,p.inperson_date,true);'
+        'tr.appendChild(ipTd);'
+        'var hbTd=document.createElement("td");'
+        'if(p.is_minor){hbTd.className="km-na";hbTd.textContent="not applicable";}'
+        'else hbTd.innerHTML=manageDateCell(p,"handbook",p.handbook_iso,p.handbook_date,true);'
+        'tr.appendChild(hbTd);tb.appendChild(tr);}'
+        'table.appendChild(tb);wrap.appendChild(table);box.appendChild(wrap);}'
         'function fillVol(pool){'
-        'if(!volCache||!document.getElementById("km-vol-list-"+pool))return;'
-        'var block=volCache[pool]||{};'
+        'if(!document.getElementById("km-vol-list-"+pool))return;'
+        'var block=(volCache&&volCache[pool])||{};'
         'var who=pool==="littles"?"Faith Littles":"Faith Kids";'
         'var nav=document.getElementById("km-vol-nav-"+pool);'
         'var btns=nav?nav.querySelectorAll(".km-vol-nav-btn"):[];'
@@ -1530,12 +1625,34 @@ def _page_script():
         'listKey=btns[i].getAttribute("data-vol-list")||"roster";'
         'if((" "+btns[i].className+" ").indexOf(" is-on ")>=0)key=listKey;'
         'label=btns[i].getAttribute("data-vol-label")||"";'
-        'btns[i].textContent=label+" ("+volCount(block, listKey)+")";}'
+        'btns[i].textContent=label+" ("+volCount(block, listKey, pool)+")";}'
+        'if(key==="manage"){if(!manageCache){var wait=document.getElementById("km-vol-list-"+pool);if(wait){while(wait.firstChild)wait.removeChild(wait.firstChild);var wh=document.createElement("h3");wh.textContent="Loading...";wait.appendChild(wh);}return;}renderManage(pool);return;}'
+        'if(!volCache)return;'
         'var people=block.roster||[],title=who+" master roster",note=block.warn||"";'
         'if(key==="untagged"){people=block.untagged||[];title=who+" - no role yet";note=block.untagged_note||block.warn||"";}'
         'else if(key!=="roster"){var roles=block.roles||[];'
         'for(i=0;i<roles.length;i++)if(roles[i].key===key){people=roles[i].people||[];title=who+" - "+roles[i].label;note=roles[i].note||block.warn||"";}}'
         'renderPeople(document.getElementById("km-vol-list-"+pool),title,people,title,note);}'
+        'function saveManageDate(inp){'
+        'var pid=parseInt(inp.getAttribute("data-pid"),10)||0;'
+        'var field=inp.getAttribute("data-field")||"";'
+        'var pool=inp.getAttribute("data-pool")||"";'
+        'var dateVal=inp.value||"";'
+        'var ask=dateVal?"Save this date?":"Clear this date?";'
+        'if(!window.confirm(ask)){renderManage(pool);return;}'
+        'inp.disabled=true;'
+        '$.post(window.location.pathname,{action:"set_volunteer_date",people_id:String(pid),pool:pool,field:field,ev_date:dateVal})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'if(!r||r.error){window.alert(r&&r.error?r.error:"Date was not saved.");renderManage(pool);return;}'
+        'var block=manageCache&&manageCache[pool]?manageCache[pool]:null;var people=block?block.people||[]:[];var i;'
+        'for(i=0;i<people.length;i++){if(people[i].id!==pid)continue;'
+        'if(field==="app"){people[i].app_date=r.date||"";people[i].app_iso=r.iso||"";}'
+        'else if(field==="video"){people[i].video_date=r.date||"";people[i].video_iso=r.iso||"";}'
+        'else if(field==="inperson"){people[i].inperson_date=r.date||"";people[i].inperson_iso=r.iso||"";}'
+        'else if(field==="handbook"){people[i].handbook_date=r.date||"";people[i].handbook_iso=r.iso||"";}'
+        'break;}'
+        'renderManage(pool);})'
+        '.fail(function(){window.alert("Date was not saved.");renderManage(pool);});}'
         'function loadVolunteers(){'
         'var box=document.getElementById("km-vol-lists");if(!box)return;'
         'var navBtns=box.querySelectorAll(".km-vol-nav-btn");var s;'
@@ -1543,6 +1660,23 @@ def _page_script():
         'var nav=this.parentNode;var all=nav.querySelectorAll(".km-vol-nav-btn"),j;'
         'for(j=0;j<all.length;j++)all[j].className=all[j]===this?"km-vol-nav-btn is-on":"km-vol-nav-btn";'
         'fillVol(nav.id.indexOf("littles")>=0?"littles":"kids");};}'
+        'box.addEventListener("click",function(e){'
+        'var t=e.target;if(!t||!t.className||(" "+t.className+" ").indexOf(" km-date-update ")<0)return;'
+        'var panel=t.nextSibling;while(panel&&panel.nodeType!==1)panel=panel.nextSibling;'
+        'if(panel){panel.style.display="inline";t.style.display="none";var inp=panel.querySelector("input");if(inp)inp.focus();}});'
+        'box.addEventListener("change",function(e){'
+        'var t=e.target;if(!t||!t.className||(" "+t.className+" ").indexOf(" km-date-input ")<0)return;'
+        'saveManageDate(t);});'
+        'if(box.querySelector("[data-vol-list=manage]")){'
+        '$.post(window.location.pathname,{tile:"vol_management"})'
+        '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
+        'if(!r||r.error)manageCache={littles:{people:[],warn:"Unavailable"},kids:{people:[],warn:"Unavailable"}};'
+        'else manageCache=r;'
+        'var on=box.querySelector(".btn-col-toggle.is-on");'
+        'fillVol(on&&on.getAttribute("data-pool")?on.getAttribute("data-pool"):"kids");})'
+        '.fail(function(){manageCache={littles:{people:[],warn:"Unavailable"},kids:{people:[],warn:"Unavailable"}};'
+        'var on=box.querySelector(".btn-col-toggle.is-on");'
+        'fillVol(on&&on.getAttribute("data-pool")?on.getAttribute("data-pool"):"kids");});}'
         '$.post(window.location.pathname,{tile:"volunteers"})'
         '.done(function(d){var r;try{r=JSON.parse(d);}catch(e){r=null;}'
         'if(!r||r.error){volCache={littles:{roster:[],roles:[],untagged:[],warn:"Unavailable"},kids:{roster:[],roles:[],untagged:[],warn:"Unavailable"}};}'
@@ -1782,6 +1916,8 @@ def _vol_pool_shell(pool, on, cfg):
     for key, cfg_key, fallback, _cid in ROLE_SPECS:
         buttons.append(_vol_nav_btn(key, _group_name(cfg, cfg_key, fallback), False))
     buttons.append(_vol_nav_btn('untagged', 'No role yet', False))
+    if _can_manage_volunteers():
+        buttons.append(_vol_nav_btn('manage', 'Volunteer Management', False))
     cls = 'km-vol-pool'
     if on:
         cls += ' is-on'
@@ -2137,6 +2273,278 @@ def _volunteers_payload(cfg):
     }
 
 
+def _fmt_mdy(day):
+    if not day:
+        return ''
+    return str(day.month) + '/' + str(day.day) + '/' + str(day.year)
+
+
+def _fmt_iso_day(day):
+    if not day:
+        return ''
+    return day.strftime('%Y-%m-%d')
+
+
+def _parse_ev_day(date_val, str_val):
+    """PeopleExtra date, or a date stored as text. None when the value is not a date."""
+    if date_val is not None and not _is_null(date_val):
+        day = _as_date(date_val)
+        if day:
+            return day
+    raw = _s(str_val)
+    if not raw:
+        return None
+    for fmt in ('%m/%d/%Y', '%Y-%m-%d', '%m/%d/%y'):
+        try:
+            return datetime.datetime.strptime(raw, fmt).date()
+        except:
+            pass
+    return None
+
+
+def _ev_pair(date_val, str_val):
+    day = _parse_ev_day(date_val, str_val)
+    if day:
+        return _fmt_mdy(day), _fmt_iso_day(day)
+    raw = _s(str_val)
+    if raw:
+        return raw, ''
+    return '', ''
+
+
+def _is_minor_age(age_val):
+    if age_val is None or _is_null(age_val):
+        return False, ''
+    age = _i(age_val, -1)
+    if age < 0:
+        return False, ''
+    return age <= MINOR_MAX_AGE, age
+
+
+def _manage_org_ids(cfg):
+    littles_oid = _cfg_i(cfg, 'littles_leaders_orgid')
+    kids_oid = _cfg_i(cfg, 'leaders_orgid')
+    org_ids = []
+    if littles_oid > 0:
+        org_ids.append(littles_oid)
+    if kids_oid > 0 and kids_oid not in org_ids:
+        org_ids.append(kids_oid)
+    return littles_oid, kids_oid, org_ids
+
+
+def _management_rows(org_ids):
+    """Current Members on the leaders involvements, with compliance dates. One read."""
+    parts, names = _in_clause(org_ids, 'oid')
+    if not parts:
+        return []
+    sql = (
+        'SELECT om.OrganizationId, pe.PeopleId, '
+        "ISNULL(pe.Name2, LTRIM(RTRIM(ISNULL(pe.FirstName, '') + ' ' + ISNULL(pe.LastName, '')))) AS PersonName, "
+        "ISNULL(pe.LastName, '') AS LastName, ISNULL(pe.FirstName, '') AS FirstName, pe.Age, "
+        'ev_app.DateValue AS AppDate, ev_app.StrValue AS AppStr, '
+        'ev_hb_l.DateValue AS HbLittlesDate, ev_hb_l.StrValue AS HbLittlesStr, '
+        'ev_hb_k.DateValue AS HbKidsDate, ev_hb_k.StrValue AS HbKidsStr, '
+        'ev_tr.DateValue AS InPersonDate, ev_tr.StrValue AS InPersonStr, '
+        'ev_min.DateValue AS MinorDate, ev_min.StrValue AS MinorStr, '
+        'bg.BgDate, vid.VideoDate '
+        'FROM dbo.OrganizationMembers om '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'INNER JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId '
+        'LEFT JOIN dbo.PeopleExtra ev_app ON ev_app.PeopleId = pe.PeopleId AND ev_app.Field = @appField '
+        'LEFT JOIN dbo.PeopleExtra ev_hb_l ON ev_hb_l.PeopleId = pe.PeopleId AND ev_hb_l.Field = @hbLittles '
+        'LEFT JOIN dbo.PeopleExtra ev_hb_k ON ev_hb_k.PeopleId = pe.PeopleId AND ev_hb_k.Field = @hbKids '
+        'LEFT JOIN dbo.PeopleExtra ev_tr ON ev_tr.PeopleId = pe.PeopleId AND ev_tr.Field = @inPersonField '
+        'LEFT JOIN dbo.PeopleExtra ev_min ON ev_min.PeopleId = pe.PeopleId AND ev_min.Field = @minorField '
+        'OUTER APPLY ('
+        'SELECT TOP 1 COALESCE(b.Updated, b.Created) AS BgDate '
+        'FROM dbo.BackgroundChecks b '
+        'WHERE b.PeopleID = pe.PeopleId AND b.ReportTypeID = @pmmType '
+        "AND LOWER(LTRIM(RTRIM(ISNULL(b.ApprovalStatus, '')))) = 'approved' "
+        'ORDER BY COALESCE(b.Updated, b.Created) DESC, b.ID DESC'
+        ') bg '
+        'OUTER APPLY ('
+        'SELECT TOP 1 COALESCE(b.Updated, b.Created) AS VideoDate '
+        'FROM dbo.BackgroundChecks b '
+        'WHERE b.PeopleID = pe.PeopleId AND b.ReportTypeID = @msType AND b.StatusID = @bgComplete '
+        'ORDER BY COALESCE(b.Updated, b.Created) DESC, b.ID DESC'
+        ') vid '
+        'WHERE om.OrganizationId IN (' + ','.join(parts) + ') '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND ISNULL(mt.AttendanceTypeId, 0) <> 10 '
+        "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) <> 'PROSPECT' "
+        "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) NOT LIKE '%LEADER%' "
+        'AND (ISNULL(mt.AttendanceTypeId, 0) = @memberAttend '
+        "OR UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) LIKE '%MEMBER%')"
+    )
+    p = _dd()
+    _bind_ids(p, names)
+    p.AddValue('appField', EV_APP_REVIEWED)
+    p.AddValue('hbLittles', EV_HANDBOOK_LITTLES)
+    p.AddValue('hbKids', EV_HANDBOOK_KIDS)
+    p.AddValue('inPersonField', EV_INPERSON_KIDS)
+    p.AddValue('minorField', EV_MINOR_SAFETY)
+    p.AddValue('pmmType', BG_REPORT_PMM)
+    p.AddValue('msType', BG_REPORT_MS_TRAINING)
+    p.AddValue('bgComplete', BG_STATUS_COMPLETE)
+    p.AddValue('memberAttend', ATTEND_TYPE_MEMBER)
+    return list(q.QuerySql(sql, p))
+
+
+def _manage_person(row, pool):
+    is_minor, age = _is_minor_age(row.Age if hasattr(row, 'Age') else None)
+    app_date, app_iso = _ev_pair(row.AppDate, row.AppStr)
+    if pool == 'littles':
+        hb_date, hb_iso = _ev_pair(row.HbLittlesDate, row.HbLittlesStr)
+        in_date, in_iso = '', ''
+        in_edit = False
+    else:
+        hb_date, hb_iso = _ev_pair(row.HbKidsDate, row.HbKidsStr)
+        in_date, in_iso = _ev_pair(row.InPersonDate, row.InPersonStr)
+        in_edit = True
+    if is_minor:
+        video_date, video_iso = _ev_pair(row.MinorDate, row.MinorStr)
+        bg_date = ''
+        hb_date, hb_iso = '', ''
+    else:
+        video_day = _as_date(row.VideoDate) if hasattr(row, 'VideoDate') else None
+        video_date, video_iso = _fmt_mdy(video_day), ''
+        bg_day = _as_date(row.BgDate) if hasattr(row, 'BgDate') else None
+        bg_date = _fmt_mdy(bg_day)
+    return {
+        'id': _i(row.PeopleId),
+        'name': _s(row.PersonName),
+        'last': _s(row.LastName),
+        'first': _s(row.FirstName),
+        'age': age,
+        'is_minor': is_minor,
+        'app_date': app_date,
+        'app_iso': app_iso,
+        'bg_date': bg_date,
+        'video_date': video_date,
+        'video_iso': video_iso,
+        'inperson_date': in_date,
+        'inperson_iso': in_iso,
+        'inperson_edit': in_edit,
+        'handbook_date': hb_date,
+        'handbook_iso': hb_iso,
+    }
+
+
+def _manage_pool(rows, org_id, pool):
+    if org_id <= 0:
+        return {'people': [], 'warn': 'Set this leaders Org# on the Config tab.'}
+    by_pid = {}
+    order = []
+    for row in rows or []:
+        if _i(row.OrganizationId) != org_id:
+            continue
+        pid = _i(row.PeopleId)
+        if pid <= 0 or pid in by_pid:
+            continue
+        by_pid[pid] = _manage_person(row, pool)
+        order.append(pid)
+    order.sort(key=lambda pid: (
+        _s(by_pid[pid].get('last')).lower(),
+        _s(by_pid[pid].get('first')).lower(),
+        _s(by_pid[pid].get('name')).lower(),
+    ))
+    people = []
+    for pid in order:
+        people.append(by_pid[pid])
+    return {'people': people, 'warn': ''}
+
+
+def _management_payload(cfg):
+    if not _can_manage_volunteers():
+        return {'error': 'not authorized'}
+    littles_oid, kids_oid, org_ids = _manage_org_ids(cfg)
+    rows = _management_rows(org_ids) if org_ids else []
+    return {
+        'littles': _manage_pool(rows, littles_oid, 'littles'),
+        'kids': _manage_pool(rows, kids_oid, 'kids'),
+    }
+
+
+def _member_on_leaders(people_id, org_id):
+    """Living Member on this leaders involvement. (found, age). Age may be blank."""
+    if people_id <= 0 or org_id <= 0:
+        return False, None
+    sql = (
+        'SELECT pe.PeopleId, pe.Age '
+        'FROM dbo.OrganizationMembers om '
+        'INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId '
+        'INNER JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId '
+        'WHERE om.OrganizationId = @oid AND om.PeopleId = @pid '
+        'AND ISNULL(pe.IsDeceased, 0) = 0 '
+        'AND ISNULL(mt.AttendanceTypeId, 0) <> 10 '
+        "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) <> 'PROSPECT' "
+        "AND UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) NOT LIKE '%LEADER%' "
+        'AND (ISNULL(mt.AttendanceTypeId, 0) = @memberAttend '
+        "OR UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) LIKE '%MEMBER%')"
+    )
+    p = _dd()
+    p.AddValue('oid', org_id)
+    p.AddValue('pid', people_id)
+    p.AddValue('memberAttend', ATTEND_TYPE_MEMBER)
+    rows = list(q.QuerySql(sql, p))
+    if not rows:
+        return False, None
+    return True, rows[0].Age
+
+
+def _set_volunteer_date():
+    """Write one Extra Value date. Background-check dates are not writable here."""
+    if not _can_manage_volunteers():
+        return {'error': 'not authorized'}
+    people_id = _i(_posted('people_id'), 0)
+    pool = _posted('pool').lower()
+    field_key = _posted('field').lower()
+    date_str = _posted('ev_date')
+    if pool not in ('littles', 'kids'):
+        return {'error': 'Unknown list'}
+    cfg = _cfg_now()
+    org_id = _cfg_i(cfg, 'littles_leaders_orgid' if pool == 'littles' else 'leaders_orgid')
+    found, age_val = _member_on_leaders(people_id, org_id)
+    if not found:
+        return {'error': 'Person is not a current Member on this leaders involvement'}
+    is_minor, _age = _is_minor_age(age_val)
+    if field_key == 'app':
+        field = EV_APP_REVIEWED
+    elif field_key == 'handbook':
+        if is_minor:
+            return {'error': 'Handbook is not applicable for minors'}
+        field = EV_HANDBOOK_LITTLES if pool == 'littles' else EV_HANDBOOK_KIDS
+    elif field_key == 'inperson':
+        if pool != 'kids':
+            return {'error': 'Faith Littles In-Person Training has no Extra Value yet'}
+        field = EV_INPERSON_KIDS
+    elif field_key == 'video':
+        if not is_minor:
+            return {'error': 'Adult video training comes from the background-check record'}
+        field = EV_MINOR_SAFETY
+    else:
+        return {'error': 'Invalid field'}
+    if not date_str:
+        try:
+            model.DeleteExtraValue(people_id, field)
+        except Exception, ex:
+            return {'error': 'Date was not cleared'}
+        return {'ok': True, 'field': field_key, 'date': '', 'iso': ''}
+    try:
+        from System import DateTime
+        dt = DateTime.Parse(date_str)
+        model.AddExtraValueDate(people_id, field, dt)
+        day = datetime.date(dt.Year, dt.Month, dt.Day)
+        return {
+            'ok': True,
+            'field': field_key,
+            'date': _fmt_mdy(day),
+            'iso': _fmt_iso_day(day),
+        }
+    except Exception, ex:
+        return {'error': 'Date was not saved'}
+
+
 def _prospects_payload(cfg):
     """One count for both leader involvements. Each number is living Prospects on that Org#."""
     littles = _cfg_i(cfg, 'littles_leaders_orgid')
@@ -2365,6 +2773,13 @@ def tile_serving():
     _run(lambda: _serving_payload(_cfg_now()))
 
 
+def tile_vol_management():
+    if not _can_manage_volunteers():
+        _json_error('not authorized')
+        return
+    _run(lambda: _management_payload(_cfg_now()))
+
+
 TILES = {
     'attendance': tile_attendance,
     'drill': tile_drill,
@@ -2373,6 +2788,7 @@ TILES = {
     'volunteers': tile_volunteers,
     'prospects': tile_prospects,
     'serving': tile_serving,
+    'vol_management': tile_vol_management,
 }
 
 
@@ -2408,6 +2824,12 @@ def main():
             _redirect('Save failed: ' + _ex_msg(ex), 'config')
             return
         _redirect('Config saved.', 'config')
+        return
+    if is_post and _posted('action') == 'set_volunteer_date':
+        try:
+            print json.dumps(_set_volunteer_date())
+        except Exception, ex:
+            _tile_fail(ex)
         return
     if is_post and _posted('action') == 'add_to_tag':
         try:

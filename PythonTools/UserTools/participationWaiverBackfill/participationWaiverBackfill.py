@@ -1,14 +1,23 @@
 #Roles=Staff
+# Category: User Tool
+# Runtime: Standards/RUNTIME_STANDARD.md
 # Script: participationWaiverBackfill.py
 # Purpose: One-time send of Dropbox Sign waivers to people already enrolled
 #   in an involvement. Uses the same parent-question and template rules as
 #   participationWaiverOnEnroll. Preview is the default. Nothing is emailed
-#   until an admin confirms Send.
+#   until a staff member confirms Send.
 # Author: Jake Pierson
-# Date: 2026-12-08
+# Date: 2026-12-17
 #
 # Install: Special Content -> Python Scripts -> name participationWaiverBackfill
 # Run: /PyScriptForm/participationWaiverBackfill
+#
+# Look: User Tool (Standards/StyleGuides/USER_TOOL_STANDARD.md).
+# The first line and ROLES are the same set. /PyScriptForm ignores the
+# header, so the script also calls model.UserIsInRole before any query.
+# GET paints the shell only. Search, roster, template confirm, and Send
+# are POST actions. A POST prints JSON. Confirm writes
+# WaiverInvolvementTemplates. Send calls the signature API.
 #
 # Search an involvement by name. Leave the template ids blank to use the
 # Dropbox Sign question saved on that involvement. Type them when that
@@ -34,13 +43,15 @@
 # request is still awaiting_signature. Those still count as on file.
 #
 # IronPython 2.7: no f-strings, no except/as.
-# PyScriptForm: model.Form on GET, print the page on POST.
+# PyScriptForm: model.Form and model.Script on GET. POST prints JSON only.
 
 import json
 import sys
 
 SCRIPT_PATH = '/PyScriptForm/participationWaiverBackfill'
 SCRIPT = 'participation_waiver_backfill'
+# Same name as the #Roles= line. Any one of them may open the page.
+ROLES = ('Staff',)
 
 # Special Content SQL script. The button opens /RunScript/<this name>.
 TEMPLATE_LIST_SCRIPT = 'DropboxTemplates'
@@ -112,7 +123,8 @@ def _html(val):
             .replace('&', '&amp;')
             .replace('<', '&lt;')
             .replace('>', '&gt;')
-            .replace('"', '&quot;'))
+            .replace('"', '&quot;')
+            .replace("'", '&#39;'))
 
 
 def _int_or_none(val):
@@ -165,6 +177,21 @@ def _script_url():
 def _in_role(name):
     try:
         return bool(model.UserIsInRole(name))
+    except:
+        return False
+
+
+def _role_ok():
+    # SEC-01: /PyScriptForm does not read #Roles=. Check the same names.
+    for name in ROLES:
+        if _in_role(name):
+            return True
+    return False
+
+
+def _is_post():
+    try:
+        return _s(model.HttpMethod).lower() == 'post'
     except:
         return False
 
@@ -385,20 +412,23 @@ ORDER BY
     return found
 
 
-def _handle_ajax():
-    if not _in_role('Staff'):
-        _json_out({'error': 'Staff role is required.'})
-        return
-    action = _s(_get('action'))
-    try:
-        if action == 'search_involvements':
-            _json_out(_search_involvements(_get('term')))
-        elif action == 'search_templates':
-            _json_out(_search_templates(_get('term')))
-        else:
-            _json_out({'error': 'Unknown action'})
-    except Exception, ex:
-        _json_out({'error': _s(ex)})
+def _org_visible(org_id):
+    """True when this user may open the involvement. Raw SQL ignores OrgLeadersOnly."""
+    if not org_id:
+        return False
+    sql = """
+SELECT TOP 1 o.OrganizationId
+FROM dbo.Organizations o
+WHERE o.OrganizationId = @OrgId
+""" + _ORG_ACCESS_SQL
+    auth = _auth_context()
+    params = model.DynamicData()
+    params.OrgId = org_id
+    params.userId = auth['user_id']
+    params.pid = auth['people_id']
+    params.olo = auth['olo']
+    rows = list(q.QuerySql(sql, params))
+    return bool(rows)
 
 
 def _row_val(row, name, default=None):
@@ -1349,6 +1379,19 @@ def _counts(items):
     return counts
 
 
+def _brand_css():
+    # Read FccBrandStyle. The page stylesheet keeps the User Tool hex.
+    css = ''
+    try:
+        css = model.TextContent('FccBrandStyle') or ''
+    except:
+        css = ''
+    css = _s(css)
+    if not css or '<' in css:
+        return ''
+    return '<style type="text/css">' + css + '</style>'
+
+
 def _styles():
     return """
 <style>
@@ -1514,6 +1557,32 @@ details.pw-org-details:not([open]) > #pw-load-form { display: none !important; }
 .pw-note.bad { background: #F5F4E8; color: #801D13; border: 1px solid #E52300; }
 .pw-inline-note { color: #64748b; font-size: 13px; }
 .doc-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.col-sort { cursor: pointer; }
+.col-sort[data-dir="asc"]:after { content: " \\2191"; }
+.col-sort[data-dir="desc"]:after { content: " \\2193"; }
+.list-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.list-actions p { margin: 0; color: #64748b; font-size: 13px; }
+.btn-tag-add { background: #fff; color: #012b58; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tag-modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,20,41,0.45); z-index: 40; align-items: center; justify-content: center; }
+.tag-modal-overlay.visible { display: flex; }
+.tag-modal { background: #fff; border-radius: 12px; width: 420px; max-width: calc(100% - 32px); box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+.tag-modal-header { padding: 16px 18px; font-weight: 700; color: #1e293b; border-bottom: 1px solid #e2e8f0; }
+.tag-modal-body { padding: 16px 18px; }
+.tag-modal-body label { display: block; margin: 10px 0; color: #1e293b; }
+.tag-modal-body input[type="text"] { width: 100%; margin-top: 6px; }
+.tag-modal-footer { padding: 12px 18px 16px; display: flex; gap: 8px; justify-content: flex-end; }
+.tag-modal-note { color: #801D13; min-height: 1.2em; }
+@media (max-width: 720px) {
+    .dashboard-container { padding: 10px; }
+    .search-row { flex-direction: column; }
+    .btn-search, .btn-send, .btn-tag-add { width: 100%; }
+    .dashboard-header h1 { font-size: 24px; }
+    .stats-grid { grid-template-columns: 1fr; }
+    .roster-tools { flex-direction: column; align-items: stretch; }
+    .people-table { font-size: 12px; }
+    .list-actions { flex-direction: column; align-items: stretch; }
+}
 </style>
 """
 
@@ -1588,6 +1657,7 @@ function pwFilter() {
   }
   var clearBtn = document.getElementById('pw-search-clear');
   if (clearBtn) clearBtn.style.display = q ? 'inline-block' : 'none';
+  pwSyncTagIds();
 }
 function pwClearSearch() {
   var box = document.getElementById('pw-search');
@@ -1699,17 +1769,211 @@ function pwRenderTemplates(items) {
   box.className = 'search-results visible';
   box._pwItems = items;
 }
-function pwChooseOrg(id) {
-  var hidden = document.getElementById('pw-org-id');
+function pwField(name) {
   var form = document.getElementById('pw-load-form');
-  if (!hidden || !form || !id) return;
-  hidden.value = String(id);
+  if (!form) return '';
   var fields = form.getElementsByTagName('input');
   for (var i = 0; i < fields.length; i++) {
-    var name = fields[i].getAttribute('name');
-    if (name === 'minorId' || name === 'adultId') fields[i].value = '';
+    if (fields[i].getAttribute('name') === name) return fields[i].value || '';
   }
-  form.submit();
+  return '';
+}
+function pwSetField(name, value) {
+  var form = document.getElementById('pw-load-form');
+  if (!form) return;
+  var fields = form.getElementsByTagName('input');
+  for (var i = 0; i < fields.length; i++) {
+    if (fields[i].getAttribute('name') === name) fields[i].value = value || '';
+  }
+}
+function pwPost(fields, done) {
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', pwScriptUrl, true);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+  xhr.onload = function() {
+    var data = null;
+    try { data = JSON.parse(xhr.responseText || ''); } catch (e) { data = null; }
+    done(data);
+  };
+  xhr.onerror = function() { done(null); };
+  var parts = [];
+  for (var key in fields) {
+    if (!fields.hasOwnProperty(key)) continue;
+    parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(fields[key] == null ? '' : fields[key]));
+  }
+  xhr.send(parts.join('&'));
+}
+var pwConfirmed = false;
+function pwApplyResult(data) {
+  var box = document.getElementById('pw-result');
+  if (!box) return;
+  if (!data) {
+    box.innerHTML = '<div class="pw-note bad">The page could not read that response.</div>';
+    return;
+  }
+  if (data.error && !data.html) {
+    box.innerHTML = '<div class="pw-note bad">' + pwEsc(data.error) + '</div>';
+    return;
+  }
+  box.innerHTML = data.html || '';
+  if (data.orgId) {
+    var hidden = document.getElementById('pw-org-id');
+    if (hidden) hidden.value = String(data.orgId);
+  }
+  if (data.orgName) {
+    var search = document.getElementById('pw-org-search');
+    if (search) search.value = data.orgName;
+  }
+  if (data.minorId || data.minorId === 0) pwSetField('minorId', data.minorId ? String(data.minorId) : '');
+  if (data.adultId || data.adultId === 0) pwSetField('adultId', data.adultId ? String(data.adultId) : '');
+  pwConfirmed = !!data.confirmed;
+  pwCollapseLoadedOrg();
+  pwFilter();
+  pwSyncTagIds();
+}
+function pwLoadRoster(action) {
+  var orgId = pwField('orgId');
+  if (!orgId) {
+    var hidden = document.getElementById('pw-org-id');
+    orgId = hidden ? hidden.value : '';
+  }
+  if (!orgId) return;
+  var box = document.getElementById('pw-result');
+  if (box) box.innerHTML = '<div class="pw-note">Loading the roster...</div>';
+  pwPost({
+    action: action || 'load_roster',
+    orgId: orgId,
+    minorId: pwField('minorId'),
+    adultId: pwField('adultId'),
+    confirmTemplates: action === 'confirm_templates' ? '1' : (pwConfirmed ? '1' : '')
+  }, pwApplyResult);
+}
+function pwChooseOrg(id) {
+  var hidden = document.getElementById('pw-org-id');
+  if (!hidden || !id) return;
+  hidden.value = String(id);
+  pwSetField('minorId', '');
+  pwSetField('adultId', '');
+  pwConfirmed = false;
+  pwHideOrgResults();
+  pwLoadRoster('load_roster');
+}
+function pwSend() {
+  var btn = document.getElementById('pw-send');
+  var text = btn ? (btn.getAttribute('data-confirm') || 'Send these waivers?') : 'Send these waivers?';
+  if (!window.confirm(text)) return;
+  var box = document.getElementById('pw-result');
+  if (box) box.innerHTML = '<div class="pw-note">Sending waivers...</div>';
+  pwPost({
+    action: 'send',
+    orgId: pwField('orgId') || (document.getElementById('pw-org-id') || {}).value || '',
+    minorId: pwField('minorId'),
+    adultId: pwField('adultId'),
+    confirmTemplates: pwConfirmed ? '1' : '',
+    confirmSend: '1'
+  }, pwApplyResult);
+}
+function pwFindTemplate() {
+  var input = document.getElementById('pw-external-id');
+  var box = document.getElementById('pw-lookup-result');
+  if (box) box.innerHTML = '<p class="search-hint">Looking up that document...</p>';
+  pwPost({ action: 'find_template', externalId: input ? input.value : '' }, function(data) {
+    if (!box) return;
+    if (!data) {
+      box.innerHTML = '<p class="pw-skip">The page could not read that response.</p>';
+      return;
+    }
+    box.innerHTML = data.html || ('<p class="pw-skip">' + pwEsc(data.error || 'No template found.') + '</p>');
+    var check = document.getElementById('pw-doc-open');
+    if (check) check.checked = true;
+  });
+}
+function pwSortTable(th) {
+  var table = th;
+  while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  if (!table) return;
+  var idx = 0;
+  var heads = th.parentNode.children;
+  for (var h = 0; h < heads.length; h++) {
+    if (heads[h] === th) idx = h;
+    else if (heads[h].removeAttribute) heads[h].removeAttribute('data-dir');
+  }
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  th.setAttribute('data-dir', dir);
+  var body = table.tBodies[0];
+  if (!body) return;
+  var rows = [];
+  for (var i = 0; i < body.rows.length; i++) {
+    if (body.rows[i].getAttribute('data-state')) rows.push(body.rows[i]);
+  }
+  var numeric = th.getAttribute('data-sort') === 'num';
+  rows.sort(function(a, b) {
+    var av = (a.children[idx] && (a.children[idx].getAttribute('data-value') || a.children[idx].textContent)) || '';
+    var bv = (b.children[idx] && (b.children[idx].getAttribute('data-value') || b.children[idx].textContent)) || '';
+    if (numeric) {
+      av = parseFloat(av); bv = parseFloat(bv);
+      if (isNaN(av)) av = -1;
+      if (isNaN(bv)) bv = -1;
+      return dir === 'asc' ? av - bv : bv - av;
+    }
+    av = String(av).toLowerCase();
+    bv = String(bv).toLowerCase();
+    if (av < bv) return dir === 'asc' ? -1 : 1;
+    if (av > bv) return dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  for (var r = 0; r < rows.length; r++) body.appendChild(rows[r]);
+}
+function pwSyncTagIds() {
+  var btn = document.getElementById('pw-tag-add');
+  if (!btn) return;
+  var rows = document.querySelectorAll('#pw-roster tr[data-state]');
+  var ids = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].style.display === 'none') continue;
+    var id = rows[i].getAttribute('data-people');
+    if (id && ids.indexOf(id) < 0) ids.push(id);
+  }
+  btn.setAttribute('data-people-ids', ids.join(','));
+}
+function pwOpenTag() {
+  pwSyncTagIds();
+  var btn = document.getElementById('pw-tag-add');
+  var ids = btn ? (btn.getAttribute('data-people-ids') || '') : '';
+  var n = ids ? ids.split(',').length : 0;
+  var count = document.getElementById('pw-tag-count');
+  if (count) count.innerHTML = n + (n === 1 ? ' person will be added.' : ' people will be added.');
+  var name = document.getElementById('pw-tag-name');
+  if (name) name.value = btn ? (btn.getAttribute('data-tag-suggest') || 'Waiver roster') : 'Waiver roster';
+  var err = document.getElementById('pw-tag-error');
+  if (err) err.innerHTML = '';
+  var modal = document.getElementById('pw-tag-modal');
+  if (modal) modal.className = 'tag-modal-overlay visible';
+}
+function pwCloseTag() {
+  var modal = document.getElementById('pw-tag-modal');
+  if (modal) modal.className = 'tag-modal-overlay';
+}
+function pwConfirmTag() {
+  var btn = document.getElementById('pw-tag-add');
+  var ids = btn ? (btn.getAttribute('data-people-ids') || '') : '';
+  var name = document.getElementById('pw-tag-name');
+  var clear = document.getElementById('pw-tag-clear');
+  var open = document.getElementById('pw-tag-open');
+  pwPost({
+    action: 'add_to_tag',
+    people_ids: ids,
+    tag_name: name ? name.value : '',
+    clear_first: clear && clear.checked ? '1' : '0'
+  }, function(data) {
+    var err = document.getElementById('pw-tag-error');
+    if (!data || data.error) {
+      if (err) err.innerHTML = pwEsc((data && data.error) || 'Those people could not be added to the tag.');
+      return;
+    }
+    pwCloseTag();
+    if (open && open.checked && data.tag_url) window.open(data.tag_url, '_blank');
+  });
 }
 var pwOrgTimer = null;
 var pwOrgReq = 0;
@@ -1904,27 +2168,94 @@ function pwCollapseLoadedOrg() {
   if (!box || !org || !org.value) return;
   box.removeAttribute('open');
 }
+function pwBindPage() {
+  var form = document.getElementById('pw-load-form');
+  if (form && !form._pwBound) {
+    form._pwBound = true;
+    form.onsubmit = function(e) {
+      e = e || window.event;
+      if (e.preventDefault) e.preventDefault();
+      pwLoadRoster('load_roster');
+      return false;
+    };
+  }
+  var find = document.getElementById('pw-find-form');
+  if (find && !find._pwBound) {
+    find._pwBound = true;
+    find.onsubmit = function(e) {
+      e = e || window.event;
+      if (e.preventDefault) e.preventDefault();
+      pwFindTemplate();
+      return false;
+    };
+  }
+}
+function pwQueryValue(name) {
+  var search = window.location.search || '';
+  var parts = search.replace(/^\?/, '').split('&');
+  for (var i = 0; i < parts.length; i++) {
+    var pair = parts[i].split('=');
+    if (decodeURIComponent(pair[0] || '') === name) return decodeURIComponent((pair[1] || '').replace(/\+/g, ' '));
+  }
+  return '';
+}
 pwBindOrgSearch();
 pwBindTemplateSearch();
+pwBindPage();
 pwCollapseLoadedOrg();
 if (document.addEventListener) {
   document.addEventListener('DOMContentLoaded', function() {
     pwBindOrgSearch();
     pwBindTemplateSearch();
+    pwBindPage();
     pwCollapseLoadedOrg();
+  });
+  document.addEventListener('submit', function(e) {
+    var form = e.target || e.srcElement;
+    if (form && form.id === 'pw-confirm-form') {
+      if (e.preventDefault) e.preventDefault();
+      pwLoadRoster('confirm_templates');
+    }
+  });
+  document.addEventListener('click', function(e) {
+    var target = e.target || e.srcElement;
+    while (target && target !== document) {
+      if (target.className && String(target.className).indexOf('col-sort') >= 0) {
+        pwSortTable(target);
+        return;
+      }
+      target = target.parentNode;
+    }
   });
   window.addEventListener('pageshow', pwCollapseLoadedOrg);
 }
+(function() {
+  var orgId = pwQueryValue('orgId');
+  if (!orgId) return;
+  var hidden = document.getElementById('pw-org-id');
+  if (hidden) hidden.value = orgId;
+  var minor = pwQueryValue('minorId');
+  var adult = pwQueryValue('adultId');
+  if (minor) pwSetField('minorId', minor);
+  if (adult) pwSetField('adultId', adult);
+  pwLoadRoster('load_roster');
+})();
 </script>
 """
 
 
 def _table(items):
-    html = '<table class="people-table" id="pw-roster"><thead><tr>'
-    html += '<th>Person</th><th>Age</th><th>Waiver</th><th>Signer</th><th>Email</th><th>Result</th><th>File</th>'
-    html += '</tr></thead><tbody>'
+    parts = ['<div class="table-scroll"><table class="people-table" id="pw-roster"><thead><tr>']
+    parts.append('<th class="col-sort" data-sort="text">Person</th>')
+    parts.append('<th class="col-sort" data-sort="num">Age</th>')
+    parts.append('<th class="col-sort" data-sort="text">Waiver</th>')
+    parts.append('<th class="col-sort" data-sort="text">Signer</th>')
+    parts.append('<th class="col-sort" data-sort="text">Email</th>')
+    parts.append('<th class="col-sort" data-sort="text">Result</th>')
+    parts.append('<th class="col-sort" data-sort="text">File</th>')
+    parts.append('</tr></thead><tbody>')
     if not items:
-        html += '<tr><td colspan="7">No current members on this involvement.</td></tr>'
+        parts.append('<tr><td colspan="7">No current members on this involvement.</td></tr>')
     for item in items:
         state = item['state']
         age = '' if item['age'] is None else str(item['age'])
@@ -1938,24 +2269,25 @@ def _table(items):
             _s(item.get('signer_name')),
             _s(item.get('signer_email')),
         ]).lower()
-        html += '<tr data-state="' + _html(state) + '" data-find="' + _html(find) + '"'
+        row = ['<tr data-state="' + _html(state) + '" data-find="' + _html(find) + '"']
+        row.append(' data-people="' + str(int(item['people_id'] or 0)) + '"')
         if request_id:
-            html += ' data-request="' + str(request_id) + '"'
-        html += '>'
-        html += '<td><a href="/Person2/' + str(item['people_id']) + '" target="_blank" rel="noopener">'
-        html += _html(item['name']) + '</a><br />#' + str(item['people_id']) + '</td>'
-        html += '<td>' + _html(age) + '</td>'
-        html += '<td>' + _html(kind) + '</td>'
-        html += '<td>' + _html(item['signer_name']) + '</td>'
-        html += '<td>' + _html(item['signer_email']) + '</td>'
-        html += '<td class="pw-' + _html(state) + '">' + _html(item['reason']) + '</td>'
-        html += '<td>'
+            row.append(' data-request="' + str(request_id) + '"')
+        row.append('>')
+        row.append('<td data-value="' + _html(item['name']) + '"><a href="/Person2/' + str(item['people_id']) + '" target="_blank" rel="noopener">')
+        row.append(_html(item['name']) + '</a><br />#' + str(item['people_id']) + '</td>')
+        row.append('<td data-value="' + _html(age) + '">' + _html(age) + '</td>')
+        row.append('<td data-value="' + _html(kind) + '">' + _html(kind) + '</td>')
+        row.append('<td data-value="' + _html(item['signer_name']) + '">' + _html(item['signer_name']) + '</td>')
+        row.append('<td data-value="' + _html(item['signer_email']) + '">' + _html(item['signer_email']) + '</td>')
+        row.append('<td class="pw-' + _html(state) + '" data-value="' + _html(item['reason']) + '">' + _html(item['reason']) + '</td>')
+        row.append('<td data-value="' + ('Download' if state == 'onfile' and request_id else '') + '">')
         if state == 'onfile' and request_id:
-            html += '<button type="button" class="btn-quiet" onclick="pwDownloadOne(' + str(request_id) + ')">Download</button>'
-        html += '</td>'
-        html += '</tr>'
-    html += '</tbody></table>'
-    return html
+            row.append('<button type="button" class="btn-quiet" onclick="pwDownloadOne(' + str(request_id) + ')">Download</button>')
+        row.append('</td></tr>')
+        parts.append(''.join(row))
+    parts.append('</tbody></table></div>')
+    return ''.join(parts)
 
 
 def _hidden(name, value):
@@ -1981,7 +2313,7 @@ def _org_name(org_id):
 
 def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id):
     opened = bool(_s(external_id) or templates or lookup_error)
-    html = '<form method="get" action="' + _html(_script_url()) + '" class="selector-card pw-doc-card">'
+    html = '<form id="pw-find-form" method="post" action="' + _html(_script_url()) + '" class="selector-card pw-doc-card">'
     html += _hidden('orgId', org_id)
     html += _hidden('minorId', minor_id)
     html += _hidden('adultId', adult_id)
@@ -2007,13 +2339,14 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
     html += '</div>'
     html += '<div id="pw-template-chosen"></div>'
     html += '<div class="search-hint">Matches are synced TouchPoint templates. Click one to show its template id.</div>'
-    html += '<input type="text" name="externalId" value="' + _html(external_id) + '" '
+    html += '<input type="text" id="pw-external-id" name="externalId" value="' + _html(external_id) + '" '
     html += 'placeholder="Dropbox document id" autocomplete="off" />'
     html += '<div class="doc-actions">'
     html += '<button class="btn-search" type="submit">Find template</button>'
     html += '<a class="btn-quiet" href="/RunScript/' + _html(TEMPLATE_LIST_SCRIPT)
     html += '" target="_blank" rel="noopener">All templates</a>'
     html += '</div>'
+    html += '<div id="pw-lookup-result">'
     if lookup_error:
         html += '<p class="pw-skip">' + _html(lookup_error) + '</p>'
     for row in templates or []:
@@ -2025,7 +2358,7 @@ def _document_form(external_id, templates, lookup_error, org_id, minor_id, adult
             html += '<p class="pw-skip">This template is deleted.</p>'
         if row.get('roles'):
             html += '<p class="search-hint">Signer role: ' + _html(row.get('roles')) + '</p>'
-    html += '</div></form>'
+    html += '</div></div></form>'
     return html
 
 
@@ -2039,7 +2372,7 @@ def _lookup_form(org_id, minor_id, adult_id, external_id, org_name):
     html += '<i class="fa fa-caret-down pw-caret-open"></i>'
     html += '<i class="fa fa-search"></i>'
     html += ' Find Involvement</summary>'
-    html += '<form id="pw-load-form" method="get" action="' + _html(_script_url()) + '">'
+    html += '<form id="pw-load-form" method="post" action="' + _html(_script_url()) + '">'
     html += _hidden('externalId', external_id)
     html += '<div class="search-wrap" id="pw-org-wrap" style="margin-top:20px">'
     html += '<div class="search-row">'
@@ -2081,7 +2414,7 @@ def _confirm_card(org_id, org_name, minor_id, adult_id, external_id, blocks):
     html += '</strong> stays hidden until you confirm the template.</p>'
     for line in blocks:
         html += '<p class="pw-skip">' + _html(line) + '</p>'
-    html += '<form method="get" action="' + _html(_script_url()) + '">'
+    html += '<form id="pw-confirm-form" method="post" action="' + _html(_script_url()) + '">'
     html += _hidden('orgId', org_id)
     html += _hidden('minorId', minor_id)
     html += _hidden('adultId', adult_id)
@@ -2107,12 +2440,12 @@ def _send_confirm_text(org_name, minor_id, adult_id, count):
 
 
 def _stat_card(label, count, filt):
-    html = '<div class="stat-card stat-card-clickable" data-filter="' + _html(filt) + '" '
+    html = '<a class="stat-card stat-card-clickable" href="#drill-list" data-filter="' + _html(filt) + '" '
     html += 'onclick="pwSetFilter(\'' + _html(filt) + '\')">'
     html += '<div class="stat-label">' + _html(label) + '</div>'
     html += '<div class="stat-value">' + str(count) + '</div>'
     html += '<div class="stat-drill-hint">Click to show these people</div>'
-    html += '</div>'
+    html += '</a>'
     return html
 
 
@@ -2122,17 +2455,12 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
         org_name = _s(_row_val(plan['org'], 'OrganizationName'))
     elif org_id:
         org_name = _org_name(org_id)
-    html = _styles()
-    html += '<div class="dashboard-container">'
-    html += _document_form(external_id, templates, lookup_error, org_id, minor_id, adult_id)
-    html += _lookup_form(org_id, minor_id, adult_id, external_id, org_name)
+    html = ''
     if error:
         html += '<div class="pw-note bad">' + _html(error) + '</div>'
     if review_blocks and plan is None:
         html += _confirm_card(org_id, org_name, minor_id, adult_id, external_id, review_blocks)
     if plan is None:
-        html += _page_script()
-        html += '</div>'
         return html
 
     org = plan['org']
@@ -2168,7 +2496,7 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
         html += _stat_card('Sent', counts['sent'], 'sent')
         html += _stat_card('Failed', counts['failed'], 'failed')
     html += '</div>'
-    html += '<div class="section">'
+    html += '<div class="section" id="drill-list">'
     html += '<h2 class="section-title"><i class="fa fa-list"></i> Current members</h2>'
     html += '<p class="finance-drill-hint">Age 17 and under uses the minor template and the Parent/Guardian answers. '
     html += 'Age 18 and older uses the adult template and the profile email. '
@@ -2192,37 +2520,22 @@ def _page(plan, error, sent, org_id, minor_id, adult_id, external_id='', templat
         html += '<button type="button" class="btn-search" onclick="pwDownloadVisible()">Download signed waivers</button>'
     html += '</div>'
     html += '<p class="pw-inline-note"><span id="pw-search-note"></span> <span id="pw-download-note"></span></p>'
+    html += '<div class="list-actions"><p>' + str(len(items)) + ' people. Click a header to sort.</p>'
+    if items:
+        html += '<button type="button" class="btn-tag-add" id="pw-tag-add" data-people-ids="" '
+        html += 'data-tag-suggest="' + _html('Waiver roster ' + str(oid)) + '" onclick="pwOpenTag()">Add to Tag</button>'
+    html += '</div>'
     html += _table(items)
     if counts['ready'] and not plan['setting_error'] and not sent:
-        html += '<p style="margin-top:18px"><a class="btn-send" href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id'], 'send', external_id, confirmed)
-        html += '" onclick="return confirm(\''
-        html += _js_text(_send_confirm_text(
+        html += '<p style="margin-top:18px"><button type="button" class="btn-send" id="pw-send" data-confirm="'
+        html += _html(_send_confirm_text(
             _row_val(org, 'OrganizationName'), plan['minor_id'], plan['adult_id'], counts['ready']))
-        html += '\');">Send '
-        html += str(counts['ready']) + '</a></p>'
+        html += '" onclick="pwSend()">Send '
+        html += str(counts['ready']) + '</button></p>'
     if sent:
-        html += '<p style="margin-top:18px"><a class="btn-quiet" href="'
-        html += _page_url(oid, plan['minor_id'], plan['adult_id'], None, external_id, confirmed) + '">Back to preview</a></p>'
-    html += '</div>'
-    html += _page_script()
+        html += '<p style="margin-top:18px"><button type="button" class="btn-quiet" onclick="pwLoadRoster(\'load_roster\')">Back to preview</button></p>'
     html += '</div>'
     return html
-
-
-def _show(html):
-    # GET renders model.Form inside the TouchPoint layout.
-    # POST returns only what was printed, and discards model.Form.
-    # Print on both so a send cannot come back as an empty page.
-    try:
-        model.Form = html
-    except:
-        pass
-    print html
-    try:
-        sys.stdout.flush()
-    except:
-        pass
 
 
 def _apply_sends(plan):
@@ -2242,57 +2555,222 @@ def _apply_sends(plan):
             item['reason'] = detail
 
 
+def _tag_modal():
+    parts = ['<div class="tag-modal-overlay" id="pw-tag-modal"><div class="tag-modal">']
+    parts.append('<div class="tag-modal-header">Add to tag</div><div class="tag-modal-body">')
+    parts.append('<p id="pw-tag-count"></p>')
+    parts.append('<label>Tag name<input type="text" id="pw-tag-name" maxlength="50" /></label>')
+    parts.append('<label><input type="checkbox" id="pw-tag-clear" /> Clear the tag first</label>')
+    parts.append('<label><input type="checkbox" id="pw-tag-open" /> Open the tag when finished</label>')
+    parts.append('<p class="tag-modal-note" id="pw-tag-error"></p></div>')
+    parts.append('<div class="tag-modal-footer">')
+    parts.append('<button type="button" class="btn-quiet" onclick="pwCloseTag()">Cancel</button>')
+    parts.append('<button type="button" class="btn-search" onclick="pwConfirmTag()">Add</button>')
+    parts.append('</div></div></div>')
+    return ''.join(parts)
+
+
+def _shell():
+    # GET paints the search shell only. The roster loads on POST.
+    org_raw = _get('orgId')
+    if org_raw is None:
+        org_raw = _get('OrgId')
+    org_id = _int_or_none(org_raw) or 0
+    parts = [_brand_css(), _styles(), '<div class="dashboard-container">']
+    parts.append(_document_form('', [], '', org_id, 0, 0))
+    parts.append(_lookup_form(org_id, 0, 0, '', ''))
+    parts.append('<div id="pw-result"></div>')
+    parts.append(_tag_modal())
+    parts.append('</div>')
+    return ''.join(parts)
+
+
+def _denied():
+    return '<div class="dashboard-container"><p>You do not have access to this page.</p></div>'
+
+
+def _page_payload(html, error, org_id, minor_id, adult_id, org_name, confirmed):
+    _json_out({
+        'html': html or '',
+        'error': error or '',
+        'orgId': int(org_id or 0),
+        'minorId': int(minor_id or 0),
+        'adultId': int(adult_id or 0),
+        'orgName': org_name or '',
+        'confirmed': bool(confirmed),
+    })
+
+
+def _lookup_html(templates, lookup_error):
+    parts = []
+    if lookup_error:
+        parts.append('<p class="pw-skip">' + _html(lookup_error) + '</p>')
+    for row in templates or []:
+        parts.append('<p><strong>Template id ' + _html(row.get('template_id')) + '</strong>')
+        if row.get('title'):
+            parts.append(' — ' + _html(row.get('title')))
+        parts.append('</p>')
+        if row.get('deleted'):
+            parts.append('<p class="pw-skip">This template is deleted.</p>')
+        if row.get('roles'):
+            parts.append('<p class="search-hint">Signer role: ' + _html(row.get('roles')) + '</p>')
+    return ''.join(parts)
+
+
+def _post_search_orgs():
+    _json_out(_search_involvements(_get('term')))
+
+
+def _post_search_templates():
+    _json_out(_search_templates(_get('term')))
+
+
+def _post_find_template():
+    external_id, templates, lookup_error = _find_templates(_get('externalId'))
+    _json_out({
+        'html': _lookup_html(templates, lookup_error),
+        'error': lookup_error or '',
+        'externalId': external_id,
+    })
+
+
+def _post_add_to_tag():
+    owner_id = 0
+    try:
+        owner_id = int(model.UserPeopleId or 0)
+    except:
+        owner_id = 0
+    if owner_id <= 0:
+        _json_out({'error': 'You must be signed in to add people to a tag.'})
+        return
+    tag_name = _s(_get('tag_name')).replace('!', '_').strip()
+    if not tag_name:
+        _json_out({'error': 'Tag name is required.'})
+        return
+    if len(tag_name) > 50:
+        _json_out({'error': 'Tag name is too long (max 50 characters).'})
+        return
+    people_ids = []
+    seen = {}
+    for part in _s(_get('people_ids')).split(','):
+        pid = _i(part, 0)
+        if pid > 0 and pid not in seen:
+            seen[pid] = 1
+            people_ids.append(pid)
+    if not people_ids:
+        _json_out({'error': 'No people to add to the tag.'})
+        return
+    clear = _s(_get('clear_first')).lower() in ('1', 'true', 'yes', 'clear')
+    query = "peopleids='" + ','.join([str(pid) for pid in people_ids]) + "'"
+    model.AddTag(query, tag_name, int(owner_id), clear)
+    try:
+        import urllib
+        tag_q = urllib.quote(tag_name.encode('utf-8'))
+    except:
+        tag_q = tag_name.replace(' ', '%20')
+    _json_out({
+        'ok': True,
+        'tag_name': tag_name,
+        'count': len(people_ids),
+        'tag_url': '/Tags?tag=' + tag_q,
+    })
+
+
+def _post_roster(do_send, do_confirm):
+    org_id, minor_id, adult_id = _runtime_ids()
+    if org_id <= 0:
+        _json_out({'error': 'Choose an involvement.'})
+        return
+    if not _org_visible(org_id):
+        _json_out({'error': 'That involvement is not available.'})
+        return
+    confirmed = _s(_get('confirmTemplates')) == '1'
+    from_saved = False
+    if minor_id <= 0 and adult_id <= 0:
+        saved_minor, saved_adult = _saved_templates(org_id)
+        if saved_minor or saved_adult:
+            minor_id = saved_minor
+            adult_id = saved_adult
+            from_saved = True
+    notes, blocks = _review_templates(org_id, minor_id, adult_id)
+    if from_saved:
+        notes.insert(0, 'Template ids were filled from the saved list for this involvement.')
+    trusted = confirmed or from_saved
+    org_name = _org_name(org_id)
+    if blocks and not trusted:
+        html = _page(None, '', False, org_id, minor_id, adult_id, '', None, '', blocks)
+        _page_payload(html, '', org_id, minor_id, adult_id, org_name, False)
+        return
+    write_error = ''
+    if do_confirm:
+        if not confirmed:
+            _json_out({'error': 'Confirm the template before loading the roster.'})
+            return
+        try:
+            _write_template_map(org_id, minor_id, adult_id)
+        except Exception, ex:
+            write_error = 'The template list could not be saved: {0}'.format(ex)
+    plan, error = _build_plan(org_id, minor_id, adult_id)
+    sent = False
+    if do_send and plan and not error:
+        if _s(_get('confirmSend')) != '1':
+            error = 'Confirm Send before any waiver is emailed.'
+        elif blocks and not trusted:
+            error = 'Confirm the template before sending.'
+        elif plan['setting_error']:
+            error = plan['setting_error']
+        else:
+            _apply_sends(plan)
+            sent = True
+    if write_error:
+        error = (error + ' ' if error else '') + write_error
+    html = _page(plan, error, sent, org_id, minor_id, adult_id, '', None, '', None, notes, trusted or not blocks)
+    _page_payload(html, error, org_id, minor_id, adult_id, org_name, trusted or not blocks)
+
+
+def _post_load_roster():
+    _post_roster(False, False)
+
+
+def _post_confirm_templates():
+    _post_roster(False, True)
+
+
+def _post_send():
+    _post_roster(True, False)
+
+
+POST_ACTIONS = {
+    'search_involvements': _post_search_orgs,
+    'search_templates': _post_search_templates,
+    'find_template': _post_find_template,
+    'load_roster': _post_load_roster,
+    'confirm_templates': _post_confirm_templates,
+    'send': _post_send,
+    'add_to_tag': _post_add_to_tag,
+}
+
+
 model.Header = 'eSignature Document Management'
 
-if _s(_get('ajax')).lower() == 'true':
-    _handle_ajax()
-else:
-    try:
-        org_id, minor_id, adult_id = _runtime_ids()
-        external_id = ''
-        templates = []
-        lookup_error = ''
-        if not _in_role('Staff'):
-            _show(_page(None, 'Staff role is required.', False, org_id, minor_id, adult_id))
+try:
+    if not _role_ok():
+        if _is_post():
+            _json_out({'error': 'Not authorized'})
         else:
-            if _s(_get('externalId')):
-                external_id, templates, lookup_error = _find_templates(_get('externalId'))
-            if org_id <= 0:
-                _show(_page(None, '', False, 0, minor_id, adult_id, external_id, templates, lookup_error))
-            else:
-                confirmed = _s(_get('confirmTemplates')) == '1'
-                from_saved = False
-                if minor_id <= 0 and adult_id <= 0:
-                    saved_minor, saved_adult = _saved_templates(org_id)
-                    if saved_minor or saved_adult:
-                        minor_id = saved_minor
-                        adult_id = saved_adult
-                        from_saved = True
-                notes, blocks = _review_templates(org_id, minor_id, adult_id)
-                if from_saved:
-                    notes.insert(0, 'Template ids were filled from the saved list for this involvement.')
-                trusted = confirmed or from_saved
-                if blocks and not trusted:
-                    _show(_page(None, '', False, org_id, minor_id, adult_id, external_id, templates, lookup_error, blocks))
-                else:
-                    write_error = ''
-                    if confirmed:
-                        try:
-                            _write_template_map(org_id, minor_id, adult_id)
-                        except Exception, ex:
-                            write_error = 'The template list could not be saved: {0}'.format(ex)
-                    plan, error = _build_plan(org_id, minor_id, adult_id)
-                    sent = False
-                    if plan and not error and _s(_get('action')) == 'send':
-                        if blocks and not trusted:
-                            error = 'Confirm the template before sending.'
-                        elif plan['setting_error']:
-                            error = plan['setting_error']
-                        else:
-                            _apply_sends(plan)
-                            sent = True
-                    if write_error:
-                        error = (error + ' ' if error else '') + write_error
-                    _show(_page(plan, error, sent, org_id, minor_id, adult_id, external_id, templates, lookup_error, None, notes, trusted or not blocks))
-    except Exception, ex:
-        _show(_page(None, '{0}: {1}'.format(SCRIPT, ex), False, 0, 0, 0))
+            model.Form = _denied()
+    elif _is_post():
+        action = _s(_get('action'))
+        handler = POST_ACTIONS.get(action)
+        if handler:
+            handler()
+        else:
+            _json_out({'error': 'Unknown request.'})
+    else:
+        model.Form = _shell()
+        model.Script = _page_script()
+except Exception:
+    if _is_post():
+        _json_out({'error': 'That request could not be completed.'})
+    else:
+        model.Form = _denied()

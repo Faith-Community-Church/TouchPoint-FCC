@@ -2,11 +2,11 @@
 
 One-time companion to the participation-waiver OnEnroll script. It lists current members of one involvement and can send the Dropbox Sign request that OnEnroll would have sent when they registered.
 
-Opening the page only previews. Dropbox Sign emails go out when a staff member clicks **Send**. The script role is Staff.
+This is a User Tool. Opening the page shows the search. The roster loads after you choose an involvement. Dropbox Sign emails go out when a staff member confirms **Send**. The script role is Staff.
 
 ## Write risk
 
-Preview reads data. **Send** calls TouchPoint's signature API, which creates a signature request and emails the signer through Dropbox Sign. People who already have an open or completed request for that template are skipped.
+The search and the roster only read data. Confirming a template writes one line to Special Content text `WaiverInvolvementTemplates`. **Send** calls TouchPoint's signature API, which creates a signature request and emails the signer through Dropbox Sign. People who already have an open or completed request for that template are skipped. Both writes run only after the confirm step, and only on a POST.
 
 ## Config
 
@@ -16,7 +16,7 @@ A typed template that is already on the Dropbox question loads with the roster. 
 
 **Look up a Template ID** starts collapsed. Type a waiver name to search synced templates. Click a match to show its TouchPoint template id. A Dropbox document id search does the same for one document. **All templates** opens the full `DropboxTemplates` list in a new tab, including documents that have no name. These reads do not send email.
 
-**Find person** narrows the loaded list by name or people id. It also matches the signer name and email. **Show** still applies, and **Download signed waivers** opens only the signed rows still visible.
+**Find person** narrows the loaded list by name or people id. It also matches the signer name and email. **Show** still applies, and **Download signed waivers** opens only the signed rows still visible. Click a column header to sort. **Add to Tag** adds the people still visible.
 
 **Download** on a signed row opens that waiver. **Download signed waivers** opens every signed waiver still visible after the search and the Show filter. Both use the same Dropbox file link as the registration form. The browser may ask before it allows more than one download.
 
@@ -34,3 +34,5 @@ A typed template that is already on the Dropbox question loads with the roster. 
 An enrolled adult with no registration is sent from the name and email on the profile. Enter the adult template id first. A minor with no registration is listed with “Add registration form and involvement.” and is not emailed. Someone with no birth year, or no Parent/Guardian email on a minor registration, is listed and skipped. Fix the profile or registration, reload the preview, then send.
 
 A second run does not email a person who already has a request for that template.
+
+The repo copy lives in `PythonTools/UserTools/participationWaiverBackfill/`.
