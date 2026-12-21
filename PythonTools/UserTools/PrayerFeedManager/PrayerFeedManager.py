@@ -11,10 +11,11 @@
 #   approved. The app reads that post. TouchPoints does this on its own save;
 #   this page writes the post because a Python save does not.
 # Author: Jake Pierson
-# Date: 2026-12-17
+# Date: 2026-12-18
 #
 # Install: Special Content -> Python Scripts -> name PrayerFeedManager
 # Run: /PyScriptForm/PrayerFeedManager
+# Repo: PythonTools/UserTools/PrayerFeedManager/PrayerFeedManager.py
 #
 # The first line and ROLES are the same set. /PyScriptForm ignores the
 # header, so the script also calls model.UserIsInRole before any query.
@@ -44,8 +45,8 @@ ANON_CODE = 'PR5003'
 NOTE_LIMIT = 2000
 SEARCH_MIN = 2
 SEARCH_CAP = 12
-QUEUE_CAP = 80
-FEED_SHOW = 25
+WAITING_CAP = 80
+FEED_SHOW = 80
 
 # Descriptions the approval list watches, plus the app keyword PR5000.
 MOBILE_LABELS = ('mobile app', 'mobile prayer app', 'mobile prayer request')
@@ -154,16 +155,6 @@ def _row(row, name, default=None):
     if _is_null(v):
         return default
     return v
-
-
-def _ex_msg(ex):
-    try:
-        msg = _s(ex.Message)
-        if msg:
-            return msg
-    except:
-        pass
-    return _s(ex)
 
 
 def _user_pid():
@@ -410,7 +401,10 @@ WHERE p.PeopleId = @PeopleId
 
 def _search_people(find):
     term = _s(find)
-    if len(term) < SEARCH_MIN:
+    people_id = 0
+    if term.isdigit():
+        people_id = _i(term, 0)
+    if people_id <= 0 and len(term) < SEARCH_MIN:
         return []
     return _query("""
 SELECT TOP """ + str(int(SEARCH_CAP)) + """
@@ -432,9 +426,10 @@ WHERE p.DeceasedDate IS NULL
         OR p.LastName LIKE @Find
         OR p.NickName LIKE @Find
         OR p.EmailAddress LIKE @Find
+        OR (@PeopleId > 0 AND p.PeopleId = @PeopleId)
       )
 ORDER BY PersonName, p.PeopleId
-""", [('Find', _like_term(term))])
+""", [('Find', _like_term(term)), ('PeopleId', people_id)])
 
 
 def _id_params(prefix, ids):
@@ -455,14 +450,60 @@ def _id_params(prefix, ids):
     return names, pairs
 
 
-def _queue(mobile_ids, feed_id, anon_id):
+def _feed_start(duration_days):
+    # The app hides prayers whose post is older than MobilePrayerFeedDuration.
+    days = _i(duration_days, 0)
+    if days <= 0:
+        return None
+    now = _church_now()
+    if now is None:
+        return None
+    try:
+        return now.AddDays(-1 * days)
+    except:
+        return None
+
+
+def _queue(mobile_ids, anon_id, approval_required, posted, duration_days):
     names, pairs = _id_params('Mobile', mobile_ids)
     if not names:
         return []
-    pairs.append(('FeedKeywordId', int(feed_id or 0)))
+    cap = FEED_SHOW if posted else WAITING_CAP
     pairs.append(('AnonKeywordId', int(anon_id or 0)))
+    pairs.append(('ApprovalRequired', 1 if approval_required else 0))
+    feed_start = _feed_start(duration_days) if posted else None
+    duration_sql = ''
+    if posted and feed_start is not None:
+        pairs.append(('FeedStart', feed_start))
+        duration_sql = """
+  AND latest.CreatedDate >= @FeedStart
+"""
+    # Latest prayer post decides whether the app is showing this request.
+    if posted:
+        status_sql = """
+  AND (
+        latest.PostStatus = """ + str(int(STATUS_APPROVED)) + """
+        OR (
+            @ApprovalRequired = 0
+            AND latest.PostStatus = """ + str(int(STATUS_UNKNOWN)) + """
+        )
+      )
+"""
+    else:
+        status_sql = """
+  AND (
+        latest.PostStatus IS NULL
+        OR (
+            latest.PostStatus <> """ + str(int(STATUS_APPROVED)) + """
+            AND NOT (
+                @ApprovalRequired = 0
+                AND latest.PostStatus = """ + str(int(STATUS_UNKNOWN)) + """
+            )
+        )
+      )
+"""
     return _query("""
-SELECT TOP """ + str(int(QUEUE_CAP)) + """
+SELECT TOP """ + str(int(cap)) + """
     tn.TaskNoteId,
     tn.CreatedDate,
     LEFT(tn.Notes, 180) AS Notes,
@@ -481,16 +522,17 @@ SELECT TOP """ + str(int(QUEUE_CAP)) + """
           AND tnk.KeywordId = @AnonKeywordId
           AND @AnonKeywordId > 0
     ) THEN 1 ELSE 0 END AS IsAnonymous,
-    (
-        SELECT TOP 1 up.PostStatus
-        FROM dbo.UserPost up
-        WHERE up.TaskNoteId = tn.TaskNoteId
-          AND up.PostType = 3
-          AND up.DeletedDate IS NULL
-        ORDER BY up.Id DESC
-    ) AS PostStatus
+    latest.PostStatus
 FROM dbo.TaskNote tn
 LEFT JOIN dbo.People p ON p.PeopleId = tn.AboutPersonId
+OUTER APPLY (
+    SELECT TOP 1 up.PostStatus, up.CreatedDate
+    FROM dbo.UserPost up
+    WHERE up.TaskNoteId = tn.TaskNoteId
+      AND up.PostType = 3
+      AND up.DeletedDate IS NULL
+    ORDER BY up.Id DESC
+) latest
 WHERE ISNULL(tn.IsArchived, 0) = 0
   AND NOT (
         ISNULL(tn.IsNote, 0) = 0
@@ -502,6 +544,7 @@ WHERE ISNULL(tn.IsArchived, 0) = 0
         WHERE mob.TaskNoteId = tn.TaskNoteId
           AND mob.KeywordId IN (""" + ', '.join(names) + """)
       )
+""" + status_sql + duration_sql + """
 ORDER BY tn.CreatedDate DESC, tn.TaskNoteId DESC
 """, pairs)
 
@@ -581,17 +624,6 @@ def _in_feed(row, approval_required):
     if (not approval_required) and status == STATUS_UNKNOWN:
         return True
     return False
-
-
-def _split_queue(rows, approval_required):
-    waiting = []
-    posted = []
-    for row in rows:
-        if _in_feed(row, approval_required):
-            posted.append(row)
-        else:
-            waiting.append(row)
-    return waiting, posted
 
 
 def _writable_db():
@@ -873,10 +905,10 @@ def _save(user_id, person, note, in_feed, keywords):
             _publish(tnid, person['id'], text, now, user_id, by_code[FEED_CODE])
         else:
             _publish_row(saved, user_id, by_code[FEED_CODE])
-    except Exception, ex:
+    except:
         return (
-            'Saved a note for ' + name + ', but it is not in the feed yet. Use Approve for the feed below.',
-            _ex_msg(ex),
+            'Saved a note for ' + name + '. It is not in the prayer feed yet. Approve it from Waiting on Approval.',
+            '',
             True)
     return 'Saved a note for ' + name + ' and included it in the prayer feed.', '', True
 
@@ -985,8 +1017,7 @@ button.search-result-item:hover, .search-result-item.active { background: #f8faf
 .dash-tab-refresh:hover { border-color: var(--fcc-azure, #019CFF); color: var(--fcc-downriver, #012B58); }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 20px; }
-.stats-grid > :only-child { max-width: 50%; }
+.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
 .stat-card { padding: 25px; text-align: center; }
 a.stat-card { display: block; text-decoration: none; color: inherit; }
 .stat-card-clickable { cursor: pointer; border: 2px solid transparent; }
@@ -1035,8 +1066,10 @@ a.stat-card { display: block; text-decoration: none; color: inherit; }
   .dashboard-header-body { flex-direction: column; align-items: flex-start; padding: 16px; }
   .dashboard-container .dashboard-header h1 { font-size: 24px; }
   .dash-tab-refresh { margin-left: 0; }
-  .stats-grid { grid-template-columns: 1fr; }
-  .stats-grid > :only-child { max-width: none; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-card { padding: 14px 8px; }
+  .stat-value { font-size: 28px; margin: 6px 0; }
+  .stat-label { font-size: 11px; letter-spacing: 0.3px; }
   .list-actions { flex-direction: column; align-items: stretch; }
   .btn-tag-add { width: 100%; }
   .people-table { font-size: 12px; }
@@ -1199,7 +1232,7 @@ def _list_html(rows, empty, can_include, approval_required, cap, suggest):
     total = len(rows)
     shown = rows
     extra = ''
-    if cap and total > cap:
+    if cap and total >= cap:
         shown = rows[:cap]
         extra = ' Showing the ' + str(cap) + ' most recent.'
     count_line = str(total) + ' request'
@@ -1263,9 +1296,10 @@ def _tile_queue():
     try:
         keywords = _keywords()
         approval = _setting_true('MobilePrayerFeedRequireApproval')
+        duration = _setting_int('MobilePrayerFeedDuration')
         can_include = keywords['feed_id'] > 0 and len(keywords['mobile_ids']) > 0
-        rows = _queue(keywords['mobile_ids'], keywords['feed_id'], keywords['anon_id'])
-        waiting, posted = _split_queue(rows, approval)
+        waiting = _queue(keywords['mobile_ids'], keywords['anon_id'], approval, False, duration)
+        posted = _queue(keywords['mobile_ids'], keywords['anon_id'], approval, True, duration)
         watched = ', '.join(keywords['labels']) if keywords['labels'] else 'Mobile App, Mobile Prayer App, or Mobile Prayer Request'
         missing = ''
         if keywords['missing']:
@@ -1276,7 +1310,7 @@ def _tile_queue():
             missing += 'it' if len(keywords['missing']) == 1 else 'them'
             missing += ' under Admin, Lookup Codes, Keywords before using the feed.'
         _json_out({
-            'waiting_html': _list_html(waiting, 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.', can_include, approval, 0, 'Waiting on Approval'),
+            'waiting_html': _list_html(waiting, 'Nothing is waiting. Tasks and notes tagged ' + watched + ' show up here.', can_include, approval, WAITING_CAP, 'Waiting on Approval'),
             'feed_html': _list_html(posted, 'No active prayer requests yet.', can_include, approval, FEED_SHOW, 'Active Prayer Requests'),
             'waiting': len(waiting),
             'feed': len(posted),
@@ -1289,8 +1323,9 @@ def _tile_queue():
 def _tile_search():
     try:
         find = _form_val('find')[:80]
-        if len(_s(find)) < SEARCH_MIN:
-            _json_out({'html': '<p class="search-hint">Type at least two letters.</p>', 'count': 0})
+        term = _s(find)
+        if (not term.isdigit() or _i(term, 0) <= 0) and len(term) < SEARCH_MIN:
+            _json_out({'html': '<p class="search-hint">Type at least two letters, or a people id.</p>', 'count': 0})
             return
         rows = _search_people(find)
         _json_out({'html': _search_html(rows), 'count': len(rows)})
@@ -1375,7 +1410,7 @@ def _feed_help():
     text = 'Checked notes are posted to the app under that person\'s name. Unchecked notes stay on the person record until you include them.'
     days = _setting_int('MobilePrayerFeedDuration')
     if days > 0:
-        text += ' Included notes stay in the feed for ' + str(days) + ' days.'
+        text += ' Included notes stay in the feed for ' + str(days) + ' days. After that they leave the app and this Active list.'
     if _setting_true('MobileCampusLimitPrayerRequests'):
         text += ' People only see prayers for their campus.'
     return text
@@ -1417,7 +1452,7 @@ def _shell():
     parts.append('<div class="search-row">')
     parts.append('<input type="text" id="pf-find" maxlength="80" autocomplete="off" enterkeyhint="search" />')
     parts.append('<button type="button" class="btn-search" id="pf-search">Search</button>')
-    parts.append('</div><p class="search-hint">Type at least 2 letters, then search.</p>')
+    parts.append('</div><p class="search-hint">Type at least 2 letters, or a people id, then search.</p>')
     parts.append('<div id="pf-chosen"></div><div id="pf-results"></div></div></div>')
     parts.append('<section class="section"><h2 class="section-title">Note</h2>')
     parts.append('<label class="pf-field">What should people pray about?')
