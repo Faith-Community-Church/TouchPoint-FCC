@@ -8,12 +8,14 @@
 #   Look up an involvement and see which current members have a login.
 #   Read the last 72 hours of sign-in activity. Does not unlock an account
 #   or block an address.
+#   List open personal registration links that can sign someone in as a
+#   privileged login. Does not open those links and does not mark them used.
 #   Does not grant or remove roles, does not change passwords, and does not
 #   turn two-factor on. The person finishes two-factor during sign-in.
 #   This page can email a setup notice and clear a two-factor opt-out.
 #   It does not merge or delete logins, and it does not rewrite scripts.
 # Author: Jake Pierson
-# Date: 2026-11-30
+# Date: 2026-12-23
 #
 # Install: Special Content -> Python Scripts -> name SecurityOverview
 # Run: /PyScriptForm/SecurityOverview
@@ -34,6 +36,8 @@
 #
 # Columns never selected: Users.Password, Users.Secret, Users.ResetPasswordCode,
 # UserTokens.Token, and any Setting value that is a password, API key, or token.
+# Access tokens also lists PAT activity from the activity log. A delete entry
+# stores a masked token. That mask is removed before the row is shown.
 # Content.Body is not selected. A SQL expression only returns whether a script
 # starts with the roles gate.
 
@@ -92,19 +96,24 @@ BRAND = {
 SCRIPT_PATH = '/PyScriptForm/SecurityOverview'
 CURRENT_TAB = 'home'
 
-# Home holds the needs-review summary. The other ids are the detail tabs.
+# Home holds the needs-review summary. Access Review holds the login checks.
 TABS = (
     ('home', 'Home'),
     ('involvement', 'Involvement'),
-    ('privileged', 'Privileged logins'),
-    ('signin', 'Sign-in activity'),
-    ('stale', 'Stale logins'),
-    ('twofactor', 'Two-factor'),
+    ('access', 'Access Review'),
+    ('register', 'Registration links'),
     ('policy', 'Policy'),
     ('hygiene', 'Account hygiene'),
     ('content', 'Special content'),
     ('tokens', 'Access tokens'),
     ('batch', 'Morning batch'),
+)
+
+ACCESS_SECTIONS = (
+    ('privileged', 'Privileged logins'),
+    ('signin', 'Sign-in activity'),
+    ('twofactor', 'Two-factor'),
+    ('stale', 'Stale logins'),
 )
 
 
@@ -298,6 +307,10 @@ def _bind_tab():
     # Posted and linked as tab=, not as a page anchor.
     global CURRENT_TAB
     name = _form_val('tab')
+    for key, label in ACCESS_SECTIONS:
+        if name == key:
+            CURRENT_TAB = 'access'
+            return
     for key, label in TABS:
         if name == key:
             CURRENT_TAB = key
@@ -359,7 +372,7 @@ def _styles():
 .so-root { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: {{black-pearl}}; background: #F5F5F5; box-sizing: border-box; }
 .so-root * { box-sizing: border-box; }
 .so-head { background: {{downriver}}; color: #ffffff; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
-.so-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.so-head h1 { margin: 0; font-size: 22px; font-weight: 700; }
 .so-head p { margin: 0; font-size: 14px; line-height: 1.5; color: {{hawkes}}; }
 .so-nav { margin-top: 12px !important; }
 .so-nav a { color: #ffffff; margin-right: 16px; font-weight: 600; }
@@ -369,6 +382,14 @@ def _styles():
 .so-tab.on { background: {{downriver}}; color: #ffffff; }
 .so-panel { display: none; }
 .so-panel.on { display: block; }
+.so-access-panel { display: none; }
+.so-access-panel.on { display: block; }
+.so-subtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px; }
+.so-subtab { font: inherit; font-weight: 600; border: 1px solid {{hawkes}}; background: #ffffff; color: {{downriver}}; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+.so-subtab.on { background: {{downriver}}; color: #ffffff; border-color: {{downriver}}; }
+.so-sign-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.so-sign-filters button { font: inherit; font-weight: 600; border: 1px solid {{hawkes}}; background: #ffffff; color: {{downriver}}; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.so-sign-filters button.on { background: {{downriver}}; color: #ffffff; border-color: {{downriver}}; }
 .so-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0 0 14px; }
 button.so-kpi, .so-kpi { font: inherit; text-align: left; width: 100%; color: {{black-pearl}}; background: #ffffff; border: 1px solid {{hawkes}}; border-left: 4px solid {{downriver}}; border-radius: 12px; padding: 16px 18px; }
 button.so-kpi { cursor: pointer; }
@@ -440,8 +461,15 @@ code.so { font-size: 12px; color: {{downriver}}; }
 def _script(boot, role_id, user_id, org_id):
     js = """
 <script>
+var soSignKind = 'all';
+function soKindOk(row) {
+  var kind = row.getAttribute('data-kind') || '';
+  if (!kind || soSignKind === 'all') return true;
+  if (soSignKind === 'invalid') return kind === 'invalid' || kind === 'mobile';
+  return kind === soSignKind;
+}
 function soFilter(input, tableId) {
-  var text = (input.value || '').toLowerCase();
+  var text = (input && input.value ? input.value : '').toLowerCase();
   var table = document.getElementById(tableId);
   if (!table) return;
   var bodies = table.getElementsByTagName('tbody');
@@ -451,9 +479,27 @@ function soFilter(input, tableId) {
   var i, name;
   for (i = 0; i < rows.length; i++) {
     name = (rows[i].getAttribute('data-name') || '').toLowerCase();
-    if (!filtering || name.indexOf(text) >= 0) rows[i].style.display = '';
+    if (soKindOk(rows[i]) && (!filtering || name.indexOf(text) >= 0)) rows[i].style.display = '';
     else rows[i].style.display = 'none';
   }
+}
+function soSignFilter(kind) {
+  soSignKind = kind || 'all';
+  var buttons = document.getElementsByClassName('so-sign-filter');
+  var i, on;
+  for (i = 0; i < buttons.length; i++) {
+    on = buttons[i].getAttribute('data-kind') === soSignKind;
+    buttons[i].className = on ? 'so-sign-filter on' : 'so-sign-filter';
+  }
+  var blocks = document.getElementsByClassName('so-sign-block');
+  for (i = 0; i < blocks.length; i++) {
+    var show = blocks[i].getAttribute('data-show') || 'all';
+    if (show === 'always' || soSignKind === 'all' || show === soSignKind) blocks[i].style.display = '';
+    else if (soSignKind === 'invalid' && show === 'failed') blocks[i].style.display = '';
+    else blocks[i].style.display = 'none';
+  }
+  var input = document.getElementById('so-signin-filter');
+  soFilter(input, 'so-signin');
 }
 function soPost(form) {
   var msg = form.getAttribute('data-confirm') || '';
@@ -485,30 +531,56 @@ function soPost(form) {
   xhr.send(data.join('&'));
   return false;
 }
+function soAccessSection(id) {
+  return id === 'privileged' || id === 'signin' || id === 'twofactor' || id === 'stale';
+}
 function soKnownTab(id) {
-  return !!document.getElementById('so-tab-' + id);
+  return !!document.getElementById('so-tab-' + id) || soAccessSection(id);
+}
+function soShowAccess(section) {
+  var panels = document.getElementsByClassName('so-access-panel');
+  var tabs = document.getElementsByClassName('so-subtab');
+  var i, on;
+  for (i = 0; i < panels.length; i++) {
+    on = panels[i].id === 'so-panel-' + section;
+    panels[i].className = on ? 'so-access-panel on' : 'so-access-panel';
+  }
+  for (i = 0; i < tabs.length; i++) {
+    on = tabs[i].id === 'so-subtab-' + section;
+    tabs[i].className = on ? 'so-subtab on' : 'so-subtab';
+  }
 }
 function soTab(id, keepHash) {
   if (!soKnownTab(id)) return false;
+  var section = '';
+  var top = id;
+  if (soAccessSection(id)) {
+    section = id;
+    top = 'access';
+  } else if (id === 'access') {
+    section = 'privileged';
+  }
   var panels = document.getElementsByClassName('so-panel');
   var tabs = document.getElementsByClassName('so-tab');
   var fields = document.getElementsByName('tab');
   var i, on;
   for (i = 0; i < panels.length; i++) {
-    on = panels[i].id === 'so-panel-' + id;
+    on = panels[i].id === 'so-panel-' + top;
     panels[i].className = on ? 'so-panel on' : 'so-panel';
   }
   for (i = 0; i < tabs.length; i++) {
-    on = tabs[i].id === 'so-tab-' + id;
+    on = tabs[i].id === 'so-tab-' + top;
     tabs[i].className = on ? 'so-tab on' : 'so-tab';
   }
-  for (i = 0; i < fields.length; i++) fields[i].value = id;
+  if (section) soShowAccess(section);
+  var hashId = section ? section : top;
+  for (i = 0; i < fields.length; i++) fields[i].value = hashId;
   if (!keepHash) {
     try {
       if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + '#' + id);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search + '#' + hashId);
       } else {
-        window.location.hash = id;
+        window.location.hash = hashId;
       }
     } catch (err) {}
   }
@@ -669,7 +741,7 @@ var soBoot = '{{BOOT}}';
 var soRoleId = '{{ROLEID}}';
 var soUserId = '{{USERID}}';
 var soOrgId = '{{ORGID}}';
-var soTiles = ['privileged', 'signin', 'stale', 'twofactor', 'policy', 'hygiene', 'content', 'tokens', 'batch'];
+var soTiles = ['privileged', 'signin', 'register', 'stale', 'twofactor', 'policy', 'hygiene', 'content', 'tokens', 'batch'];
 var soFindingMap = {};
 var soPending = 0;
 function soFill(id, html) {
@@ -738,6 +810,7 @@ function soLoadTile(name, quiet) {
     } else {
       soFill(target, r.html || '');
       if (name === 'involvement') soBindOrg();
+      if (name === 'signin') soSignFilter(soSignKind);
     }
     if (r && r.findings) soFindingMap[name] = r.findings;
     soApplyKpi(name, r && r.kpi);
@@ -888,7 +961,7 @@ def _filter_attr(row):
 
 def _filter_box(table_id):
     return ('<div class="so-filter"><label>Filter '
-            '<input type="text" placeholder="Type at least 2 characters" '
+            '<input type="text" id="' + table_id + '-filter" placeholder="Type at least 2 characters" '
             'onkeyup="soFilter(this, \'' + table_id + '\')" /></label></div>')
 
 
@@ -1562,6 +1635,9 @@ def _open_tokens():
     # Token is never selected. Count and list identity and dates only.
     return _query("""
 SELECT
+    t.TokenId,
+    t.Name,
+    CASE WHEN ISNULL(t.SearchBuilder, 0) = 1 THEN 1 ELSE 0 END AS SearchBuilder,
     u.UserId,
     u.Username,
     t.CreatedDate,
@@ -1571,6 +1647,50 @@ LEFT JOIN dbo.Users u ON u.UserId = t.UserId
 WHERE t.Expiration IS NULL OR t.Expiration > GETDATE()
 ORDER BY CASE WHEN t.Expiration IS NULL THEN 0 ELSE 1 END, t.Expiration, u.Username
 """)
+
+
+def _pat_activity():
+    # Creates and deletes are written to the activity log. Token use is not.
+    # The delete text includes a masked token. The query returns that text,
+    # and the page removes the mask before it is shown.
+    return _query("""
+SELECT TOP 100
+    a.ActivityDate,
+    a.Activity,
+    a.UserId,
+    a.PeopleId,
+    a.ClientIp,
+    u.Username
+FROM dbo.ActivityLog a
+LEFT JOIN dbo.Users u ON u.UserId = a.UserId
+WHERE a.ActivityDate >= DATEADD(day, -90, GETDATE())
+  AND (
+        a.Activity LIKE 'PAT token %'
+        OR a.Activity = 'AI Search Builder MCP access token issued'
+      )
+ORDER BY a.ActivityDate DESC
+""")
+
+
+def _pat_kind(text):
+    activity = _s(text)
+    if activity.startswith('PAT token created'):
+        return 'Created'
+    if activity.startswith('PAT token ') and ' deleted ' in activity:
+        return 'Deleted'
+    if activity == 'AI Search Builder MCP access token issued':
+        return 'Search Builder'
+    return 'PAT'
+
+
+def _pat_activity_display(text):
+    # Delete entries look like: PAT token 12 (****abcd) deleted for User 5
+    activity = _s(text)
+    start = activity.find(' (')
+    end = activity.find(') deleted')
+    if start >= 0 and end > start and '*' in activity[start:end]:
+        activity = activity[:start] + activity[end + 1:]
+    return activity
 
 
 def _batch_rows(username):
@@ -1877,21 +1997,134 @@ def _home_kpis(data, items):
     return html
 
 
+def _open_register_links():
+    # Personal registration links store org id, people id, and queue id.
+    # The people id is the second value. RSVP and other links are left out.
+    # The link id is returned so an admin can find the row. It is not a URL.
+    return _signin_query("""
+SELECT TOP 200
+    CAST(ot.Id AS varchar(36)) AS LinkId,
+    CASE WHEN ot.Expires IS NULL THEN 1 ELSE 0 END AS NoExpiry,
+    ot.Expires,
+    CASE
+        WHEN LOWER(ot.querystring) LIKE '%,%,%,supportlink%' THEN 'Support'
+        ELSE 'Registration'
+    END AS LinkKind,
+    o.OrganizationId,
+    o.OrganizationName,
+    u.UserId,
+    u.PeopleId,
+    u.Username,
+    COALESCE(NULLIF(LTRIM(RTRIM(p.Name2)), ''), u.Username) AS DisplayName
+FROM dbo.OneTimeLinks ot
+CROSS APPLY (
+    SELECT CHARINDEX(',', ot.querystring) AS C1
+) c1
+CROSS APPLY (
+    SELECT CHARINDEX(',', ot.querystring, c1.C1 + 1) AS C2
+) c2
+CROSS APPLY (
+    SELECT
+        SUBSTRING(ot.querystring, 1, c1.C1 - 1) AS OrgToken,
+        SUBSTRING(ot.querystring, c1.C1 + 1, c2.C2 - c1.C1 - 1) AS PeopleToken
+) parts
+INNER JOIN dbo.Users u
+    ON parts.PeopleToken NOT LIKE '%[^0-9]%'
+   AND parts.PeopleToken <> ''
+   AND u.PeopleId = CAST(parts.PeopleToken AS int)
+LEFT JOIN dbo.People p ON p.PeopleId = u.PeopleId
+LEFT JOIN dbo.Organizations o
+    ON parts.OrgToken NOT LIKE '%[^0-9]%'
+   AND parts.OrgToken <> ''
+   AND o.OrganizationId = CAST(parts.OrgToken AS int)
+WHERE ISNULL(ot.Used, 0) = 0
+  AND (ot.Expires IS NULL OR ot.Expires > GETDATE())
+  AND c1.C1 > 0
+  AND c2.C2 > c1.C1
+  AND (
+        ot.querystring NOT LIKE '%,%,%,%'
+        OR LOWER(ot.querystring) LIKE '%,%,%,registerlink%'
+        OR LOWER(ot.querystring) LIKE '%,%,%,supportlink%'
+      )
+  AND EXISTS (
+        SELECT 1
+        FROM dbo.UserRole ur
+        INNER JOIN dbo.Roles r ON r.RoleId = ur.RoleId
+        WHERE ur.UserId = u.UserId
+          AND r.RoleName IN ({{IN}})
+      )
+ORDER BY
+    CASE WHEN ot.Expires IS NULL THEN 0 ELSE 1 END,
+    ot.Expires,
+    u.Username
+""")
+
+
+def _register_section(rows):
+    html = '<div class="so-card" id="register"><h2>Registration links</h2>'
+    html += '<p class="so-meta">A personal registration link signs the clicker in as the person the email was sent to, when that person has a login. '
+    html += 'No password is asked, and two-factor is not challenged. '
+    html += 'A different email typed on the registration form does not change the email on the profile.</p>'
+    html += '<p class="so-meta">In mail people will forward, use the public registration address. '
+    html += 'Keep the personal link for a message that person should not forward. '
+    html += 'If one of these links was forwarded, reset that password from the person record, on the User Account tab. '
+    html += 'This page does not open the link, does not mark it used, and does not change the password.</p>'
+    html += '<p class="so-meta">The list is open links for a privileged login. '
+    html += 'Open means not marked used, and not past an expiration date. '
+    html += 'A link with no expiration stays valid until that registration is completed. '
+    html += 'Any person with a login has the same exposure. This list is the privileged accounts.</p>'
+    if not rows:
+        html += '<p class="so-meta">No open registration link currently signs someone in as a privileged login.</p></div>'
+        return html
+    html += '<p class="so-meta">' + _n(len(rows), 'open link can sign someone in as a privileged login.', 'open links can sign someone in as a privileged login.')
+    if len(rows) >= 200:
+        html += ' Showing the first 200.'
+    html += ' The link id finds the row. Do not send it to anyone.</p>'
+    html += _filter_box('so-register')
+    html += '<div class="so-table-wrap"><table class="so" id="so-register"><thead><tr>'
+    html += '<th>Name</th><th>Username</th><th>Involvement</th><th>Kind</th><th>Expires</th><th>Link id</th>'
+    html += '</tr></thead><tbody>'
+    for row in rows:
+        org_id = _i(_row(row, 'OrganizationId'), 0)
+        org_name = _s(_row(row, 'OrganizationName'))
+        if org_id > 0 and org_name:
+            org_cell = _ext('/Org/' + str(org_id), _html(org_name))
+        elif org_id > 0:
+            org_cell = _ext('/Org/' + str(org_id), 'Involvement ' + str(org_id))
+        else:
+            org_cell = '<span class="so-muted">Not stored</span>'
+        if _i(_row(row, 'NoExpiry'), 0) == 1:
+            expires = '<span class="so-pill warn">No expiration</span>'
+        else:
+            expires = _html(_when(_row(row, 'Expires')))
+        kind = _s(_row(row, 'LinkKind'))
+        link_id = _s(_row(row, 'LinkId'))
+        html += '<tr data-name="' + _filter_attr(row) + ' ' + _html(org_name) + ' ' + _html(kind) + '">'
+        html += '<td>' + _name_cell(row) + '</td>'
+        html += '<td>' + _html(_row(row, 'Username')) + '</td>'
+        html += '<td>' + org_cell + '</td>'
+        html += '<td>' + _html(kind) + '</td>'
+        html += '<td>' + expires + '</td>'
+        html += '<td><code class="so">' + _html(link_id) + '</code></td></tr>'
+    html += '</tbody></table></div></div>'
+    return html
+
+
 def _signin_section(sign):
     failed = sign['invalid'] + sign['mobile']
     html = '<div class="so-kpis">'
-    html += '<div class="so-kpi' + (' bad' if sign['invalid'] else ' ok') + '">'
+    html += '<button type="button" class="so-kpi' + (' bad' if sign['invalid'] else ' ok') + '" onclick="soSignFilter(\'invalid\')">'
     html += '<div class="so-kpi-label">Invalid sign-ins</div>'
     html += '<div class="so-kpi-value">' + str(sign['invalid']) + '</div>'
-    html += '<div class="so-kpi-sub">Web sign-in rejected, 72 hours</div></div>'
+    html += '<div class="so-kpi-sub">Web sign-in rejected, 72 hours</div></button>'
     html += '<div class="so-kpi' + (' bad' if sign['mobile'] else ' ok') + '">'
     html += '<div class="so-kpi-label">Mobile failed passwords</div>'
     html += '<div class="so-kpi-value">' + str(sign['mobile']) + '</div>'
     html += '<div class="so-kpi-sub">Mobile and check-in, 72 hours</div></div>'
-    html += '<div class="so-kpi' + (' warn' if sign['resets'] else ' ok') + '">'
+    html += '<button type="button" class="so-kpi' + (' warn' if sign['resets'] else ' ok') + '" onclick="soSignFilter(\'reset\')">'
     html += '<div class="so-kpi-label">Password resets</div>'
     html += '<div class="so-kpi-value">' + str(sign['resets']) + '</div>'
-    html += '<div class="so-kpi-sub">Reset requests, including ones that were sent</div></div>'
+    html += '<div class="so-kpi-sub">Reset requests, including ones that were sent</div></button>'
     html += '</div>'
     html += '<div class="so-card" id="signin"><h2>Sign-in activity</h2>'
     html += '<p class="so-meta">The last 72 hours from the activity log. '
@@ -1899,6 +2132,13 @@ def _signin_section(sign):
     html += 'Password resets are counted on their own. A reset is not a failed password. '
     html += 'This page does not unlock an account and does not block an address. '
     html += 'Lockout after repeated failures is in web.config and is not changed here.</p>'
+    html += '<div class="so-sign-filters">'
+    html += '<button type="button" class="so-sign-filter on" data-kind="all" onclick="soSignFilter(\'all\')">All activity</button>'
+    html += '<button type="button" class="so-sign-filter" data-kind="invalid" onclick="soSignFilter(\'invalid\')">Invalid sign-ins</button>'
+    html += '<button type="button" class="so-sign-filter" data-kind="reset" onclick="soSignFilter(\'reset\')">Password resets</button>'
+    html += '</div>'
+    html += '<p class="so-meta">Invalid sign-ins includes mobile failed passwords. Password resets are listed on their own.</p>'
+    html += '<div class="so-sign-block" data-show="failed">'
     html += '<h3>Privileged logins with a failed sign-in</h3>'
     if not sign['priv_fail']:
         html += '<p class="so-meta">No privileged login had an invalid sign-in or a mobile failed password in the last 72 hours.</p>'
@@ -1913,6 +2153,8 @@ def _signin_section(sign):
             html += '<td>' + str(_i(_row(row, 'Failures'), 0)) + '</td>'
             html += '<td>' + _html(_when(_row(row, 'LastFailure'))) + '</td></tr>'
         html += '</tbody></table></div>'
+    html += '</div>'
+    html += '<div class="so-sign-block" data-show="all">'
     html += '<h3>Privileged logins from more than one address</h3>'
     html += '<p class="so-meta">Successful sign-ins only. A phone and an office computer will appear here, so this is a review list.</p>'
     if not sign['multi_ip']:
@@ -1930,6 +2172,8 @@ def _signin_section(sign):
             html += '<td class="so-activity">' + _html(_row(row, 'IpList')) + '</td>'
             html += '<td>' + _html(_when(_row(row, 'LastSeen'))) + '</td></tr>'
         html += '</tbody></table></div>'
+    html += '</div>'
+    html += '<div class="so-sign-block" data-show="always">'
     html += '<h3>Recent activity</h3>'
     html += '<p class="so-meta">' + _n(failed, 'failed sign-in', 'failed sign-ins')
     html += ' and ' + _n(sign['resets'], 'password reset', 'password resets')
@@ -1943,13 +2187,18 @@ def _signin_section(sign):
         html += '</tr></thead><tbody>'
         for row in sign['recent']:
             kind = _activity_kind(_row(row, 'Activity'))
+            kind_key = 'invalid'
+            if kind == 'Mobile failed password':
+                kind_key = 'mobile'
+            elif kind == 'Password reset':
+                kind_key = 'reset'
             username = _s(_row(row, 'Username'))
             ip = _s(_row(row, 'ClientIp'))
             pid = _i(_row(row, 'PeopleId'), 0)
             pill = 'bad'
             if kind == 'Password reset':
                 pill = 'warn'
-            html += '<tr data-name="' + _html(' '.join([kind, username, ip, _s(_row(row, 'Activity'))])) + '">'
+            html += '<tr data-kind="' + kind_key + '" data-name="' + _html(' '.join([kind, username, ip, _s(_row(row, 'Activity'))])) + '">'
             html += '<td>' + _html(_when(_row(row, 'ActivityDate'))) + '</td>'
             html += '<td><span class="so-pill ' + pill + '">' + _html(kind) + '</span></td>'
             html += '<td class="so-activity">' + _html(_row(row, 'Activity')) + '</td>'
@@ -1959,6 +2208,7 @@ def _signin_section(sign):
             html += '</td>'
             html += '<td>' + (_html(ip) if ip else '<span class="so-muted">None</span>') + '</td></tr>'
         html += '</tbody></table></div>'
+    html += '</div>'
     html += '</div>'
     return html
 
@@ -1978,10 +2228,12 @@ def _load_home():
         'content': _special_content(),
         'editors': _holders('SpecialContentFull'),
         'tokens': _open_tokens(),
+        'pat_activity': _pat_activity(),
         'batch_present': present,
         'batch_value': batch_value,
         'batch_users': batch_users,
         'signin': _signin_bundle(),
+        'register': _open_register_links(),
     }
 
 
@@ -2003,6 +2255,8 @@ def _findings(data):
         items.append(('signin', _n(len(sign['priv_fail']), 'privileged login had a failed sign-in in 72 hours.', 'privileged logins had a failed sign-in in 72 hours.')))
     if sign['multi_ip']:
         items.append(('signin', _n(len(sign['multi_ip']), 'privileged login signed in from more than one address in 72 hours.', 'privileged logins signed in from more than one address in 72 hours.')))
+    if data['register']:
+        items.append(('register', _n(len(data['register']), 'open registration link can sign someone in as a privileged login.', 'open registration links can sign someone in as a privileged login.')))
     for row in data['policy']:
         if not row['ok']:
             items.append(('policy', row['detail']))
@@ -2252,34 +2506,69 @@ def _content_section(rows, editors):
     return html
 
 
-def _token_section(rows):
+def _token_section(rows, activity):
     open_ended = _token_open_ended(rows)
     html = '<div class="so-card" id="tokens"><h2>Access tokens (' + str(len(rows)) + ')</h2>'
     html += '<p class="so-meta">Count of UserTokens rows with no expiration, or an expiration still in the future. '
     html += 'Rows that already expired are omitted. The token value is not shown. '
     html += str(open_ended) + ' of these have no expiration.</p>'
     if not rows:
-        html += '<p class="so-meta">No open access tokens.</p></div>'
+        html += '<p class="so-meta">No open access tokens.</p>'
+    else:
+        html += '<div class="so-table-wrap"><table class="so"><thead><tr>'
+        html += '<th>Name</th><th>Username</th><th>Created</th><th>Expiration</th>'
+        html += '</tr></thead><tbody>'
+        for row in rows:
+            uid = _i(_row(row, 'UserId'), 0)
+            username = _html(_row(row, 'Username'))
+            if not _s(_row(row, 'Username')):
+                username = '<span class="so-muted">Unknown login</span>'
+            elif uid > 0:
+                username = '<a href="' + _link_person(uid) + '">' + username + '</a>'
+            name = _s(_row(row, 'Name'))
+            name_cell = _html(name) if name else '<span class="so-muted">Unnamed</span>'
+            if _i(_row(row, 'SearchBuilder'), 0) == 1:
+                name_cell += ' <span class="so-pill call">Search Builder</span>'
+            html += '<tr>'
+            html += '<td>' + name_cell + '</td>'
+            html += '<td>' + username + '</td>'
+            created = _when(_row(row, 'CreatedDate'))
+            html += '<td>' + (_html(created) if created else '<span class="so-muted">None</span>') + '</td>'
+            if _row(row, 'Expiration') is None:
+                html += '<td>None <span class="so-pill bad">No expiration</span></td>'
+            else:
+                html += '<td>' + _html(_when(_row(row, 'Expiration'))) + '</td>'
+            html += '</tr>'
+        html += '</tbody></table></div>'
+    html += '<h3>PAT activity</h3>'
+    html += '<p class="so-meta">The last 90 days from the activity log. '
+    html += 'TouchPoint records a personal access token when it is created or deleted, and when AI Search Builder issues its hidden token. '
+    html += 'Using a token does not write an activity row, so this list is not a record of API calls. '
+    html += 'The token value is not shown. A delete entry stores a masked token, and that mask is removed here. '
+    html += 'The list shows the latest 100.</p>'
+    if not activity:
+        html += '<p class="so-meta">No PAT activity in the last 90 days.</p></div>'
         return html
-    html += '<div class="so-table-wrap"><table class="so"><thead><tr>'
-    html += '<th>Username</th><th>CreatedDate</th><th>Expiration</th>'
+    html += _filter_box('so-pat')
+    html += '<div class="so-table-wrap"><table class="so" id="so-pat"><thead><tr>'
+    html += '<th>When</th><th>Kind</th><th>Activity</th><th>Login</th><th>Address</th>'
     html += '</tr></thead><tbody>'
-    for row in rows:
-        uid = _i(_row(row, 'UserId'), 0)
-        username = _html(_row(row, 'Username'))
-        if not _s(_row(row, 'Username')):
-            username = '<span class="so-muted">Unknown login</span>'
-        elif uid > 0:
-            username = '<a href="' + _link_person(uid) + '">' + username + '</a>'
-        html += '<tr>'
-        html += '<td>' + username + '</td>'
-        created = _when(_row(row, 'CreatedDate'))
-        html += '<td>' + (_html(created) if created else '<span class="so-muted">None</span>') + '</td>'
-        if _row(row, 'Expiration') is None:
-            html += '<td>None <span class="so-pill bad">No expiration</span></td>'
-        else:
-            html += '<td>' + _html(_when(_row(row, 'Expiration'))) + '</td>'
-        html += '</tr>'
+    for row in activity:
+        kind = _pat_kind(_row(row, 'Activity'))
+        shown = _pat_activity_display(_row(row, 'Activity'))
+        username = _s(_row(row, 'Username'))
+        ip = _s(_row(row, 'ClientIp'))
+        pill = 'warn'
+        if kind == 'Deleted':
+            pill = 'bad'
+        elif kind == 'Created':
+            pill = 'call'
+        html += '<tr data-name="' + _html(' '.join([kind, username, ip, shown])) + '">'
+        html += '<td>' + _html(_when(_row(row, 'ActivityDate'))) + '</td>'
+        html += '<td><span class="so-pill ' + pill + '">' + _html(kind) + '</span></td>'
+        html += '<td class="so-activity">' + _html(shown) + '</td>'
+        html += '<td>' + (_html(username) if username else '<span class="so-muted">Not stored</span>') + '</td>'
+        html += '<td>' + (_html(ip) if ip else '<span class="so-muted">None</span>') + '</td></tr>'
     html += '</tbody></table></div></div>'
     return html
 
@@ -2770,14 +3059,17 @@ def _home_page():
     html = _tab_bar()
     html += _panel('home', _home_kpis(data, items) + _finding_list(items))
     html += _panel('involvement', _involvement_section())
-    html += _panel('privileged', _privileged_section(data['privileged']))
-    html += _panel('signin', _signin_section(data['signin']))
-    html += _panel('stale', _stale_section(data['privileged'], batch_name))
-    html += _panel('twofactor', _twofactor_section(data['privileged'], data['settings']))
+    html += _panel('access', _access_view(
+        _privileged_section(data['privileged']),
+        _signin_section(data['signin']),
+        _twofactor_section(data['privileged'], data['settings']),
+        _stale_section(data['privileged'], batch_name),
+    ))
+    html += _panel('register', _register_section(data['register']))
     html += _panel('policy', _policy_section(data['policy']))
     html += _panel('hygiene', _hygiene_section(data['dupes'], data['orphans'], data['privileged'], batch_name))
     html += _panel('content', _content_section(data['content'], data['editors']))
-    html += _panel('tokens', _token_section(data['tokens']))
+    html += _panel('tokens', _token_section(data['tokens'], data['pat_activity']))
     html += _panel('batch', _batch_section(data))
     return html
 
@@ -2791,6 +3083,32 @@ def _tab_bar():
         html += '<button type="button" class="' + klass + '" id="so-tab-' + key + '" onclick="soTab(\'' + key + '\')">'
         html += _html(label) + '</button>'
     html += '</div></div>'
+    return html
+
+
+def _access_subnav():
+    html = '<div class="so-subtabs">'
+    first = True
+    for key, label in ACCESS_SECTIONS:
+        klass = 'so-subtab on' if first else 'so-subtab'
+        first = False
+        html += '<button type="button" class="' + klass + '" id="so-subtab-' + key + '" onclick="soTab(\'' + key + '\')">'
+        html += _html(label) + '</button>'
+    html += '</div>'
+    return html
+
+
+def _access_panel(key, inner):
+    klass = 'so-access-panel on' if key == 'privileged' else 'so-access-panel'
+    return '<div class="' + klass + '" id="so-panel-' + key + '">' + inner + '</div>'
+
+
+def _access_view(privileged_html, signin_html, twofactor_html, stale_html):
+    html = _access_subnav()
+    html += _access_panel('privileged', privileged_html)
+    html += _access_panel('signin', signin_html)
+    html += _access_panel('twofactor', twofactor_html)
+    html += _access_panel('stale', stale_html)
     return html
 
 
@@ -2874,10 +3192,6 @@ def _person_page(user_id):
 
 def _head():
     html = '<div class="so-head"><h1>Security overview</h1>'
-    html += '<p>Church-controlled logins, sign-in activity, password rules, special content, access tokens, and involvement lookup. '
-    html += 'This tool does not change roles or passwords, and it does not turn two-factor on. '
-    html += 'It can email a setup notice and clear a two-factor opt-out. '
-    html += 'Logins are not merged or deleted here.</p>'
     html += '<p class="so-nav">'
     html += '<a href="' + SCRIPT_PATH + '">Overview</a>'
     html += '<a href="' + ROLE_ACCESS_PATH + '">Role access</a>'
@@ -2963,8 +3277,14 @@ def _shell(boot):
         html += _tab_bar()
         html += _panel('home', _home_shell())
         html += _panel('involvement', _involvement_section(True))
+        html += _panel('access', _access_view(
+            _placeholder('Privileged logins'),
+            _placeholder('Sign-in activity'),
+            _placeholder('Two-factor'),
+            _placeholder('Stale logins'),
+        ))
         for key, label in TABS:
-            if key == 'home' or key == 'involvement':
+            if key == 'home' or key == 'involvement' or key == 'access':
                 continue
             html += _panel(key, _placeholder(label))
     html += '</div>'
@@ -3005,6 +3325,14 @@ def tile_privileged():
         if _login_flags(row):
             flagged += 1
     _emit(_privileged_section(rows), _as_findings(pairs), {'logins': len(rows), 'flagged': flagged})
+
+
+def tile_register():
+    rows = _open_register_links()
+    pairs = []
+    if rows:
+        pairs.append(('register', _n(len(rows), 'open registration link can sign someone in as a privileged login.', 'open registration links can sign someone in as a privileged login.')))
+    _emit(_register_section(rows), _as_findings(pairs))
 
 
 def tile_signin():
@@ -3072,7 +3400,7 @@ def tile_tokens():
     pairs = []
     if open_ended:
         pairs.append(('tokens', _n(open_ended, 'access token has no expiration.', 'access tokens have no expiration.')))
-    _emit(_token_section(rows), _as_findings(pairs))
+    _emit(_token_section(rows, _pat_activity()), _as_findings(pairs))
 
 
 def tile_batch():
@@ -3114,6 +3442,7 @@ def tile_person():
 TILES = {
     'privileged': tile_privileged,
     'signin': tile_signin,
+    'register': tile_register,
     'stale': tile_stale,
     'twofactor': tile_twofactor,
     'policy': tile_policy,
