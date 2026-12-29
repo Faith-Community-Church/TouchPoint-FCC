@@ -1,6 +1,6 @@
 # Diaconate Member Care
 
-Staff page for deacon member care on one involvement. The roster lists current members with phone, Known, MC Member, MC, and Assigned Deacon. A contact card shows basic demographics. Notes use the keyword Deacon Note and are limited to the Diaconate role. Status changes subgroup membership and Assigned Deacon. MC Check lists roster members who are not in a Missional Community. New Member Import finds church Members who are not in the involvement and can import them.
+Staff page for deacon member care on one involvement. The roster lists current members with phone, Known, MC Member, MC, and Assigned Deacon. A contact card shows basic demographics. Notes use the keyword Deacon Note and are limited to the Diaconate role. Status Update changes subgroup membership and Assigned Deacon. MC Check lists roster members who are not in a Missional Community. New Member Import finds church Members who are not in the involvement and can import them.
 
 This is a User Tool. The involvement is fixed at 1987. Opening the page shows the shell, then the roster loads.
 
@@ -31,7 +31,7 @@ The roster, contact card, note list, MC Check, and New Member Import list only r
 These actions write, and only after the confirm step, and only on a POST:
 
 - **Save note** creates a TouchPoint note about that person. The default keyword is Deacon Note. The note is limited to the Diaconate role.
-- **Save** or **Update selected** on Status can add or remove the Known subgroup, set In MC or Not in MC (those two stay mutually exclusive), and set or clear the Assigned Deacon extra value.
+- **Save** or **Update selected** on Status Update can add or remove the Known subgroup, set In MC or Not in MC (those two stay mutually exclusive), and set or clear the Assigned Deacon extra value. The confirmation states how many people will be updated. One status request updates at most `STATUS_BATCH` people. A larger selection is sent in groups of that size after the one confirmation.
 - **Import** adds selected people to involvement 1987 with `model.JoinOrg`. Only living people whose member status is Member and who are not already current members are accepted. The confirmation states how many people will be imported. One import request joins at most `IMPORT_BATCH` people. A larger selection is sent in groups of that size after the one confirmation.
 - **Add to Tag** adds the people still visible on the current list to a tag.
 
@@ -52,6 +52,7 @@ These names live at the top of the script:
 - `MEMBER_STATUS_MEMBER` — Member
 - `IMPORT_CAP` — 2000, the most people New Member Import lists
 - `IMPORT_BATCH` — 100, the most people one import request will join
+- `STATUS_BATCH` — 100, the most people one status request will update
 
 Phone uses the cell number when it is present, otherwise the family home phone. Known shows Yes when the person is in the Known subgroup, and is blank otherwise. MC Member shows In MC or Not in MC. Assigned Deacon is the extra value of that name.
 
@@ -65,7 +66,7 @@ Deceased and archived people are left off every list. Current membership on invo
 
 1. Open `/PyScriptForm/diaconateMemberCare`.
 2. On Roster, click a column header to sort. Use the filter under a heading to narrow that column. The person icon opens the contact card. The plus icon adds a note. The note icon appears when Deacon Note records the viewer may see exist, and opens those notes.
-3. On Status, change one person and click Save, or select several people and use Update selected.
+3. On Status Update, use the header checkbox to select or clear the rows currently shown. The checkbox shows a partial state when only some shown rows are selected. Change one person and click Save, or select several people and use Update selected. The confirmation states how many people will be updated. A selection larger than 100 is updated in groups of 100 after that confirmation.
 4. On MC Check, review roster members who are not in a Missional Community.
 5. On New Member Import, use the header checkbox to select or clear the rows currently shown. The checkbox shows a partial state when only some shown rows are selected. Import one person, or import the selected rows. The confirmation states how many people will be imported. The list shows up to 2000 people. A selection larger than 100 is imported in groups of 100 after that confirmation.
 
