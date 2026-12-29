@@ -17,7 +17,7 @@
 # Look: User Tool (Standards/StyleGuides/USER_TOOL_STANDARD.md).
 # The first line and ROLES are the same set. /PyScriptForm ignores the
 # header, so the script also calls model.UserIsInRole before any query.
-# GET paints the shell only. Roster, status, new members, contact cards,
+# GET paints the shell only. Roster, status, New Member Import, contact cards,
 # notes, and writes are POST actions. A POST prints JSON.
 # Writes run only on POST, after the role check, and only for people in
 # the expected set. The button asks before a write.
@@ -52,6 +52,9 @@ MEMBER_STATUS_MEMBER = 'Member'
 NOTE_TEXT_MAX = 4000
 DEACON_TEXT_MAX = 100
 IMPORT_CAP = 2000
+# One import POST joins at most this many people. The page sends larger
+# Select All imports in groups of this size after one confirmation.
+IMPORT_BATCH = 100
 
 BRAND = {
     'black-pearl': '#001429',
@@ -1466,6 +1469,7 @@ function dmcFilterTable(table) {
   var note = table.parentNode.querySelector('.dmc-shown');
   if (note) note.innerHTML = shown + ' shown';
   dmcSyncTag(table);
+  dmcSyncSelectAll(table);
 }
 function dmcBindFilters(root) {
   var tables = (root || document).querySelectorAll('table.people-table');
@@ -1477,8 +1481,44 @@ function dmcBindFilters(root) {
         filters[i].onchange = function() { dmcFilterTable(table); };
       }
       dmcFilterTable(table);
+      var picks = table.querySelectorAll('input.dmc-pick');
+      for (var p = 0; p < picks.length; p++) {
+        picks[p].onchange = function() { dmcSyncSelectAll(table); };
+      }
     })(tables[t]);
   }
+}
+function dmcVisiblePicks(table) {
+  var picks = [];
+  if (!table || !table.tBodies[0]) return picks;
+  var rows = table.tBodies[0].rows;
+  for (var i = 0; i < rows.length; i++) {
+    if (!rows[i].getAttribute('data-people')) continue;
+    if (rows[i].style.display === 'none') continue;
+    var box = rows[i].querySelector('input.dmc-pick');
+    if (box) picks.push(box);
+  }
+  return picks;
+}
+function dmcSyncSelectAll(table) {
+  if (!table) return;
+  var all = table.querySelector('input.dmc-select-all');
+  if (!all) return;
+  var picks = dmcVisiblePicks(table);
+  var checked = 0;
+  for (var i = 0; i < picks.length; i++) {
+    if (picks[i].checked) checked += 1;
+  }
+  all.disabled = picks.length === 0;
+  all.checked = picks.length > 0 && checked === picks.length;
+  all.indeterminate = checked > 0 && checked < picks.length;
+}
+function dmcToggleSelectAll(box) {
+  var table = box;
+  while (table && table.tagName !== 'TABLE') table = table.parentNode;
+  var picks = dmcVisiblePicks(table);
+  for (var i = 0; i < picks.length; i++) picks[i].checked = !!box.checked;
+  if (box) box.indeterminate = false;
 }
 function dmcSortTable(th) {
   var table = th;
@@ -1673,18 +1713,38 @@ function dmcBulkStatus() {
     dmcLoad('load_status', 'dmc-status');
   });
 }
+var dmcImportBatch = """ + str(int(IMPORT_BATCH)) + """;
 function dmcImport(ids) {
   if (!ids || !ids.length) { alert('Select at least one person.'); return; }
-  if (!window.confirm('Add ' + ids.length +
-      ' people to this involvement?')) return;
+  var noun = ids.length === 1 ? ' person' : ' people';
+  var msg = 'Import ' + ids.length + noun + ' into this involvement?';
+  if (ids.length > dmcImportBatch) {
+    msg += ' They will be added in groups of ' + dmcImportBatch + '.';
+  }
+  if (!window.confirm(msg)) return;
+  dmcImportBatches(ids, 0, 0, 0);
+}
+function dmcImportBatches(ids, start, added, failed) {
+  var chunk = ids.slice(start, start + dmcImportBatch);
   dmcPost({
     action: 'import_members',
-    people_ids: ids.join(','),
+    people_ids: chunk.join(','),
     confirm: '1'
   }, function(data) {
     if (!data || data.error) {
       alert((data && data.error) || 'Could not import.');
+      dmcLoad('load_new', 'dmc-new');
       return;
+    }
+    added += data.added || 0;
+    if (data.failed && data.failed.length) failed += data.failed.length;
+    if (start + dmcImportBatch < ids.length) {
+      dmcImportBatches(ids, start + dmcImportBatch, added, failed);
+      return;
+    }
+    if (failed) {
+      alert('Imported ' + added + '. ' + failed +
+        ' could not be imported.');
     }
     dmcLoad('load_new', 'dmc-new');
   });
@@ -2094,21 +2154,27 @@ def _status_html(people):
 def _new_html(people):
     parts = []
     parts.append('<div class="section">')
-    parts.append('<h2 class="section-title">New Members</h2>')
+    parts.append('<h2 class="section-title">New Member Import</h2>')
     parts.append('<p>People whose member status is Member and who are not '
-                 'in this involvement. Import adds them as members.</p>')
+                 'in this involvement. Import adds them as members. '
+                 'The list shows up to ' + str(int(IMPORT_CAP)) +
+                 ' people. Import selected adds them in groups of ' +
+                 str(int(IMPORT_BATCH)) + '.</p>')
     parts.append('<div class="list-actions"><p>' + str(len(people)) +
-                 ' people. Click a header to sort.</p>')
+                 ' people. Click a header to sort. Filter a column below '
+                 'its heading.</p>')
     parts.append('<span>')
     if people:
         parts.append('<button type="button" class="btn-send" '
                      'onclick="dmcImportSelected()">Import selected</button> ')
         parts.append(_tag_button(
-            'dmc-new-table', 'Diaconate Member Care new members'))
+            'dmc-new-table', 'Diaconate Member Care New Member Import'))
     parts.append('</span></div>')
     parts.append('<div class="table-scroll"><table class="people-table" '
                  'id="dmc-new-table"><thead><tr>')
-    parts.append('<th></th>')
+    parts.append('<th><input type="checkbox" class="dmc-select-all" '
+                 'title="Select all shown" aria-label="Select all shown" '
+                 'onchange="dmcToggleSelectAll(this)" /></th>')
     parts.append('<th class="col-sort" data-sort="text">Name</th>')
     parts.append('<th class="col-sort" data-sort="text">Phone</th>')
     parts.append('<th class="col-sort" data-sort="text">Email</th>')
@@ -2270,7 +2336,7 @@ def _shell(org_name):
     parts.append('<button type="button" class="dash-tab" '
                  'data-tab="mccheck">MC Check</button>')
     parts.append('<button type="button" class="dash-tab" '
-                 'data-tab="new">New Members</button>')
+                 'data-tab="new">New Member Import</button>')
     parts.append('<button type="button" class="dash-tab dash-tab-refresh" '
                  'onclick="dmcShowTab(document.querySelector'
                  '(\'.dash-tab.active\').getAttribute(\'data-tab\'))">'
@@ -2446,6 +2512,10 @@ def _post_import():
     if not ids:
         _json_out({'error': 'Select members who are not already in this '
                    'involvement.'})
+        return
+    if len(ids) > IMPORT_BATCH:
+        _json_out({'error': 'Import at most ' + str(int(IMPORT_BATCH)) +
+                   ' people at a time.'})
         return
     added = 0
     failed = []
