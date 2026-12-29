@@ -17,7 +17,7 @@
 # Look: User Tool (Standards/StyleGuides/USER_TOOL_STANDARD.md).
 # The first line and ROLES are the same set. /PyScriptForm ignores the
 # header, so the script also calls model.UserIsInRole before any query.
-# GET paints the shell only. Roster, status, New Member Import, contact cards,
+# GET paints the shell only. Roster, Status Update, New Member Import, contact cards,
 # notes, and writes are POST actions. A POST prints JSON.
 # Writes run only on POST, after the role check, and only for people in
 # the expected set. The button asks before a write.
@@ -55,6 +55,9 @@ IMPORT_CAP = 2000
 # One import POST joins at most this many people. The page sends larger
 # Select All imports in groups of this size after one confirmation.
 IMPORT_BATCH = 100
+# One status POST updates at most this many people. The page sends a larger
+# Select All update in groups of this size after one confirmation.
+STATUS_BATCH = 100
 
 BRAND = {
     'black-pearl': '#001429',
@@ -1689,6 +1692,7 @@ function dmcSaveStatus(pid) {
     dmcLoad('load_status', 'dmc-status');
   });
 }
+var dmcStatusBatch = """ + str(int(STATUS_BATCH)) + """;
 function dmcBulkStatus() {
   var ids = dmcSelected('dmc-status-table');
   if (!ids.length) { alert('Select at least one person.'); return; }
@@ -1696,19 +1700,42 @@ function dmcBulkStatus() {
   var mc = document.getElementById('dmc-bulk-mc');
   var deaconMode = document.getElementById('dmc-bulk-deacon-mode');
   var deacon = document.getElementById('dmc-bulk-deacon');
-  if (!window.confirm('Update status for ' + ids.length + ' people?')) return;
-  dmcPost({
-    action: 'save_status',
-    people_ids: ids.join(','),
+  var noun = ids.length === 1 ? ' person' : ' people';
+  var msg = 'Update ' + ids.length + noun + '?';
+  if (ids.length > dmcStatusBatch) {
+    msg += ' They will be updated in groups of ' + dmcStatusBatch + '.';
+  }
+  if (!window.confirm(msg)) return;
+  dmcBulkStatusBatches(ids, 0, 0, {
     known_mode: known ? known.value : 'keep',
     mc_mode: mc ? mc.value : 'keep',
     deacon_mode: deaconMode ? deaconMode.value : 'keep',
-    deacon_text: deacon ? deacon.value : '',
+    deacon_text: deacon ? deacon.value : ''
+  });
+}
+function dmcBulkStatusBatches(ids, start, failed, modes) {
+  var chunk = ids.slice(start, start + dmcStatusBatch);
+  dmcPost({
+    action: 'save_status',
+    people_ids: chunk.join(','),
+    known_mode: modes.known_mode,
+    mc_mode: modes.mc_mode,
+    deacon_mode: modes.deacon_mode,
+    deacon_text: modes.deacon_text,
     confirm: '1'
   }, function(data) {
     if (!data || data.error) {
       alert((data && data.error) || 'Could not save status.');
+      dmcLoad('load_status', 'dmc-status');
       return;
+    }
+    if (data.errors && data.errors.length) failed += data.errors.length;
+    if (start + dmcStatusBatch < ids.length) {
+      dmcBulkStatusBatches(ids, start + dmcStatusBatch, failed, modes);
+      return;
+    }
+    if (failed) {
+      alert(failed + ' could not be updated.');
     }
     dmcLoad('load_status', 'dmc-status');
   });
@@ -2064,10 +2091,11 @@ def _mc_check_html(people):
 def _status_html(people):
     parts = []
     parts.append('<div class="section">')
-    parts.append('<h2 class="section-title">Status</h2>')
+    parts.append('<h2 class="section-title">Status Update</h2>')
     parts.append('<p>Change Known, MC Member, and Assigned Deacon for one '
                  'person or for the selected rows. In MC and Not in MC stay '
-                 'mutually exclusive.</p>')
+                 'mutually exclusive. Update selected saves them in groups of ' +
+                 str(int(STATUS_BATCH)) + '.</p>')
     parts.append('<div class="dmc-tools">')
     parts.append('<label>Known<select id="dmc-bulk-known">'
                  '<option value="keep">Leave unchanged</option>'
@@ -2092,11 +2120,13 @@ def _status_html(people):
                  ' people. Click a header to sort.</p>')
     if people:
         parts.append(_tag_button(
-            'dmc-status-table', 'Diaconate Member Care status'))
+            'dmc-status-table', 'Diaconate Member Care Status Update'))
     parts.append('</div>')
     parts.append('<div class="table-scroll"><table class="people-table" '
                  'id="dmc-status-table"><thead><tr>')
-    parts.append('<th></th>')
+    parts.append('<th><input type="checkbox" class="dmc-select-all" '
+                 'title="Select all shown" aria-label="Select all shown" '
+                 'onchange="dmcToggleSelectAll(this)" /></th>')
     parts.append('<th class="col-sort" data-sort="text">Name</th>')
     parts.append('<th class="col-sort" data-sort="text">Known</th>')
     parts.append('<th class="col-sort" data-sort="text">MC Member</th>')
@@ -2332,7 +2362,7 @@ def _shell(org_name):
     parts.append('<button type="button" class="dash-tab active" '
                  'data-tab="roster">Roster</button>')
     parts.append('<button type="button" class="dash-tab" '
-                 'data-tab="status">Status</button>')
+                 'data-tab="status">Status Update</button>')
     parts.append('<button type="button" class="dash-tab" '
                  'data-tab="mccheck">MC Check</button>')
     parts.append('<button type="button" class="dash-tab" '
@@ -2472,6 +2502,10 @@ def _post_save_status():
     ids = _in_expected_members(_parse_ids(_get('people_ids')))
     if not ids:
         _json_out({'error': 'Select people who are on this roster.'})
+        return
+    if len(ids) > STATUS_BATCH:
+        _json_out({'error': 'Update at most ' + str(int(STATUS_BATCH)) +
+                   ' people at a time.'})
         return
     known_mode = _s(_get('known_mode'), 'keep')
     mc_mode = _s(_get('mc_mode'), 'keep')
