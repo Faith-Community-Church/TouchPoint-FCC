@@ -1,17 +1,18 @@
-#Roles=Admin,Staff,Elders
+#Roles=Admin,Staff,Elders,Diaconate
 # Category: User Tool
 # Runtime: Standards/RUNTIME_STANDARD.md
-# Script: diacateMemberCare.py
+# Script: diaconateMemberCare.py
 # Purpose: Diaconate member-care roster for one involvement. Shows phone,
-#   Known, MC Member, and Assigned Deacon. Opens a contact card, adds and
-#   reads Deacon Note records, updates subgroups and the Assigned Deacon
-#   extra value, and imports church Members who are not yet in the
-#   involvement.
+#   Known, MC Member, Missional Community enrollments, and Assigned Deacon.
+#   Opens a contact card, adds and reads Deacon Note records limited to the
+#   Diaconate role, updates subgroups and the Assigned Deacon extra value,
+#   lists roster people who are not in a Missional Community, and imports
+#   church Members who are not yet in the involvement.
 # Author: FCC IT
 # Date: 2026-12-29
 #
-# Install: Special Content -> Python Scripts -> name diacateMemberCare
-# Run: /PyScriptForm/diacateMemberCare
+# Install: Special Content -> Python Scripts -> name diaconateMemberCare
+# Run: /PyScriptForm/diaconateMemberCare
 #
 # Look: User Tool (Standards/StyleGuides/USER_TOOL_STANDARD.md).
 # The first line and ROLES are the same set. /PyScriptForm ignores the
@@ -21,19 +22,20 @@
 # Writes run only on POST, after the role check, and only for people in
 # the expected set. The button asks before a write.
 #
-# Roles are Admin, Staff, and Elders. The page shows addresses, phones,
-# emails, birthdays, and deacon notes, and it can change membership.
+# Roles are Admin, Staff, Elders, and Diaconate. The page shows addresses,
+# phones, emails, birthdays, and deacon notes, and it can change membership.
 # Access alone is the Involvement Dashboard audience and is too wide for
-# that data. Elders are included so deacon care can open the page.
+# that data. Elders and Diaconate are included so deacon care can open
+# the page. Notes are limited to the Diaconate role.
 #
 # IronPython 2.7: no f-strings, no except/as.
 # PyScriptForm: model.Form and model.Script on GET. POST prints JSON only.
 
 import sys
 
-SCRIPT_PATH = '/PyScriptForm/diacateMemberCare'
+SCRIPT_PATH = '/PyScriptForm/diaconateMemberCare'
 # Same names as the #Roles= line. Any one of them may open the page.
-ROLES = ('Admin', 'Staff', 'Elders')
+ROLES = ('Admin', 'Staff', 'Elders', 'Diaconate')
 
 # Named configuration. Involvement 1987 and these labels were requested.
 ORG_ID = 1987
@@ -42,6 +44,10 @@ SUBGROUP_IN_MC = 'In MC'
 SUBGROUP_NOT_IN_MC = 'Not in MC'
 EV_ASSIGNED_DEACON = 'Assigned Deacon'
 NOTE_KEYWORD = 'Deacon Note'
+NOTE_LIMIT_ROLE = 'Diaconate'
+MC_ORG_TYPE = 'Missional Community'
+ORG_STATUS_ACTIVE = 30
+LEADER_ATTENDANCE_TYPE = 10
 MEMBER_STATUS_MEMBER = 'Member'
 NOTE_TEXT_MAX = 4000
 DEACON_TEXT_MAX = 100
@@ -421,19 +427,59 @@ WHERE Description = @desc
     return _i(_row_val(rows[0], 'KeywordId'), 0)
 
 
-def _staff_role_id():
+def _role_id_by_name(role_name):
+    """RoleId for a role name. 0 when that role does not exist."""
     sql = """
 SELECT TOP 1 RoleId
 FROM dbo.Roles
-WHERE RoleName = 'Staff'
+WHERE RoleName = @roleName
 """
+    p = model.DynamicData()
+    p.roleName = role_name
     try:
-        rows = list(q.QuerySql(sql))
+        rows = list(q.QuerySql(sql, p))
         if rows:
             return _i(_row_val(rows[0], 'RoleId'), 0)
     except:
         pass
     return 0
+
+
+def _viewer_pid():
+    try:
+        return int(model.UserPeopleId or 0)
+    except:
+        return 0
+
+
+def _can_see_private_notes():
+    return _in_role('ViewPrivateTouchpoints')
+
+
+# TouchPoint note visibility: no role limit, the viewer has that role,
+# the viewer owns or is assigned the note, or ViewPrivateTouchpoints.
+# Admin alone does not see a note limited to a role the viewer lacks.
+_NOTE_ACCESS_SQL = """
+  AND (
+        @seePrivate = 1
+        OR tn.RoleId IS NULL
+        OR tn.OwnerId = @viewerPid
+        OR tn.AssigneeId = @viewerPid
+        OR EXISTS (
+            SELECT 1
+            FROM dbo.Users u
+            INNER JOIN dbo.UserRole ur ON ur.UserId = u.UserId
+            WHERE u.PeopleId = @viewerPid
+              AND ur.RoleId = tn.RoleId
+        )
+      )
+"""
+
+
+def _bind_note_access(params):
+    params.seePrivate = 1 if _can_see_private_notes() else 0
+    params.viewerPid = _viewer_pid()
+    return params
 
 
 def _active_keywords():
@@ -536,6 +582,7 @@ LEFT JOIN (
     INNER JOIN dbo.Keyword k ON k.KeywordId = tnk.KeywordId
     WHERE ISNULL(tn.IsArchived, 0) = 0
       AND k.Description = @noteKeyword
+""" + _NOTE_ACCESS_SQL + """
     GROUP BY tn.AboutPersonId
 ) notes ON notes.PeopleId = pe.PeopleId
 WHERE om.OrganizationId = @OrgId
@@ -552,12 +599,131 @@ def _roster_params():
     p.inMc = SUBGROUP_IN_MC
     p.notMc = SUBGROUP_NOT_IN_MC
     p.noteKeyword = NOTE_KEYWORD
-    return p
+    return _bind_note_access(p)
+
+
+def _person_name_sql(alias):
+    return (
+        "ISNULL(" + alias + ".Name2, LTRIM(RTRIM(ISNULL(" + alias +
+        ".FirstName, '') + ' ' + ISNULL(" + alias + ".LastName, ''))))"
+    )
+
+
+def _load_mc_enrollments(people_ids):
+    """Current enrollments in active Missional Community involvements.
+
+    One query for the roster, then one query for leaders of those
+    involvements. Returns people_id -> list of {id, name, leaders}.
+    """
+    found = {}
+    if not people_ids:
+        return found
+    csv = _ids_csv(people_ids)
+    auth = _auth_context()
+    sql = """
+SELECT
+    om.PeopleId,
+    o.OrganizationId,
+    o.OrganizationName
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.Organizations o ON o.OrganizationId = om.OrganizationId
+INNER JOIN lookup.OrganizationType ot ON ot.Id = o.OrganizationTypeId
+WHERE om.PeopleId IN (""" + csv + """)
+  AND ISNULL(om.Pending, 0) = 0
+  AND om.InactiveDate IS NULL
+  AND o.OrganizationStatusId = @activeStatus
+  AND LTRIM(RTRIM(ISNULL(ot.Description, ''))) = @mcType
+""" + _ORG_ACCESS_SQL + """
+ORDER BY o.OrganizationName, o.OrganizationId
+"""
+    params = model.DynamicData()
+    params.activeStatus = ORG_STATUS_ACTIVE
+    params.mcType = MC_ORG_TYPE
+    params.userId = auth['user_id']
+    params.pid = auth['people_id']
+    params.olo = auth['olo']
+    org_ids = []
+    seen_org = {}
+    rows = []
+    try:
+        rows = list(q.QuerySql(sql, params))
+    except:
+        rows = []
+    for row in rows:
+        pid = _i(_row_val(row, 'PeopleId'), 0)
+        oid = _i(_row_val(row, 'OrganizationId'), 0)
+        if pid <= 0 or oid <= 0:
+            continue
+        if pid not in found:
+            found[pid] = []
+        found[pid].append({
+            'id': oid,
+            'name': _s(_row_val(row, 'OrganizationName'), 'Involvement ' + str(oid)),
+            'leaders': [],
+        })
+        if oid not in seen_org:
+            seen_org[oid] = 1
+            org_ids.append(oid)
+    leaders = _load_mc_leaders(org_ids)
+    for pid in found:
+        for item in found[pid]:
+            item['leaders'] = leaders.get(item['id'], [])
+    return found
+
+
+def _load_mc_leaders(org_ids):
+    """Leaders for the given involvements, in one query."""
+    found = {}
+    if not org_ids:
+        return found
+    csv = _ids_csv(org_ids)
+    sql = """
+SELECT
+    om.OrganizationId,
+    """ + _person_name_sql('pe') + """ AS PersonName
+FROM dbo.OrganizationMembers om
+INNER JOIN dbo.People pe ON pe.PeopleId = om.PeopleId
+LEFT JOIN lookup.MemberType mt ON mt.Id = om.MemberTypeId
+WHERE om.OrganizationId IN (""" + csv + """)
+  AND ISNULL(om.Pending, 0) = 0
+  AND om.InactiveDate IS NULL
+""" + _LIVE_PERSON_SQL + """
+  AND (
+        ISNULL(mt.AttendanceTypeId, 0) = @leaderType
+        OR UPPER(LTRIM(RTRIM(ISNULL(mt.Description, '')))) LIKE '%LEADER%'
+      )
+ORDER BY om.OrganizationId, pe.LastName, pe.FirstName, pe.PeopleId
+"""
+    params = model.DynamicData()
+    params.leaderType = LEADER_ATTENDANCE_TYPE
+    rows = []
+    try:
+        rows = list(q.QuerySql(sql, params))
+    except:
+        rows = []
+    for row in rows:
+        oid = _i(_row_val(row, 'OrganizationId'), 0)
+        name = _s(_row_val(row, 'PersonName'))
+        if oid <= 0 or not name:
+            continue
+        if oid not in found:
+            found[oid] = []
+        if name not in found[oid]:
+            found[oid].append(name)
+    return found
+
+
+def _mc_label(orgs):
+    names = []
+    for item in orgs or []:
+        names.append(item.get('name') or '')
+    return ', '.join([n for n in names if n])
 
 
 def _load_roster_rows():
     rows = list(q.QuerySql(_roster_sql(), _roster_params()))
     people = []
+    ids = []
     for row in rows:
         pid = _i(_row_val(row, 'PeopleId'), 0)
         if pid <= 0:
@@ -571,8 +737,24 @@ def _load_roster_rows():
             'mc': _s(_row_val(row, 'McMember')),
             'deacon': _s(_row_val(row, 'AssignedDeacon')),
             'note_count': _i(_row_val(row, 'NoteCount'), 0),
+            'mc_orgs': [],
+            'mc_names': '',
         })
+        ids.append(pid)
+    enrollments = _load_mc_enrollments(ids)
+    for person in people:
+        orgs = enrollments.get(person['people_id'], [])
+        person['mc_orgs'] = orgs
+        person['mc_names'] = _mc_label(orgs)
     return people
+
+
+def _mc_check_rows(people):
+    missing = []
+    for person in people:
+        if not person.get('mc_orgs'):
+            missing.append(person)
+    return missing
 
 
 def _member_id_set():
@@ -693,11 +875,13 @@ LEFT JOIN dbo.People owner ON owner.PeopleId = tn.OwnerId
 WHERE tn.AboutPersonId = @pid
   AND k.Description = @noteKeyword
   AND ISNULL(tn.IsArchived, 0) = 0
+""" + _NOTE_ACCESS_SQL + """
 ORDER BY tn.CreatedDate DESC, tn.TaskNoteId DESC
 """
     p = model.DynamicData()
     p.pid = people_id
     p.noteKeyword = NOTE_KEYWORD
+    _bind_note_access(p)
     notes = []
     for row in q.QuerySql(sql, p):
         notes.append({
@@ -884,8 +1068,10 @@ WHERE Description = @desc
         owner = 0
     if owner <= 0:
         return False, 'You must be signed in to add a note.'
-    staff_role = _staff_role_id()
-    role_id = staff_role if staff_role > 0 else None
+    role_id = _role_id_by_name(NOTE_LIMIT_ROLE)
+    if role_id <= 0:
+        return False, ('Role "' + NOTE_LIMIT_ROLE +
+                       '" was not found. The note was not saved.')
     try:
         # CreateTaskNote(owner, about, assignee, roleId, isNote,
         #   instructions, notes, dueDate, keywords, sendEmails)
@@ -1084,6 +1270,8 @@ def _styles():
     margin-right: 4px;
 }
 .dmc-icon-btn:hover { border-color: #019cff; }
+.dmc-mc-names { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.dmc-mc-link { color: #012b58; font-weight: 600; }
 .dmc-note-icon { color: #801D13; }
 .dmc-left { white-space: nowrap; width: 1%; }
 .dmc-banner {
@@ -1219,6 +1407,7 @@ function dmcShowTab(name) {
   }
   if (name === 'roster') dmcLoad('load_roster', 'dmc-roster');
   if (name === 'status') dmcLoad('load_status', 'dmc-status');
+  if (name === 'mccheck') dmcLoad('load_mc_check', 'dmc-mccheck');
   if (name === 'new') dmcLoad('load_new', 'dmc-new');
 }
 function dmcLoad(action, boxId) {
@@ -1534,8 +1723,8 @@ function dmcOpenTag(btn) {
     ? ' person will be added.' : ' people will be added.');
   var name = document.getElementById('dmc-tag-name');
   if (name) name.value = btn
-    ? (btn.getAttribute('data-tag-suggest') || 'Diacate Member Care')
-    : 'Diacate Member Care';
+    ? (btn.getAttribute('data-tag-suggest') || 'Diaconate Member Care')
+    : 'Diaconate Member Care';
   var hid = document.getElementById('dmc-tag-ids');
   if (hid) hid.value = ids;
   var err = document.getElementById('dmc-tag-error');
@@ -1647,6 +1836,31 @@ def _tag_button(table_id, suggest):
     return html
 
 
+def _mc_cell(person):
+    orgs = person.get('mc_orgs') or []
+    label = person.get('mc_names') or ''
+    html = '<td data-value="' + _html(label) + '">'
+    if not orgs:
+        html += '</td>'
+        return html
+    html += '<span class="dmc-mc-names">'
+    first = True
+    for item in orgs:
+        if not first:
+            html += '<span>, </span>'
+        first = False
+        leaders = item.get('leaders') or []
+        if leaders:
+            tip = 'Leaders: ' + ', '.join(leaders)
+        else:
+            tip = 'Leaders: none listed'
+        html += '<a class="dmc-mc-link" href="/Org/' + str(int(item['id']))
+        html += '" target="_blank" rel="noopener" title="' + _html(tip) + '">'
+        html += _html(item.get('name')) + '</a>'
+    html += '</span></td>'
+    return html
+
+
 def _roster_html(people, org_name):
     known_n = 0
     in_mc = 0
@@ -1674,10 +1888,76 @@ def _roster_html(people, org_name):
                  '</p>')
     if people:
         parts.append(_tag_button(
-            'dmc-roster-table', 'Diacate Member Care roster'))
+            'dmc-roster-table', 'Diaconate Member Care roster'))
     parts.append('</div>')
     parts.append('<div class="table-scroll"><table class="people-table" '
                  'id="dmc-roster-table"><thead><tr>')
+    parts.append('<th></th>')
+    parts.append('<th class="col-sort" data-sort="text">Name</th>')
+    parts.append('<th class="col-sort" data-sort="text">Phone</th>')
+    parts.append('<th class="col-sort" data-sort="text">Known</th>')
+    parts.append('<th class="col-sort" data-sort="text">MC Member</th>')
+    parts.append('<th class="col-sort" data-sort="text">MC</th>')
+    parts.append('<th class="col-sort" data-sort="text">Assigned Deacon</th>')
+    parts.append('</tr><tr class="dmc-filter-row">')
+    parts.append('<th></th>')
+    parts.append(_filter_cell(1))
+    parts.append(_filter_cell(2))
+    parts.append(_filter_cell(3, True, ['Yes']))
+    parts.append(_filter_cell(4, True, [SUBGROUP_IN_MC, SUBGROUP_NOT_IN_MC]))
+    parts.append(_filter_cell(5))
+    parts.append(_filter_cell(6))
+    parts.append('</tr></thead><tbody>')
+    if not people:
+        parts.append('<tr><td colspan="7">No current members on this '
+                     'involvement.</td></tr>')
+    for person in people:
+        pid = person['people_id']
+        name = person['name']
+        known_flag = '1' if person['known'] == 'Yes' else '0'
+        mc_flag = '1' if person['mc'] == SUBGROUP_IN_MC else '0'
+        parts.append('<tr data-people="' + str(pid) + '" data-known="' +
+                     known_flag + '" data-mc="' + mc_flag +
+                     '" data-notes="' + str(person['note_count']) + '">')
+        parts.append('<td class="dmc-left">')
+        parts.append(_icon_btn('contact', pid, name))
+        parts.append(_icon_btn('add', pid, name))
+        if person['note_count'] > 0:
+            parts.append(_icon_btn('notes', pid, name, 'dmc-note-icon'))
+        parts.append('</td>')
+        parts.append('<td data-value="' + _html(name) + '"><a href="/Person2/' +
+                     str(pid) + '" target="_blank" rel="noopener">' +
+                     _html(name) + '</a></td>')
+        parts.append('<td data-value="' + _html(person['phone']) + '">' +
+                     _html(person['phone']) + '</td>')
+        parts.append('<td data-value="' + _html(person['known']) + '">' +
+                     _html(person['known']) + '</td>')
+        parts.append('<td data-value="' + _html(person['mc']) + '">' +
+                     _html(person['mc']) + '</td>')
+        parts.append(_mc_cell(person))
+        parts.append('<td data-value="' + _html(person['deacon']) + '">' +
+                     _html(person['deacon']) + '</td>')
+        parts.append('</tr>')
+    parts.append('</tbody></table></div></div>')
+    return ''.join(parts)
+
+
+def _mc_check_html(people):
+    parts = []
+    parts.append('<div class="section">')
+    parts.append('<h2 class="section-title">MC Check</h2>')
+    parts.append('<p>Roster members who are not currently enrolled in an '
+                 'active involvement whose type is ' + _html(MC_ORG_TYPE) +
+                 '.</p>')
+    parts.append('<div class="list-actions"><p>' + str(len(people)) +
+                 ' people. Click a header to sort. Filter a column below '
+                 'its heading. <span class="dmc-shown"></span></p>')
+    if people:
+        parts.append(_tag_button(
+            'dmc-mccheck-table', 'Diaconate Member Care MC Check'))
+    parts.append('</div>')
+    parts.append('<div class="table-scroll"><table class="people-table" '
+                 'id="dmc-mccheck-table"><thead><tr>')
     parts.append('<th></th>')
     parts.append('<th class="col-sort" data-sort="text">Name</th>')
     parts.append('<th class="col-sort" data-sort="text">Phone</th>')
@@ -1693,16 +1973,12 @@ def _roster_html(people, org_name):
     parts.append(_filter_cell(5))
     parts.append('</tr></thead><tbody>')
     if not people:
-        parts.append('<tr><td colspan="6">No current members on this '
-                     'involvement.</td></tr>')
+        parts.append('<tr><td colspan="6">Everyone on the roster is in a '
+                     'Missional Community.</td></tr>')
     for person in people:
         pid = person['people_id']
         name = person['name']
-        known_flag = '1' if person['known'] == 'Yes' else '0'
-        mc_flag = '1' if person['mc'] == SUBGROUP_IN_MC else '0'
-        parts.append('<tr data-people="' + str(pid) + '" data-known="' +
-                     known_flag + '" data-mc="' + mc_flag +
-                     '" data-notes="' + str(person['note_count']) + '">')
+        parts.append('<tr data-people="' + str(pid) + '">')
         parts.append('<td class="dmc-left">')
         parts.append(_icon_btn('contact', pid, name))
         parts.append(_icon_btn('add', pid, name))
@@ -1756,7 +2032,7 @@ def _status_html(people):
                  ' people. Click a header to sort.</p>')
     if people:
         parts.append(_tag_button(
-            'dmc-status-table', 'Diacate Member Care status'))
+            'dmc-status-table', 'Diaconate Member Care status'))
     parts.append('</div>')
     parts.append('<div class="table-scroll"><table class="people-table" '
                  'id="dmc-status-table"><thead><tr>')
@@ -1828,7 +2104,7 @@ def _new_html(people):
         parts.append('<button type="button" class="btn-send" '
                      'onclick="dmcImportSelected()">Import selected</button> ')
         parts.append(_tag_button(
-            'dmc-new-table', 'Diacate Member Care new members'))
+            'dmc-new-table', 'Diaconate Member Care new members'))
     parts.append('</span></div>')
     parts.append('<div class="table-scroll"><table class="people-table" '
                  'id="dmc-new-table"><thead><tr>')
@@ -1943,6 +2219,8 @@ def _modals():
     parts.append('<input type="hidden" id="dmc-note-pid" value="" />')
     parts.append('<label>Keyword<select id="dmc-note-keyword"></select>'
                  '</label>')
+    parts.append('<p class="tag-modal-note">Limit to Role: ' +
+                 _html(NOTE_LIMIT_ROLE) + '</p>')
     parts.append('<label>Note<textarea id="dmc-note-text" rows="5" '
                  'style="width:100%;margin-top:6px;"></textarea></label>')
     parts.append('<p class="tag-modal-note" id="dmc-note-error"></p></div>')
@@ -1976,7 +2254,7 @@ def _modals():
 
 
 def _shell(org_name):
-    title = 'Diacate Member Care'
+    title = 'Diaconate Member Care'
     parts = [_brand_css(), _styles(), '<div class="dashboard-container">']
     parts.append('<div class="dashboard-header">')
     parts.append('<h1>' + _html(title) + '</h1>')
@@ -1990,6 +2268,8 @@ def _shell(org_name):
     parts.append('<button type="button" class="dash-tab" '
                  'data-tab="status">Status</button>')
     parts.append('<button type="button" class="dash-tab" '
+                 'data-tab="mccheck">MC Check</button>')
+    parts.append('<button type="button" class="dash-tab" '
                  'data-tab="new">New Members</button>')
     parts.append('<button type="button" class="dash-tab dash-tab-refresh" '
                  'onclick="dmcShowTab(document.querySelector'
@@ -2001,6 +2281,8 @@ def _shell(org_name):
                  '</div></div>')
     parts.append('<div class="tab-panel" data-tab="status" id="dmc-status">'
                  '</div>')
+    parts.append('<div class="tab-panel" data-tab="mccheck" id="dmc-mccheck">'
+                 '</div>')
     parts.append('<div class="tab-panel" data-tab="new" id="dmc-new"></div>')
     parts.append(_modals())
     parts.append('</div>')
@@ -2009,7 +2291,7 @@ def _shell(org_name):
 
 def _denied():
     return ('<div class="dashboard-container"><div class="dashboard-header">'
-            '<h1>Diacate Member Care</h1>'
+            '<h1>Diaconate Member Care</h1>'
             '<p>You do not have access to this page.</p>'
             '</div></div>')
 
@@ -2035,6 +2317,14 @@ def _post_load_status():
         _json_out({'error': 'That involvement is not available.'})
         return
     _json_out({'html': _status_html(_load_roster_rows())})
+
+
+def _post_load_mc_check():
+    if not _need_org():
+        _json_out({'error': 'That involvement is not available.'})
+        return
+    people = _mc_check_rows(_load_roster_rows())
+    _json_out({'html': _mc_check_html(people)})
 
 
 def _post_load_new():
@@ -2210,6 +2500,7 @@ def _post_add_to_tag():
 POST_ACTIONS = {
     'load_roster': _post_load_roster,
     'load_status': _post_load_status,
+    'load_mc_check': _post_load_mc_check,
     'load_new': _post_load_new,
     'contact_card': _post_contact,
     'load_notes': _post_load_notes,
@@ -2221,7 +2512,7 @@ POST_ACTIONS = {
 }
 
 
-model.Header = 'Diacate Member Care'
+model.Header = 'Diaconate Member Care'
 
 try:
     if not _role_ok():
